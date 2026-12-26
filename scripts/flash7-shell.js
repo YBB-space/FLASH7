@@ -2260,9 +2260,6 @@
       if(el.welcomeFcGuideStatus && el.welcomeFcGuideStatus.textContent !== guideStatus) el.welcomeFcGuideStatus.textContent = guideStatus;
     }
     function syncWelcomeConnectCopy(){
-      if(el.welcomeConnectHelp){
-        el.welcomeConnectHelp.textContent = "기본 Wi-Fi 비밀번호 12345678 · USB 연결은 데이터 케이블을 사용하세요.";
-      }
       syncWelcomePrimaryAction();
       if(el.welcomeReplayBtn){
         const label = "리플레이";

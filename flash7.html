@@ -127,7 +127,7 @@
   <!-- Preload 축소: AP 모드/저메모리 환경에서 동시 요청 버스트를 줄임 -->
   <script>
     (function(){
-    var ASSET_VER = "20261124-top-projection";
+    var ASSET_VER = "20261221-launch-view";
       window.__flashBoot = window.__flashBoot || {jsReady:false,lastError:"",phase:"static_loader",version:ASSET_VER};
       var isLocalPreview = !!window.__flashBoot.localPreview;
       var beaconEnabled = (window.__flashBoot.beaconEnabled !== false);
@@ -365,7 +365,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles/flash7-app.css?v=20261124-top-projection">
+  <link rel="stylesheet" href="styles/flash7-app.css?v=20261221-launch-view">
 </head>
 <body>
   <!-- ✅ LOCKOUT 배경 오버레이 -->
@@ -644,7 +644,7 @@
         <div class="welcome-home-brand"><img src="img/Flash_logo_plain.svg" alt="FLASH7"></div>
         <div class="welcome-online-controls">
           <button id="welcomeOnlineBtn" class="welcome-online-toggle" type="button" role="switch" aria-checked="false" aria-controls="welcomeOnlineSettings"><span>온라인 모드</span><i aria-hidden="true"></i></button>
-          <details id="welcomeOnlineSettings" class="welcome-online-settings"><summary>온라인 설정</summary><div class="mission-publish-section">
+          <details id="welcomeOnlineSettings" class="welcome-online-settings"><summary aria-label="온라인 설정">설정</summary><div class="mission-publish-section">
   <form class="mission-publish-form" data-mission-publish-form>
     <label>송신 키<input type="password" data-mission-publish-key autocomplete="off" minlength="32" placeholder="운영자 송신 키" required></label>
     <button type="submit" data-mission-start>미션 공유 시작</button>
@@ -662,18 +662,20 @@
       </header>
       <div class="welcome-home-stage">
         <section class="welcome-home-readiness" aria-label="지상국 연결 상태">
-          <div class="welcome-home-status-line"><span>비행 준비</span><span class="welcome-home-state"><i aria-hidden="true"></i><span data-welcome-state>STANDBY</span></span></div>
-          <h1 id="welcomeConnectStatus" role="status" aria-live="polite">지상국 연결 대기</h1>
-          <p id="welcomeConnectDescription" class="welcome-home-description">Wi-Fi 또는 USB로 지상국을 연결하세요.</p>
+          <div class="welcome-home-summary">
+            <div class="welcome-home-status-line"><span>비행 준비</span><span class="welcome-home-state"><i aria-hidden="true"></i><span data-welcome-state>STANDBY</span></span></div>
+            <h1 id="welcomeConnectStatus" role="status" aria-live="polite">지상국 연결 대기</h1>
+            <p id="welcomeConnectDescription" class="welcome-home-description">Wi-Fi 또는 USB로 지상국을 연결하세요.</p>
+          </div>
           <section class="welcome-home-guide" aria-labelledby="welcomeGuideTitle">
             <h2 id="welcomeGuideTitle">연결 가이드</h2>
             <div class="welcome-home-guide-content">
               <ol>
-                <li><b>1</b><span>보드 Wi-Fi에 연결되어 있으면 자동으로 확인합니다.</span></li>
-                <li><b>2</b><span>Wi-Fi 연결이 없으면 허용된 USB 포트를 확인합니다.</span></li>
-                <li><b>3</b><span>처음 연결하는 보드는 USB 목록에서 선택하세요.</span></li>
+                <li>보드의 Wi-Fi에 연결하면 지상국을 자동으로 찾습니다.</li>
+                <li>Wi-Fi가 없으면 허용된 USB 포트를 확인합니다.</li>
+                <li>처음 연결하는 보드는 USB 목록에서 선택하세요.</li>
               </ol>
-              <p id="welcomeConnectHelp">기본 Wi-Fi 비밀번호 12345678 · USB 연결은 데이터 케이블을 사용하세요.</p>
+              <p id="welcomeConnectHelp"><span>기본 Wi-Fi 비밀번호 12345678</span><span>USB 데이터 케이블 사용</span></p>
             </div>
           </section>
         </section>
@@ -696,7 +698,7 @@
           <div id="welcomeMissionMount"></div>
         </section>
         <section id="welcomeSimulationChoices" class="welcome-home-simulation" aria-labelledby="welcomeSimulationTitle" hidden>
-          <header><h2 id="welcomeSimulationTitle">시뮬레이션</h2><p>기체 연결 없이 시작하세요.</p></header>
+          <header><h2 id="welcomeSimulationTitle">시뮬레이션</h2><p>기체 연결 없이 실행</p></header>
           <div class="welcome-home-modes">
             <button type="button" data-simulation-mode="flight">
               <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c4 5 6 11 6 17l-6 8-6-8c0-6 2-12 6-17Z"/><path d="m10 18-5 6v5l7-4m10-7 5 6v5l-7-4M13 17h6"/></svg>
@@ -722,7 +724,6 @@
           </button>
         </nav>
         <div class="welcome-home-connect">
-          <span>Wi-Fi · USB</span>
           <button id="welcomeBoardSearchBtn" type="button" aria-controls="welcomeFcGuide" aria-expanded="false"><span id="welcomeBoardSearchLabel">지상국 연결</span></button>
         </div>
       </footer>
@@ -5063,6 +5064,6 @@
     <button id="controlsOverlayClose" class="controls-overlay-close" type="button" aria-label="close">×</button>
     </div>
 
-  <script src="scripts/flash7-watchdog.js?v=20261124-top-projection"></script>
+  <script src="scripts/flash7-watchdog.js?v=20261221-launch-view"></script>
 </body>
 </html> 

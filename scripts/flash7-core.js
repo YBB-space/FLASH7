@@ -2862,12 +2862,15 @@ function requestMobileMockup3dMesh(){
       }
     }
 
-    function getGyroCameraBasis(){
-      const yawRad = gyroCameraState.yawDeg * DEG_TO_RAD;
+    function getGyroCameraPitchDeg(){
       const pitch = getGyroPreviewMode() === "3d" && gyroSceneView.dollyZoom
         ? getGyroSceneOrbitPitch(gyroCameraState.pitchDeg, gyroCameraState.distance, gyroSceneView.orbitReferenceDistance)
         : gyroCameraState.pitchDeg;
-      const pitchRad = clampLocal(pitch, getGyroPreviewMode() === "3d" ? 0 : -84, 84) * DEG_TO_RAD;
+      return clampLocal(pitch, getGyroPreviewMode() === "3d" ? 0 : -84, 84);
+    }
+    function getGyroCameraBasis(){
+      const yawRad = gyroCameraState.yawDeg * DEG_TO_RAD;
+      const pitchRad = getGyroCameraPitchDeg() * DEG_TO_RAD;
       const cosPitch = Math.cos(pitchRad);
       const orbitDir = [
         Math.sin(yawRad) * cosPitch,
@@ -3555,7 +3558,10 @@ function requestMobileMockup3dMesh(){
         Math.max(gyroCameraState.distance, gyroCameraState.desiredDistance), gyroCameraState.targetY,gyroSceneView.metersPerUnit
       ) : {near:0.05, far:950};
       const resized = gyroGl.width !== w || gyroGl.height !== h;
-      const projection=fullScene?getGyroSceneProjection(gyroCameraState.distance,w/h,clip.near,clip.far,gyroSceneView.preset):{matrix:mat4Perspective(fov*DEG_TO_RAD,w/h,clip.near,clip.far),mode:"perspective",span:0};
+      // The orbit can reach the same overhead angle as the top preset.
+      // Keep the pad clear of the near plane when that angle is reached by dragging.
+      const steepLaunchView = fullScene && getGyroCameraPitchDeg() >= 75 && useGyroLaunchPadScene();
+      const projection=fullScene?getGyroSceneProjection(gyroCameraState.distance,w/h,clip.near,clip.far,gyroSceneView.preset,steepLaunchView):{matrix:mat4Perspective(fov*DEG_TO_RAD,w/h,clip.near,clip.far),mode:"perspective",span:0};
       if(!resized && gyroGl.fov === fov && gyroGl.near === clip.near && gyroGl.far === clip.far && gyroGl.projectionMode===projection.mode && gyroGl.orthographicSpan===projection.span) return;
       if(resized){
         gyroGl.width = w;
@@ -5188,7 +5194,8 @@ function requestMobileMockup3dMesh(){
       const gl = gyroGl.gl;
       const previewMode = getGyroPreviewMode();
       const showWorldDecor = (previewMode === "3d");
-      const launchPadActive=showWorldDecor&&gyroRocketMeshKey==="araea_i"&&isAraeaFlightSimulation();
+      const launchPadActive=gyroRocketMeshKey==="araea_i"&&useGyroLaunchPadScene();
+      const onLaunchRail=launchPadActive&&simState.railExitMs==null;
       const separation = Math.max(0, Math.min(1, cameraStageSeparationProgress));
       const dualStagePathActive = showWorldDecor && (
         cameraStageSeparationLatched ||
@@ -5231,7 +5238,7 @@ function requestMobileMockup3dMesh(){
         const motionEpoch=gyroRocketMeshKey+(launchPadActive?":launch-pad":"");
         primaryUiQuat=applyGyroSceneMotion(1,pathRender,gyroPathState.renderScaleY,primaryUiQuat||getGyroRocketModelQuat(),motionEpoch,renderNow);
         if(secondStagePathRender)secondaryUiQuat=applyGyroSceneMotion(2,secondStagePathRender,gyroPathState.renderScaleY,secondaryUiQuat||primaryUiQuat,gyroRocketMeshKey,renderNow);
-        if(launchPadActive)primaryUiQuat=constrainGyroLaunchRailFrame(pathRender,primaryUiQuat,simState.railExitMs==null);
+        if(onLaunchRail)primaryUiQuat=constrainGyroLaunchRailFrame(pathRender,primaryUiQuat,true);
       }
       const rocketDisplayScale = showWorldDecor
         ? getGyroSceneRocketScale(gyroPathState.renderScaleY)
@@ -5294,9 +5301,9 @@ function requestMobileMockup3dMesh(){
       };
       let lookTargetSource = (inCameraPreview || showWorldDecor)
         ? {
-            x:rocketLookTarget.x,
+            x:onLaunchRail ? rocketRenderPos.x : rocketLookTarget.x,
             y:rocketLookTarget.y + (inCameraPreview ? GYRO_CAMERA_PREVIEW_TARGET_Y_OFFSET : 0),
-            z:rocketLookTarget.z
+            z:onLaunchRail ? rocketRenderPos.z : rocketLookTarget.z
           }
         : {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.46, z:0};
       const rocketLength = GYRO_ROCKET_TARGET_LENGTH * rocketDisplayScale;

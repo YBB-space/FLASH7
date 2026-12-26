@@ -4,6 +4,17 @@
  */
 const GYRO_LAUNCH_RAIL=Object.freeze({lengthM:5.2,widthM:.0381,baseM:.35,nozzleM:.35,
   lowerGuideM:.55,upperGuideM:2.05,headingDeg:34,pitchDeg:90,rocketLengthM:3.409});
+// Keep the display's rail behind the vehicle on the central plane of the support frame.
+const GYRO_LAUNCH_RAIL_DISPLAY_Z = -Math.hypot(.095,.095);
+
+function useGyroLaunchPadScene(){
+  return getGyroPreviewMode() === "3d" && isAraeaFlightSimulation();
+}
+
+function getGyroLaunchPadDisplayRotation(){
+  return quatToMat4(quatFromAxisAngle([0,1,0],GYRO_CAMERA_DEFAULT.yawDeg*DEG_TO_RAD));
+}
+
 function getGyroLaunchRailTravelM(){return GYRO_LAUNCH_RAIL.lengthM-GYRO_LAUNCH_RAIL.lowerGuideM;}
 function getGyroLaunchPadFrameBounds(metersPerUnit){
   const units=getGyroSceneMetersPerUnit(metersPerUnit);
@@ -49,7 +60,7 @@ function buildGyroLaunchPadGeometry(){
       for(const index of [0,1,2,0,2,3]){mesh.pos.push(...points[face[index]]);mesh.norm.push(...normal);mesh.col.push(...color);}
     }
   }
-  const x=.095,z=-.095,base=GYRO_LAUNCH_RAIL.baseM,top=base+GYRO_LAUNCH_RAIL.lengthM;
+  const x=0,z=GYRO_LAUNCH_RAIL_DISPLAY_Z,base=GYRO_LAUNCH_RAIL.baseM,top=base+GYRO_LAUNCH_RAIL.lengthM;
   // Four lands and two internal webs suggest the open T-slots without a heavy mesh.
   const half=GYRO_LAUNCH_RAIL.widthM/2,land=.010;
   for(const dx of [-half+land/2,half-land/2])for(const dz of [-half+land/2,half-land/2])beam(pad,[x+dx,base,z+dz],[x+dx,top,z+dz],land,land,aluminum);
@@ -64,11 +75,12 @@ function buildGyroLaunchPadGeometry(){
   for(const h of [.55,1.8,3.05,4.2])beam(pad,[x,h,z-.23],[x,h,z],.07,.035,steel);
   beam(pad,[0,.12,.22],[0,.25,-.30],.64,.016,plate);
   // Adjustable mechanical standoff below the nozzle; leaves the exhaust path open.
-  beam(pad,[x,base,z],[.058,base,-.058],.025,.025,dark);
+  beam(pad,[x,base,z],[x,base,-.058*Math.SQRT2],.025,.025,dark);
+  const guideZ=z+half;
   for(const h of [GYRO_LAUNCH_RAIL.lowerGuideM,GYRO_LAUNCH_RAIL.upperGuideM]){
     const y=h-GYRO_LAUNCH_RAIL.rocketLengthM/2;
-    beam(guides,[.053,y,-.053],[.081,y,-.081],.018,.018,dark);
-    beam(guides,[.077,y-.011,-.077],[.077,y+.011,-.077],.027,.012,steel);
+    beam(guides,[x,y,-.053*Math.SQRT2],[x,y,guideZ],.018,.018,dark);
+    beam(guides,[x,y-.011,guideZ],[x,y+.011,guideZ],.027,.012,steel);
   }
   return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},railBaseM:base,railTopM:top};
 }
@@ -80,8 +92,11 @@ function disposeGyroLaunchPadBuffers(gl,buffers){for(const mesh of Object.values
 function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation){
   const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),buffers=gyroGl.launchPad;
   if(!buffers)return;
-  const scale=mat4Scale(1/units,1/units,1/units),padRotation=quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0));
+  const scale=mat4Scale(1/units,1/units,1/units);
+  const displayFrame=mat4Mul(getGyroLaunchPadDisplayRotation(),scale);
+  const padRotation=quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0));
   const padStyle={...style,materialDetail:0,colorLift:0,sheen:.05,fogNear:120/units,fogFar:500/units};
-  const padModel=mat4Mul(padRotation,scale),guideModel=mat4Mul(mat4Translate(rocketPosition.x,rocketPosition.y,rocketPosition.z),mat4Mul(rocketRotation,scale));
+  const padModel=mat4Mul(padRotation,displayFrame);
+  const guideModel=mat4Mul(mat4Translate(rocketPosition.x,rocketPosition.y,rocketPosition.z),mat4Mul(rocketRotation,displayFrame));
   for(const [mesh,model]of [[buffers.pad,padModel],[buffers.guides,guideModel]])drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,mesh.count,model,view,padStyle);
 }

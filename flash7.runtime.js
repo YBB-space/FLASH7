@@ -2863,12 +2863,15 @@ function requestMobileMockup3dMesh(){
       }
     }
 
-    function getGyroCameraBasis(){
-      const yawRad = gyroCameraState.yawDeg * DEG_TO_RAD;
+    function getGyroCameraPitchDeg(){
       const pitch = getGyroPreviewMode() === "3d" && gyroSceneView.dollyZoom
         ? getGyroSceneOrbitPitch(gyroCameraState.pitchDeg, gyroCameraState.distance, gyroSceneView.orbitReferenceDistance)
         : gyroCameraState.pitchDeg;
-      const pitchRad = clampLocal(pitch, getGyroPreviewMode() === "3d" ? 0 : -84, 84) * DEG_TO_RAD;
+      return clampLocal(pitch, getGyroPreviewMode() === "3d" ? 0 : -84, 84);
+    }
+    function getGyroCameraBasis(){
+      const yawRad = gyroCameraState.yawDeg * DEG_TO_RAD;
+      const pitchRad = getGyroCameraPitchDeg() * DEG_TO_RAD;
       const cosPitch = Math.cos(pitchRad);
       const orbitDir = [
         Math.sin(yawRad) * cosPitch,
@@ -3556,7 +3559,10 @@ function requestMobileMockup3dMesh(){
         Math.max(gyroCameraState.distance, gyroCameraState.desiredDistance), gyroCameraState.targetY,gyroSceneView.metersPerUnit
       ) : {near:0.05, far:950};
       const resized = gyroGl.width !== w || gyroGl.height !== h;
-      const projection=fullScene?getGyroSceneProjection(gyroCameraState.distance,w/h,clip.near,clip.far,gyroSceneView.preset):{matrix:mat4Perspective(fov*DEG_TO_RAD,w/h,clip.near,clip.far),mode:"perspective",span:0};
+      // The orbit can reach the same overhead angle as the top preset.
+      // Keep the pad clear of the near plane when that angle is reached by dragging.
+      const steepLaunchView = fullScene && getGyroCameraPitchDeg() >= 75 && useGyroLaunchPadScene();
+      const projection=fullScene?getGyroSceneProjection(gyroCameraState.distance,w/h,clip.near,clip.far,gyroSceneView.preset,steepLaunchView):{matrix:mat4Perspective(fov*DEG_TO_RAD,w/h,clip.near,clip.far),mode:"perspective",span:0};
       if(!resized && gyroGl.fov === fov && gyroGl.near === clip.near && gyroGl.far === clip.far && gyroGl.projectionMode===projection.mode && gyroGl.orthographicSpan===projection.span) return;
       if(resized){
         gyroGl.width = w;
@@ -5189,7 +5195,8 @@ function requestMobileMockup3dMesh(){
       const gl = gyroGl.gl;
       const previewMode = getGyroPreviewMode();
       const showWorldDecor = (previewMode === "3d");
-      const launchPadActive=showWorldDecor&&gyroRocketMeshKey==="araea_i"&&isAraeaFlightSimulation();
+      const launchPadActive=gyroRocketMeshKey==="araea_i"&&useGyroLaunchPadScene();
+      const onLaunchRail=launchPadActive&&simState.railExitMs==null;
       const separation = Math.max(0, Math.min(1, cameraStageSeparationProgress));
       const dualStagePathActive = showWorldDecor && (
         cameraStageSeparationLatched ||
@@ -5232,7 +5239,7 @@ function requestMobileMockup3dMesh(){
         const motionEpoch=gyroRocketMeshKey+(launchPadActive?":launch-pad":"");
         primaryUiQuat=applyGyroSceneMotion(1,pathRender,gyroPathState.renderScaleY,primaryUiQuat||getGyroRocketModelQuat(),motionEpoch,renderNow);
         if(secondStagePathRender)secondaryUiQuat=applyGyroSceneMotion(2,secondStagePathRender,gyroPathState.renderScaleY,secondaryUiQuat||primaryUiQuat,gyroRocketMeshKey,renderNow);
-        if(launchPadActive)primaryUiQuat=constrainGyroLaunchRailFrame(pathRender,primaryUiQuat,simState.railExitMs==null);
+        if(onLaunchRail)primaryUiQuat=constrainGyroLaunchRailFrame(pathRender,primaryUiQuat,true);
       }
       const rocketDisplayScale = showWorldDecor
         ? getGyroSceneRocketScale(gyroPathState.renderScaleY)
@@ -5295,9 +5302,9 @@ function requestMobileMockup3dMesh(){
       };
       let lookTargetSource = (inCameraPreview || showWorldDecor)
         ? {
-            x:rocketLookTarget.x,
+            x:onLaunchRail ? rocketRenderPos.x : rocketLookTarget.x,
             y:rocketLookTarget.y + (inCameraPreview ? GYRO_CAMERA_PREVIEW_TARGET_Y_OFFSET : 0),
-            z:rocketLookTarget.z
+            z:onLaunchRail ? rocketRenderPos.z : rocketLookTarget.z
           }
         : {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.46, z:0};
       const rocketLength = GYRO_ROCKET_TARGET_LENGTH * rocketDisplayScale;
@@ -8953,9 +8960,6 @@ function requestMobileMockup3dMesh(){
       if(el.welcomeFcGuideStatus && el.welcomeFcGuideStatus.textContent !== guideStatus) el.welcomeFcGuideStatus.textContent = guideStatus;
     }
     function syncWelcomeConnectCopy(){
-      if(el.welcomeConnectHelp){
-        el.welcomeConnectHelp.textContent = "기본 Wi-Fi 비밀번호 12345678 · USB 연결은 데이터 케이블을 사용하세요.";
-      }
       syncWelcomePrimaryAction();
       if(el.welcomeReplayBtn){
         const label = "리플레이";
@@ -18292,8 +18296,8 @@ const GYRO_SCENE_ZOOM_MAX = 22.5;
 const GYRO_SCENE_FRAME_MAX = 500;
 const GYRO_SCENE_CAMERA_FLOOR = 0.08;
 
-function getGyroSceneProjection(distance,aspect,near,far,preset){
-  if(preset!=="top")return {matrix:mat4Perspective(GYRO_SCENE_FOV_DEG*DEG_TO_RAD,aspect,near,far),mode:"perspective",span:0};
+function getGyroSceneProjection(distance,aspect,near,far,preset,steepLaunchView=false){
+  if(preset!=="top" && !steepLaunchView)return {matrix:mat4Perspective(GYRO_SCENE_FOV_DEG*DEG_TO_RAD,aspect,near,far),mode:"perspective",span:0};
   const span=2*Math.max(1e-8,distance)*Math.tan(GYRO_SCENE_FOV_DEG*DEG_TO_RAD*.5),width=span*Math.max(.01,aspect);
   return {matrix:[2/width,0,0,0, 0,2/span,0,0, 0,0,-2/(far-near),0, 0,0,-(far+near)/(far-near),1],mode:"orthographic",span};
 }
@@ -18462,7 +18466,8 @@ function setGyroScenePreset(preset){
   if(!poses[preset]) return;
   gyroSceneView.preset = preset;
   gyroSceneView.userAdjusted = true;
-  gyroCameraState.yawDeg = poses[preset][0];
+  gyroCameraState.yawDeg = preset === "top" && useGyroLaunchPadScene()
+    ? GYRO_CAMERA_DEFAULT.yawDeg : poses[preset][0];
   gyroCameraState.pitchDeg = poses[preset][1];
   gyroSceneView.dollyZoom = false;
   gyroSceneView.orbitReferenceDistance = gyroCameraState.distance || gyroCameraState.desiredDistance || 1;
@@ -18734,6 +18739,17 @@ function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view){
  */
 const GYRO_LAUNCH_RAIL=Object.freeze({lengthM:5.2,widthM:.0381,baseM:.35,nozzleM:.35,
   lowerGuideM:.55,upperGuideM:2.05,headingDeg:34,pitchDeg:90,rocketLengthM:3.409});
+// Keep the display's rail behind the vehicle on the central plane of the support frame.
+const GYRO_LAUNCH_RAIL_DISPLAY_Z = -Math.hypot(.095,.095);
+
+function useGyroLaunchPadScene(){
+  return getGyroPreviewMode() === "3d" && isAraeaFlightSimulation();
+}
+
+function getGyroLaunchPadDisplayRotation(){
+  return quatToMat4(quatFromAxisAngle([0,1,0],GYRO_CAMERA_DEFAULT.yawDeg*DEG_TO_RAD));
+}
+
 function getGyroLaunchRailTravelM(){return GYRO_LAUNCH_RAIL.lengthM-GYRO_LAUNCH_RAIL.lowerGuideM;}
 function getGyroLaunchPadFrameBounds(metersPerUnit){
   const units=getGyroSceneMetersPerUnit(metersPerUnit);
@@ -18779,7 +18795,7 @@ function buildGyroLaunchPadGeometry(){
       for(const index of [0,1,2,0,2,3]){mesh.pos.push(...points[face[index]]);mesh.norm.push(...normal);mesh.col.push(...color);}
     }
   }
-  const x=.095,z=-.095,base=GYRO_LAUNCH_RAIL.baseM,top=base+GYRO_LAUNCH_RAIL.lengthM;
+  const x=0,z=GYRO_LAUNCH_RAIL_DISPLAY_Z,base=GYRO_LAUNCH_RAIL.baseM,top=base+GYRO_LAUNCH_RAIL.lengthM;
   // Four lands and two internal webs suggest the open T-slots without a heavy mesh.
   const half=GYRO_LAUNCH_RAIL.widthM/2,land=.010;
   for(const dx of [-half+land/2,half-land/2])for(const dz of [-half+land/2,half-land/2])beam(pad,[x+dx,base,z+dz],[x+dx,top,z+dz],land,land,aluminum);
@@ -18794,11 +18810,12 @@ function buildGyroLaunchPadGeometry(){
   for(const h of [.55,1.8,3.05,4.2])beam(pad,[x,h,z-.23],[x,h,z],.07,.035,steel);
   beam(pad,[0,.12,.22],[0,.25,-.30],.64,.016,plate);
   // Adjustable mechanical standoff below the nozzle; leaves the exhaust path open.
-  beam(pad,[x,base,z],[.058,base,-.058],.025,.025,dark);
+  beam(pad,[x,base,z],[x,base,-.058*Math.SQRT2],.025,.025,dark);
+  const guideZ=z+half;
   for(const h of [GYRO_LAUNCH_RAIL.lowerGuideM,GYRO_LAUNCH_RAIL.upperGuideM]){
     const y=h-GYRO_LAUNCH_RAIL.rocketLengthM/2;
-    beam(guides,[.053,y,-.053],[.081,y,-.081],.018,.018,dark);
-    beam(guides,[.077,y-.011,-.077],[.077,y+.011,-.077],.027,.012,steel);
+    beam(guides,[x,y,-.053*Math.SQRT2],[x,y,guideZ],.018,.018,dark);
+    beam(guides,[x,y-.011,guideZ],[x,y+.011,guideZ],.027,.012,steel);
   }
   return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},railBaseM:base,railTopM:top};
 }
@@ -18810,9 +18827,12 @@ function disposeGyroLaunchPadBuffers(gl,buffers){for(const mesh of Object.values
 function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation){
   const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),buffers=gyroGl.launchPad;
   if(!buffers)return;
-  const scale=mat4Scale(1/units,1/units,1/units),padRotation=quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0));
+  const scale=mat4Scale(1/units,1/units,1/units);
+  const displayFrame=mat4Mul(getGyroLaunchPadDisplayRotation(),scale);
+  const padRotation=quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0));
   const padStyle={...style,materialDetail:0,colorLift:0,sheen:.05,fogNear:120/units,fogFar:500/units};
-  const padModel=mat4Mul(padRotation,scale),guideModel=mat4Mul(mat4Translate(rocketPosition.x,rocketPosition.y,rocketPosition.z),mat4Mul(rocketRotation,scale));
+  const padModel=mat4Mul(padRotation,displayFrame);
+  const guideModel=mat4Mul(mat4Translate(rocketPosition.x,rocketPosition.y,rocketPosition.z),mat4Mul(rocketRotation,displayFrame));
   for(const [mesh,model]of [[buffers.pad,padModel],[buffers.guides,guideModel]])drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,mesh.count,model,view,padStyle);
 }
 
@@ -43384,7 +43404,6 @@ function bindPlatformLayoutEvents(scope){
       el.welcomeConnectDescription = document.getElementById("welcomeConnectDescription");
       el.welcomeFcGuideStatus = document.getElementById("welcomeFcGuideStatus");
       el.welcomeEnterGroundBtn = document.getElementById("welcomeEnterGroundBtn");
-      el.welcomeConnectHelp = document.getElementById("welcomeConnectHelp");
       el.welcomeBoardSearchBtn = document.getElementById("welcomeBoardSearchBtn");
       el.welcomeBoardSearchLabel = document.getElementById("welcomeBoardSearchLabel");
       el.welcomeReplayBtn = document.getElementById("welcomeReplayBtn");

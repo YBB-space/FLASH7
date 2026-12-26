@@ -849,7 +849,6 @@
       el.welcomeConnectDescription = document.getElementById("welcomeConnectDescription");
       el.welcomeFcGuideStatus = document.getElementById("welcomeFcGuideStatus");
       el.welcomeEnterGroundBtn = document.getElementById("welcomeEnterGroundBtn");
-      el.welcomeConnectHelp = document.getElementById("welcomeConnectHelp");
       el.welcomeBoardSearchBtn = document.getElementById("welcomeBoardSearchBtn");
       el.welcomeBoardSearchLabel = document.getElementById("welcomeBoardSearchLabel");
       el.welcomeReplayBtn = document.getElementById("welcomeReplayBtn");

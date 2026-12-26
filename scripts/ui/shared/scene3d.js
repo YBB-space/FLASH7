@@ -9,8 +9,8 @@ const GYRO_SCENE_ZOOM_MAX = 22.5;
 const GYRO_SCENE_FRAME_MAX = 500;
 const GYRO_SCENE_CAMERA_FLOOR = 0.08;
 
-function getGyroSceneProjection(distance,aspect,near,far,preset){
-  if(preset!=="top")return {matrix:mat4Perspective(GYRO_SCENE_FOV_DEG*DEG_TO_RAD,aspect,near,far),mode:"perspective",span:0};
+function getGyroSceneProjection(distance,aspect,near,far,preset,steepLaunchView=false){
+  if(preset!=="top" && !steepLaunchView)return {matrix:mat4Perspective(GYRO_SCENE_FOV_DEG*DEG_TO_RAD,aspect,near,far),mode:"perspective",span:0};
   const span=2*Math.max(1e-8,distance)*Math.tan(GYRO_SCENE_FOV_DEG*DEG_TO_RAD*.5),width=span*Math.max(.01,aspect);
   return {matrix:[2/width,0,0,0, 0,2/span,0,0, 0,0,-2/(far-near),0, 0,0,-(far+near)/(far-near),1],mode:"orthographic",span};
 }
@@ -179,7 +179,8 @@ function setGyroScenePreset(preset){
   if(!poses[preset]) return;
   gyroSceneView.preset = preset;
   gyroSceneView.userAdjusted = true;
-  gyroCameraState.yawDeg = poses[preset][0];
+  gyroCameraState.yawDeg = preset === "top" && useGyroLaunchPadScene()
+    ? GYRO_CAMERA_DEFAULT.yawDeg : poses[preset][0];
   gyroCameraState.pitchDeg = poses[preset][1];
   gyroSceneView.dollyZoom = false;
   gyroSceneView.orbitReferenceDistance = gyroCameraState.distance || gyroCameraState.desiredDistance || 1;
