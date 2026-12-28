@@ -1,6 +1,9 @@
 /* Start views reuse the existing mission and replay controls without modal shells. */
 let welcomeMissionSettingsState=null;
 let welcomeReplayPickerState=null;
+let welcomeSimulationMode=null;
+let welcomeVehiclePortal=null;
+let welcomeVehicleTransition=null;
 const welcomeConnectionSurfaces=new Map();
 let welcomeBoardLink=null;
 function recordWelcomeBoardLink(data,source){
@@ -34,38 +37,191 @@ function releaseWelcomeConnectionSurface(node){
 function setWelcomeStartView(view){
   const root=el.welcomeConnectScreen;
   if(!root) return;
-  const next=["flight","simulation","replay","mission","fc"].includes(view) ? view : "flight";
+  const next=["flight","replay","mission","fc"].includes(view) ? view : "flight";
+  setWelcomeSimulationChoicesVisible(false,false);
   root.dataset.welcomeView=next;
   if(next!=="mission" && welcomeMissionSettingsState) finishWelcomeMissionSettings();
   if(next!=="replay" && welcomeReplayPickerState) setReplayDataPickerVisible(false);
-  for(const [id,name] of [["welcomeSimulationChoices","simulation"],["welcomeReplayPane","replay"],["welcomeMissionPane","mission"],["welcomeFcGuide","fc"]]){
+  for(const [id,name] of [["welcomeReplayPane","replay"],["welcomeMissionPane","mission"],["welcomeFcGuide","fc"]]){
     const node=document.getElementById(id);if(node) node.hidden=next!==name;
   }
-  for(const [id,name] of [["welcomeFlightBtn","flight"],["welcomeReplayBtn","replay"],["welcomeSimConnectBtn","simulation"]]){
-    const node=document.getElementById(id);if(node) node.setAttribute("aria-pressed",String(next===name));
+  for(const [id,name] of [["welcomeFlightBtn","flight"],["welcomeReplayBtn","replay"]]){
+    const node=document.getElementById(id);
+    if(node) node.setAttribute("aria-pressed",String(next===name));
   }
-  const simulation=document.getElementById("welcomeSimConnectBtn");
-  if(simulation) simulation.setAttribute("aria-expanded",String(next==="simulation"));
   const mission=document.getElementById("welcomeMissionBtn");
   if(mission) mission.setAttribute("aria-expanded",String(next==="mission"));
   el.welcomeBoardSearchBtn?.setAttribute("aria-expanded",String(next==="fc"));
+  if(next==="flight" && welcomeSimulationMode) syncWelcomePrimaryAction();
+  syncWelcomeVehiclePreview();
+  // Fetch the launch-site ground while the home screen is open so entry does not wait for it.
+  if(welcomeSimulationMode==="flight") ensureGyroTerrain();
 }
+function restoreWelcomeVehiclePreview(){
+  const viewport=el.gyro3dViewport;
+  if(!viewport || !welcomeVehiclePortal) return;
+  const {parent,next}=welcomeVehiclePortal;
+  welcomeVehiclePortal=null;
+  parent.insertBefore(viewport,next?.parentNode===parent?next:null);
+  viewport.classList.remove("is-welcome-preview-mounted");
+}
+function syncWelcomeVehiclePreview(){
+  const viewport=el.gyro3dViewport;
+  if(!viewport) return;
+  const root=el.welcomeConnectScreen;
+  const mount=document.getElementById("welcomeVehicleMount");
+  const visible=!!welcomeSimulationMode && root?.dataset.welcomeView==="flight" && isWelcomeStartVisible();
+  if(!visible || !mount){
+    restoreWelcomeVehiclePreview();
+    return;
+  }
+  const status=document.getElementById("welcomeVehicleModelStatus");
+  if(!gyroGl){
+    if(status) status.textContent="3D 모델을 표시할 수 없습니다.";
+    return;
+  }
+  if(!welcomeVehiclePortal){
+    welcomeVehiclePortal={parent:viewport.parentNode,next:viewport.nextSibling};
+    mount.appendChild(viewport);
+    viewport.classList.add("is-welcome-preview-mounted");
+  }
+  renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+}
+// A detached copy keeps the home text on screen while the live welcome state resets.
+function createWelcomeExitLayer(){
+  const layer=el.welcomeConnectScreen.cloneNode(true);
+  layer.classList.add("is-leaving");
+  layer.setAttribute("aria-hidden","true");
+  layer.inert=true;
+  for(const field of layer.querySelectorAll("[name]")) field.removeAttribute("name");
+  const picture=layer.querySelector("canvas");
+  if(picture){
+    // WebGL contents only survive until the next composite, so draw and copy together.
+    renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+    picture.width=gyroGl.canvas.width;picture.height=gyroGl.canvas.height;
+    picture.getContext("2d")?.drawImage(gyroGl.canvas,0,0);
+  }
+  return layer;
+}
+function fadeInAroundVehicle(canvas){
+  for(let node=canvas;node.parentElement && node!==document.body;node=node.parentElement){
+    for(const sibling of node.parentElement.children){
+      if(sibling!==node && !sibling.classList.contains("is-leaving")){
+        sibling.animate([{opacity:0,offset:0}],{duration:600,delay:400,easing:"ease-out",fill:"backwards"});
+      }
+    }
+  }
+}
+function enterWelcomeSimulationWithPreview(mode){
+  const viewport=el.gyro3dViewport;
+  if(mode!=="flight" || !welcomeVehiclePortal || !viewport || !gyroGl ||
+     gyroGl.loadedRocketKey!==gyroRocketMeshKey || !gyroGl.welcomeCamera || document.hidden ||
+     window.matchMedia("(prefers-reduced-motion: reduce)").matches){
+    startWelcomeSimulation(mode);
+    return;
+  }
+  if(welcomeVehicleTransition) return;
+  const from=gyroGl.canvas.getBoundingClientRect();
+  if(!from.width || !from.height){
+    startWelcomeSimulation(mode);
+    return;
+  }
+  const body=document.body;
+  body.classList.add("welcome-vehicle-transition");
+  const transition={from,camera:gyroGl.welcomeCamera,startedAt:performance.now(),duration:1050};
+  welcomeVehicleTransition=transition;
+  const exitLayer=createWelcomeExitLayer();
+  const finish=()=>{
+    welcomeVehicleTransition=null;
+    exitLayer.remove();
+    body.classList.remove("welcome-vehicle-transition");
+    syncDesktopSplitEntry();
+    document.getElementById("desktopSplitEntry")?.animate([{opacity:0,offset:0}],{duration:300,easing:"ease-out"});
+  };
+  const draw=()=>{
+    if(welcomeVehicleTransition!==transition) return;
+    try{
+      const done=document.hidden || !simEnabled || performance.now()-transition.startedAt>=transition.duration;
+      if(done) welcomeVehicleTransition=null;
+      renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+      if(done) finish();
+      else requestAnimationFrame(draw);
+    }catch(error){
+      finish();
+      throw error;
+    }
+  };
+  try{
+    startWelcomeSimulation(mode);
+    const to=gyroGl.canvas.getBoundingClientRect();
+    // Mobile opens on another panel: dissolve the whole home picture there instead.
+    if(!to.width || !to.height || to.left>=window.innerWidth) exitLayer.classList.add("is-covering");
+    else fadeInAroundVehicle(gyroGl.canvas);
+    body.appendChild(exitLayer);
+    transition.startedAt=performance.now();
+  }catch(error){
+    finish();
+    throw error;
+  }
+  draw();
+}
+
 function openWelcomeFcGuide(){
   if(!isWelcomeStartVisible() || !isWelcomeConnectionReady()) return;
   setWelcomeStartView("fc");
   el.welcomeEnterGroundBtn?.focus({preventScroll:true});
 }
-function setWelcomeSimulationChoicesVisible(visible){
-  setWelcomeStartView(visible ? "simulation" : "flight");
-  const target=document.querySelector(visible ? '#welcomeSimulationChoices [data-simulation-mode]' : '#welcomeSimConnectBtn');
-  if(target && isWelcomeStartVisible()) target.focus({preventScroll:true});
+function setWelcomeSimulationChoicesVisible(visible,focus=true){
+  const choices=document.getElementById("welcomeSimulationChoices");
+  const trigger=document.getElementById("welcomeSimConnectBtn");
+  if(!choices || !trigger) return;
+  choices.hidden=!visible;
+  trigger.setAttribute("aria-expanded",String(visible));
+  if(focus && isWelcomeStartVisible()){
+    const target=visible ? choices.querySelector('[aria-pressed="true"]') || choices.querySelector('button') : trigger;
+    target?.focus({preventScroll:true});
+  }
+}
+function setWelcomeSimulationMode(mode){
+  welcomeSimulationMode=mode;
+  const root=el.welcomeConnectScreen;
+  if(!root) return;
+  root.dataset.welcomeSimulation=mode || "";
+  const label=root.querySelector("[data-welcome-readiness-label]");
+  if(label) label.textContent=mode?"시뮬레이션 준비":"비행 준비";
+  const title=root.querySelector("[data-welcome-simulation-title]");
+  if(title) title.textContent=mode==="daq"?"DAQ":"FLIGHT";
+  const details=root.querySelector("[data-welcome-simulation-details]");
+  if(details) details.textContent=mode==="daq"?"추진기관 · 센서 계측":"고도 · 자세 · 비행 시퀀스";
+  for(const button of root.querySelectorAll("[data-simulation-mode]")){
+    button.setAttribute("aria-pressed",String(button.dataset.simulationMode===mode));
+  }
+  if(!mode) restoreWelcomeVehiclePreview();
+}
+function selectWelcomeSimulation(mode){
+  if(!isWelcomeStartVisible() || welcomeBoardSearchBusy || !["flight","daq"].includes(mode)) return;
+  welcomeDiscoveryEpoch++;
+  setWelcomeSimulationMode(mode);
+  setWelcomeStartView("flight");
+  setWelcomeConnectStatus("connected","연결 완료");
+  el.welcomeBoardSearchBtn?.focus({preventScroll:true});
 }
 function selectWelcomeFlight(){
   setWelcomeStartView("flight");
+  if(welcomeSimulationMode){
+    setWelcomeConnectStatus("connected","연결 완료");
+    document.getElementById("welcomeFlightBtn")?.focus({preventScroll:true});
+    return;
+  }
   if(uiSettings && !isVerifiedBoardTransportConnected()){
     uiSettings.opMode="flight";setFlashLinkDisplayDataMode("flight");saveSettings();applySettingsToUI();
   }
   document.getElementById("welcomeFlightBtn")?.focus({preventScroll:true});
+}
+function clearWelcomeSimulation(){
+  setWelcomeSimulationMode(null);
+  selectWelcomeFlight();
+  syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
 }
 function openWelcomeMissionSettings(){
   if(!isWelcomeStartVisible() || welcomeBoardSearchBusy) return;

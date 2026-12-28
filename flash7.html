@@ -127,7 +127,7 @@
   <!-- Preload 축소: AP 모드/저메모리 환경에서 동시 요청 버스트를 줄임 -->
   <script>
     (function(){
-    var ASSET_VER = "20261221-launch-view";
+    var ASSET_VER = "20261226-pad-camera-entry";
       window.__flashBoot = window.__flashBoot || {jsReady:false,lastError:"",phase:"static_loader",version:ASSET_VER};
       var isLocalPreview = !!window.__flashBoot.localPreview;
       var beaconEnabled = (window.__flashBoot.beaconEnabled !== false);
@@ -365,19 +365,58 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles/flash7-app.css?v=20261221-launch-view">
+  <link rel="stylesheet" href="styles/flash7-app.css?v=20261226-pad-camera-entry">
 </head>
 <body>
   <!-- ✅ LOCKOUT 배경 오버레이 -->
   <div id="lockoutBg" class="lockout-bg" aria-hidden="true"></div>
 
-  <!-- ✅ SPLASH: FLASH 로고 + 이미지 프리로드 -->
-  <div id="splash" aria-label="loading">
-    <img class="splash-logo splash-logo--flash" src="img/Flash_logo.svg" alt="FLASH">
-    <div id="splashLoading" data-i18n-html="splashLoading">로딩중<span id="splashDots"></span></div>
+  <div id="splash" role="status" aria-label="FLASH7 로딩 중">
+    <svg class="splash-logo" viewBox="-8 -8 133 129" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <path id="flashIntroUpper" pathLength="100" d="M13.6367 2.02912L0.519489 25.1952C-0.211495 26.4862 -0.167919 28.0757 0.632695 29.3247L11.1593 45.7467C12.7955 48.2993 16.566 48.1745 18.0298 45.5192L28.1905 27.0885C28.8941 25.8122 30.2361 25.0196 31.6935 25.0196H102.902C104.347 25.0196 105.679 24.241 106.387 22.9825L115.973 5.96288C117.475 3.29644 115.548 0 112.488 0H17.1174C15.6764 0 14.3467 0.775132 13.6367 2.02912Z"/>
+        <path id="flashIntroLower" pathLength="100" d="M35.9082 41.1446L8.25275 89.7893C7.51829 91.0811 7.56057 92.6737 8.36253 93.9248L18.9168 110.39C20.546 112.932 24.296 112.821 25.773 110.188L50.4577 66.1842C51.1655 64.9224 52.4995 64.1412 53.9463 64.1412H80.1749C81.6192 64.1412 82.9514 63.3625 83.6602 62.1041L93.2455 45.0845C94.7472 42.418 92.8205 39.1216 89.7602 39.1216H39.3855C37.9469 39.1216 36.6192 39.8941 35.9082 41.1446Z"/>
+        <linearGradient id="flashIntroRim" x1="0" y1="0" x2=".72" y2="1">
+          <stop offset="0" stop-color="#fbfdff"/>
+          <stop offset=".24" stop-color="#d5dce4"/>
+          <stop offset=".48" stop-color="#718395"/>
+          <stop offset=".7" stop-color="#f0f5fa"/>
+          <stop offset="1" stop-color="#97a5b2"/>
+        </linearGradient>
+      </defs>
+      <g class="splash-logo-fill">
+        <use href="#flashIntroUpper"/>
+        <use href="#flashIntroLower"/>
+      </g>
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <use class="splash-logo-outline" href="#flashIntroUpper"/>
+        <use class="splash-logo-outline splash-logo-lower" href="#flashIntroLower"/>
+        <use class="splash-logo-glint" href="#flashIntroUpper"/>
+        <use class="splash-logo-glint splash-logo-lower" href="#flashIntroLower"/>
+      </g>
+    </svg>
   </div>
+
   <script>
     (function(){
+      // Start the visual timeline as soon as the splash is parsed.
+      var logo = document.querySelector("#splash .splash-logo");
+      window.__flashBoot.introReady = new Promise(function(resolve){
+        if(!logo || window.matchMedia("(prefers-reduced-motion: reduce)").matches){
+          resolve();
+          return;
+        }
+        var timeout = setTimeout(finish, 2400);
+        function finish(){
+          clearTimeout(timeout);
+          logo.removeEventListener("animationend", onEnd);
+          resolve();
+        }
+        function onEnd(event){
+          if(event.target === logo && event.animationName === "flash-intro-settle") finish();
+        }
+        logo.addEventListener("animationend", onEnd);
+      });
       function forceOpenApp(reason){
         try{
           if(window.__flashBoot && window.__flashBoot.jsReady) return;
@@ -405,18 +444,19 @@
     </section>
     <button id="alarmHistoryToggle" class="alarm-history-toggle" type="button" aria-label="Open notifications" title="Notifications" aria-controls="alarmHistoryPanel" aria-expanded="false">NOTIFICATIONS</button>
     <button id="controlCenterToggle" class="control-center-toggle" type="button" aria-label="Open control" title="Control" aria-controls="controlCenterPanel" aria-expanded="false">CONTROL</button>
+    <button class="control-center-toggle settings-toggle" type="button" data-control-center-action="settings" aria-label="설정">SETTINGS</button>
     <aside id="alarmHistoryPanel" class="alarm-history-panel hidden" aria-label="알림 센터" aria-hidden="true">
-      <header class="alarm-history-header"><strong>알림 센터</strong></header>
-      <section class="alarm-history-section alarm-history-flight-section" aria-label="알람 기록">
+      <header class="alarm-history-header"><strong>알림 센터</strong><button id="alarmHistoryClose" class="control-center-close" type="button" aria-label="알림 센터 닫기">닫기</button></header>
+      <section class="alarm-history-section alarm-history-flight-section" aria-label="알림 기록">
         <div class="alarm-history-section-header">
           <div>
-            <strong>알람</strong>
+            <strong>지난 알림</strong>
             <span id="alarmHistoryCount">0</span>
           </div>
           <button id="alarmHistoryClear" type="button">기록 지우기</button>
         </div>
         <div id="alarmHistoryList" class="alarm-history-list">
-          <div class="alarm-history-empty">알람 기록이 없습니다.</div>
+          <div class="alarm-history-empty">지난 알림이 없습니다.</div>
         </div>
       </section>
       <section id="daqControlEventSection" class="alarm-history-section daq-control-event-section" aria-label="DAQ 이벤트 로그">
@@ -432,8 +472,13 @@
         </div>
       </section>
     </aside>
-    <aside id="controlCenterPanel" class="alarm-history-panel control-center-panel hidden" aria-label="제어 센터" aria-hidden="true">
-      <header class="alarm-history-header"><button class="control-center-back" type="button" data-control-center-action="back" aria-label="제어 센터 메뉴로" hidden>‹</button><strong id="controlCenterPageTitle">제어 센터</strong><button class="control-center-close" type="button" data-control-center-action="close" aria-label="제어 센터 닫기">닫기</button></header>
+    <aside id="controlCenterPanel" class="alarm-history-panel control-center-panel hidden" data-control-tab="flight" aria-label="제어 센터" aria-hidden="true">
+      <header class="alarm-history-header"><strong id="controlCenterPageTitle">제어 센터</strong><button class="control-center-close" type="button" data-control-center-action="close" aria-label="제어 센터 닫기">닫기</button></header>
+      <nav class="control-center-tabs" aria-label="제어 센터 구분">
+        <button type="button" data-control-tab-target="flight" aria-pressed="true">비행</button>
+        <button type="button" data-control-tab-target="device" aria-pressed="false">장치</button>
+        <button type="button" data-control-tab-target="share" aria-pressed="false">공유 · 회수</button>
+      </nav>
       <div id="controlCenterHome" class="control-center-home">
 <div id="daqControlCenterControls" class="control-center-daq-controls">
             <section class="daq-run-panel control-center-daq-card" aria-label="시험 실행 제어">
@@ -482,23 +527,12 @@
 </div>
 
       <div class="control-center-flight-controls">
-      <div class="control-center-overview">
-        <nav class="control-center-shortcuts" aria-label="비행 화면">
-          <button class="alarm-control-button" type="button" data-control-center-action="dashboard">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 16a8.5 8.5 0 0 1 17 0"/><path d="M12 15l2.8-3"/></svg>
-          <span class="control-center-shortcut-copy"><strong>대시보드</strong><small>실시간 비행</small></span>
-        </button>
-          <button class="alarm-control-button" type="button" data-control-center-action="mission">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4.5" width="12" height="15" rx="2"/><path d="M9 8.5h6"/><path d="M9 12h6"/><path d="M9 15.5h4"/></svg>
-          <span class="control-center-shortcut-copy"><strong>미션</strong><small>프로파일 선택</small></span>
-        </button>
-        </nav>
-        <button class="desktop-split-settings control-center-display" type="button" data-split-action="setup">
-            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="19" height="15" rx="3"/><rect x="11" y="12" width="18" height="15" rx="3"/></svg>
-            <strong>화면 스플릿</strong><span id="desktopSplitConnection">화면 연결</span>
-          </button>
-      </div>
-<details class="control-center-scene mission-publish-section">
+      <button class="alarm-control-button control-center-back" type="button" data-control-center-action="dashboard" data-row-action="이동" data-control-group="flight">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 16a8.5 8.5 0 0 1 17 0"/><path d="M12 15l2.8-3"/></svg>
+        <span>대시보드</span><small>비행 화면으로 돌아갑니다</small>
+      </button>
+      <h3 class="control-center-heading" data-control-group="share" data-control-solo>공유 · 회수</h3>
+<details class="control-center-scene mission-publish-section" data-control-group="share">
   <summary><span><strong>온라인 미션 공유</strong><small data-mission-host-status>조회 전용 텔레메트리 공유</small></span><span aria-hidden="true">⌄</span></summary>
   <form class="mission-publish-form" data-mission-publish-form>
     <label>송신 키<input type="password" data-mission-publish-key autocomplete="off" minlength="32" placeholder="운영자 송신 키" required></label>
@@ -511,7 +545,7 @@
   <p class="mission-status" data-mission-message role="status">공유를 켜면 선택한 스테이지의 위치·텔레메트리가 코드 소지자에게 전달됩니다.</p>
 
 </details>
-<details class="control-center-scene mission-recovery-section"><summary><span><strong>추적·회수 예측</strong><small>실제 GPS 위치 · 착지 영역 · 안테나 안내</small></span><span aria-hidden="true">⌄</span></summary>
+<details class="control-center-scene mission-recovery-section" data-control-group="share"><summary><span><strong>추적·회수 예측</strong><small>실제 GPS 위치 · 착지 영역 · 안테나 안내</small></span><span aria-hidden="true">⌄</span></summary>
 <section class="recovery-panel" aria-label="위치 추적 및 회수 예측">
   <header class="recovery-header"><div><small>TRACKING / RECOVERY</small><h2>추적·회수</h2></div><span data-recovery="status" role="status">수신 대기</span></header>
   <div class="recovery-map" data-recovery-map aria-label="실측 위치와 예상 착지 영역 지도"></div>
@@ -554,92 +588,60 @@
 
 </details>
 
-      <button id="araeaSimLaunchBtn" class="control-center-sim-start" type="button" hidden><span><strong>ARAEA-I 비행 시뮬레이션</strong><small>목표 10,000 ft · 자동 에어브레이크</small></span><b>시작</b></button>
-      <nav class="alarm-control-grid" aria-label="도구">
-        <button class="alarm-control-button" type="button" data-control-center-action="storage">
+      <h3 class="control-center-heading" data-control-group="flight">시뮬레이션</h3>
+      <button id="araeaSimLaunchBtn" data-control-group="flight" class="control-center-sim-start" type="button" hidden><span><strong>ARAEA-I 비행 시뮬레이션</strong><small>목표 10,000 ft · 자동 에어브레이크</small></span><b>시작</b></button>
+      <h3 class="control-center-heading" data-control-group="device">도구</h3>
+      <nav class="alarm-control-grid" data-control-group="device" aria-label="도구">
+        <button class="alarm-control-button" type="button" data-control-center-action="storage" data-row-action="열기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7" ry="3"/><path d="M5 5.5v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/><path d="M5 11.5v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
-          <span>저장공간</span>
+          <span>저장공간</span><small>비행 기록을 보고 내려받습니다</small>
         </button>
-        <button class="alarm-control-button" type="button" data-control-center-action="terminal">
+        <button class="alarm-control-button" type="button" data-control-center-action="terminal" data-row-action="열기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3z"/><path d="M7 10l3 2-3 2"/><path d="M12 14h5"/></svg>
-          <span>터미널</span>
+          <span>터미널</span><small>보드와 주고받는 내용을 봅니다</small>
         </button>
-        <button class="alarm-control-button" type="button" data-control-center-action="settings">
+        <button class="alarm-control-button" type="button" data-control-center-action="settings" data-row-action="열기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06A1.65 1.65 0 0 0 15 19.4a1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z"/></svg>
-          <span>설정</span>
+          <span>설정</span><small>하드웨어 · 통신 · 화면 · 안전</small>
         </button>
       </nav>
       <button class="alarm-control-more-toggle" type="button" data-control-center-action="more" aria-controls="alarmControlMorePanel" aria-expanded="false">
         <span class="alarm-control-more-toggle-label"><strong>기체 제어</strong><small>시퀀스 · 장치 · 시스템</small></span>
         <svg class="alarm-control-more-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5"/></svg>
       </button>
-      <section id="alarmControlMorePanel" class="alarm-control-more hidden" aria-label="기체 제어" aria-hidden="true">
-        <section class="control-center-command-group" aria-label="비행"><h3>비행</h3>
+      <section id="alarmControlMorePanel" data-control-group="flight device" class="alarm-control-more hidden" aria-label="기체 제어" aria-hidden="true">
+        <section class="control-center-command-group" data-control-group="flight" aria-label="비행"><h3>비행</h3>
           <div class="alarm-control-more-grid">
-          <button type="button" data-control-center-proxy="igniteBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z"/><circle cx="12" cy="12" r="9"/></svg><span>시퀀스 시작</span></button>
-          <button type="button" data-control-center-proxy="missionStandbyBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>미션 대기</span></button>
-          <button type="button" data-control-center-proxy="virtualMissionBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 8-12h-6z"/></svg><span>강제 구동</span></button>
-          <button type="button" data-control-center-proxy="flightLoggingBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg><span>비행 로깅</span></button>
+          <button type="button" data-control-center-proxy="igniteBtn" data-row-action="시작"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z"/><circle cx="12" cy="12" r="9"/></svg><span>시퀀스 시작</span><small>카운트다운을 시작합니다</small></button>
+          <button type="button" data-control-center-proxy="missionStandbyBtn" data-row-action="시작"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>미션 대기</span><small>발사가 감지되면 T+를 시작합니다</small></button>
+          <button type="button" data-control-center-proxy="virtualMissionBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 8-12h-6z"/></svg><span>강제 구동</span><small>시간 기준으로 미션을 진행합니다</small></button>
+          <button type="button" data-control-center-proxy="flightLoggingBtn" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg><span>비행 로깅</span><small>비행 데이터를 기록합니다</small></button>
           </div>
         </section>
-        <section class="control-center-command-group" aria-label="장치"><h3>장치</h3>
+        <section class="control-center-command-group" data-control-group="device" aria-label="장치"><h3>장치</h3>
           <div class="alarm-control-more-grid">
-          <button type="button" data-control-center-proxy="dashboardServoPanelBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v8H4z"/><path d="M8 8V5h8v3M8 16v3h8v-3"/></svg><span>서보 제어</span></button>
-          <button type="button" data-control-center-proxy="dashboardPyroPanelBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c4 0 7-2.7 7-6.4 0-2.9-1.7-5.2-4.5-7.6.1 2-1 3.2-2.2 4.1.2-3.8-1.8-6.1-4.3-8.1.2 3-3 5.5-3 10.9C5 18 8 21 12 21z"/></svg><span>파이로 제어</span></button>
-          <button type="button" data-control-center-proxy="gyroZeroBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg><span>자이로 영점</span></button>
-          <button type="button" data-control-center-proxy="findingBuzzerBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 4V6L8 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg><span>파인딩 버저</span></button>
+          <button type="button" data-control-center-proxy="dashboardServoPanelBtn" data-row-action="열기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v8H4z"/><path d="M8 8V5h8v3M8 16v3h8v-3"/></svg><span>서보 제어</span><small>채널별 각도를 보고 움직입니다</small></button>
+          <button type="button" data-control-center-proxy="dashboardPyroPanelBtn" data-row-action="열기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c4 0 7-2.7 7-6.4 0-2.9-1.7-5.2-4.5-7.6.1 2-1 3.2-2.2 4.1.2-3.8-1.8-6.1-4.3-8.1.2 3-3 5.5-3 10.9C5 18 8 21 12 21z"/></svg><span>파이로 제어</span><small>채널을 골라 작동합니다</small></button>
+          <button type="button" data-control-center-proxy="gyroZeroBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg><span>자이로 영점</span><small>지금 자세를 기준으로 맞춥니다</small></button>
+          <button type="button" data-control-center-proxy="findingBuzzerBtn" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4h3l4 4V6L8 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg><span>파인딩 버저</span><small>소리로 기체를 찾습니다</small></button>
           </div>
         </section>
-        <section class="control-center-command-group" aria-label="시스템"><h3>시스템</h3>
+        <section class="control-center-command-group" data-control-group="device" aria-label="시스템"><h3>시스템</h3>
           <div class="alarm-control-more-grid">
-          <button type="button" data-control-center-proxy="safeModePill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.6 2.8 8.3 7 10 4.2-1.7 7-5.4 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>안전 모드</span></button>
-          <button type="button" data-control-center-proxy="armLockPill"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>ARM 잠금</span></button>
-          <button type="button" data-control-center-proxy="exportCsvBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>비행 보고서</span></button>
-          <button type="button" data-control-center-proxy="rebootBoardBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/></svg><span>재부팅</span></button>
+          <button type="button" data-control-center-proxy="safeModePill" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.6 2.8 8.3 7 10 4.2-1.7 7-5.4 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>안전 모드</span><small>켜면 진행 중인 시퀀스도 중단됩니다</small></button>
+          <button type="button" data-control-center-proxy="armLockPill" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>ARM 잠금</span><small>ARM 전환을 잠급니다</small></button>
+          <button type="button" data-control-center-proxy="exportCsvBtn" data-row-action="열기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>비행 보고서</span><small>Excel 파일로 내보냅니다</small></button>
+          <button type="button" data-control-center-proxy="rebootBoardBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/></svg><span>재부팅</span><small>보드를 다시 시작합니다</small></button>
           </div>
         </section>
       </section>
-      <details class="control-center-scene">
-        <summary class="alarm-control-more-toggle">
-          <span class="alarm-control-more-toggle-label"><strong>3D 화면</strong><small>시점 · 확대 · 격자</small></span>
-          <svg class="alarm-control-more-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9 5 5 5-5"/></svg>
-        </summary>
-              <div class="scene3d-controls" role="group" aria-label="3D 시점 조작">
-                <div class="scene3d-heading"><strong>3D 화면</strong><span class="scene3d-mode"><i aria-hidden="true"></i><span data-gyro-mode-label>기체 추적</span></span></div>
-                <div class="scene3d-presets" role="group" aria-label="시점 선택">
-                  <button type="button" data-gyro-preset="orbit" aria-pressed="true" title="입체 시점">입체</button>
-                  <button type="button" data-gyro-preset="top" aria-pressed="false" title="위에서 보기">상단</button>
-                  <button type="button" data-gyro-preset="side" aria-pressed="false" title="옆에서 보기">측면</button>
-                </div>
-                <button type="button" data-gyro-action="follow" aria-pressed="true" aria-label="기체 추적 전환" title="기체 추적 / 시점 고정">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><span>기체</span>
-                </button>
-                <button type="button" data-gyro-action="fit" aria-pressed="false" aria-label="전체 비행 경로 맞춤" title="전체 비행 경로 보기">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6M8 16l4-8 4 8"/></svg><span>경로</span>
-                </button>
-                <div class="scene3d-zoom" role="group" aria-label="확대와 축소">
-                  <button type="button" data-gyro-action="zoom-out" aria-label="3D 축소" title="축소">−</button>
-                  <button type="button" data-gyro-action="zoom-in" aria-label="3D 확대" title="확대">+</button>
-                </div>
-                <button type="button" data-gyro-action="grid" aria-pressed="true" aria-label="격자 표시 전환" title="격자 표시">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v18M16 3v18M3 8h18M3 16h18"/></svg><span>격자</span>
-                </button>
-                <button type="button" data-gyro-action="reset" aria-label="3D 시점 초기화" title="시점 초기화 (0)">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span>초기화</span>
-                </button>
-                <button type="button" data-gyro-action="expand" aria-expanded="false" aria-label="3D 화면 크게 보기" title="3D 화면 크게 보기">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg><span>화면 확대</span>
-                </button>
-              </div>
-
-      </details>
       </div>
       </div>
       <div id="controlCenterContent" class="control-center-content" hidden></div>
     </aside>
 
 
-    <section id="welcomeConnectScreen" class="welcome-connect-screen hidden" data-welcome-view="flight" style="display:none;" aria-label="FLASH7 시작" aria-hidden="true">
+    <section id="welcomeConnectScreen" class="welcome-connect-screen hidden" data-welcome-view="flight" data-welcome-simulation="" style="display:none;" aria-label="FLASH7 시작" aria-hidden="true">
       <header class="welcome-home-header">
         <div class="welcome-home-brand"><img src="img/Flash_logo_plain.svg" alt="FLASH7"></div>
         <div class="welcome-online-controls">
@@ -662,10 +664,22 @@
       </header>
       <div class="welcome-home-stage">
         <section class="welcome-home-readiness" aria-label="지상국 연결 상태">
-          <div class="welcome-home-summary">
-            <div class="welcome-home-status-line"><span>비행 준비</span><span class="welcome-home-state"><i aria-hidden="true"></i><span data-welcome-state>STANDBY</span></span></div>
-            <h1 id="welcomeConnectStatus" role="status" aria-live="polite">지상국 연결 대기</h1>
-            <p id="welcomeConnectDescription" class="welcome-home-description">Wi-Fi 또는 USB로 지상국을 연결하세요.</p>
+          <div class="welcome-home-vehicle" aria-label="미션 기체 3D 미리보기">
+            <div id="welcomeVehicleMount" class="welcome-vehicle-mount">
+              <p id="welcomeVehicleModelStatus" role="status">3D 모델 불러오는 중</p>
+            </div>
+          </div>
+          <div class="welcome-home-details">
+            <div class="welcome-home-summary">
+              <div class="welcome-home-status-line"><span data-welcome-readiness-label>비행 준비</span><span class="welcome-home-state"><i aria-hidden="true"></i><span data-welcome-state>STANDBY</span></span></div>
+              <h1 id="welcomeConnectStatus" role="status" aria-live="polite">지상국 연결 대기</h1>
+              <p id="welcomeConnectDescription" class="welcome-home-description">Wi-Fi 또는 USB로 지상국을 연결하세요.</p>
+            </div>
+            <section class="welcome-home-sim-ready" aria-label="선택한 시뮬레이션">
+              <h2 data-welcome-simulation-title>FLIGHT</h2>
+              <p data-welcome-simulation-details>고도 · 자세 · 비행 시퀀스</p>
+              <p class="welcome-sim-note">시작하기를 누르면 시뮬레이션으로 진입합니다.</p>
+            </section>
           </div>
           <section class="welcome-home-guide" aria-labelledby="welcomeGuideTitle">
             <h2 id="welcomeGuideTitle">연결 가이드</h2>
@@ -697,19 +711,6 @@
           <header class="welcome-home-pane-header"><h2 id="welcomeMissionTitle">미션 설정</h2></header>
           <div id="welcomeMissionMount"></div>
         </section>
-        <section id="welcomeSimulationChoices" class="welcome-home-simulation" aria-labelledby="welcomeSimulationTitle" hidden>
-          <header><h2 id="welcomeSimulationTitle">시뮬레이션</h2><p>기체 연결 없이 실행</p></header>
-          <div class="welcome-home-modes">
-            <button type="button" data-simulation-mode="flight">
-              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c4 5 6 11 6 17l-6 8-6-8c0-6 2-12 6-17Z"/><path d="m10 18-5 6v5l7-4m10-7 5 6v5l-7-4M13 17h6"/></svg>
-              <strong>FLIGHT</strong><span>고도 · 자세 · 비행 시퀀스</span>
-            </button>
-            <button type="button" data-simulation-mode="daq">
-              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="10" height="8" rx="1.5"/><rect x="21" y="19" width="8" height="8" rx="1.5"/><path d="M13 9h6v14h2M8 13v10h5m0-3v6h6v-6Z"/></svg>
-              <strong>DAQ</strong><span>추진기관 · 센서 계측</span>
-            </button>
-          </div>
-        </section>
       </div>
       <footer class="welcome-home-footer">
         <nav class="welcome-home-shortcuts" aria-label="시작 메뉴">
@@ -719,9 +720,24 @@
           <button id="welcomeReplayBtn" class="welcome-home-shortcut" type="button" aria-pressed="false" aria-controls="welcomeReplayPane">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="m10 9 5 3-5 3Z"/></svg><span>리플레이</span>
           </button>
-          <button id="welcomeSimConnectBtn" class="welcome-home-shortcut" type="button" aria-controls="welcomeSimulationChoices" aria-expanded="false" aria-pressed="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>시뮬레이션</span>
-          </button>
+          <div class="welcome-simulation-anchor">
+            <button id="welcomeSimConnectBtn" class="welcome-home-shortcut" type="button" aria-controls="welcomeSimulationChoices" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>시뮬레이션</span>
+            </button>
+            <section id="welcomeSimulationChoices" class="welcome-home-simulation" aria-label="시뮬레이션 모드 선택" hidden>
+              <button type="button" data-simulation-mode="flight" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 17-8-4-8 4Z"/><path d="M12 3v13"/></svg>
+                <span><strong>FLIGHT</strong><small>비행 텔레메트리</small></span>
+                <i aria-hidden="true"></i>
+              </button>
+              <button type="button" data-simulation-mode="daq" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+                <span><strong>DAQ</strong><small>추진기관 계측</small></span>
+                <i aria-hidden="true"></i>
+              </button>
+              <button id="welcomeSimulationClearBtn" class="welcome-simulation-clear" type="button">시뮬레이션 해제</button>
+            </section>
+          </div>
         </nav>
         <div class="welcome-home-connect">
           <button id="welcomeBoardSearchBtn" type="button" aria-controls="welcomeFcGuide" aria-expanded="false"><span id="welcomeBoardSearchLabel">지상국 연결</span></button>
@@ -730,7 +746,7 @@
     </section>
 
 
-    <section id="desktopSplitEntry" class="split-entry hidden" aria-hidden="true" aria-labelledby="splitEntryTitle" role="dialog" aria-modal="true">
+    <section id="desktopSplitEntry" class="split-entry hidden" aria-hidden="true" aria-labelledby="splitEntryTitle" role="dialog">
       <div class="split-entry-content">
         <svg class="split-entry-icon" viewBox="0 0 80 64" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="3" stroke-linejoin="round">
           <rect x="6" y="11" width="29" height="42" rx="6" opacity=".5"/>
@@ -757,9 +773,22 @@
       </div>
     </section>
 
+    <section id="statusDetailCard" class="status-detail-card hidden" role="dialog" aria-labelledby="statusDetailTitle">
+      <h2 id="statusDetailTitle"></h2>
+      <strong class="status-detail-value"></strong>
+      <p class="status-detail-text"></p>
+      <figure class="status-detail-chart" hidden>
+        <figcaption><span class="status-detail-chart-name"></span><span class="status-detail-chart-value"></span></figcaption>
+        <svg class="status-detail-plot" role="img"></svg>
+      </figure>
+      <dl></dl>
+      <button class="status-detail-action" type="button" data-status-action="storage" hidden>기록 보기</button>
+      <button class="status-detail-close" type="button" data-status-action="close">닫기</button>
+    </section>
+
     <div class="app-shell">
     <button id="desktopNavAbortBtn" class="desktop-nav-abort" type="button" aria-label="시퀀스 중단" title="시퀀스 중단" disabled>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg><span class="desktop-nav-abort-label">ABORT</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"></circle><rect x="8.6" y="8.6" width="6.8" height="6.8" rx="1.4"></rect></svg><span class="desktop-nav-abort-label">ABORT</span>
     </button>
     <div id="desktopControlDrawerMount" class="desktop-control-drawer-mount" aria-hidden="true"></div>
     <aside class="side-nav side-nav-mobile" aria-label="mobile navigation">
@@ -1185,13 +1214,7 @@
           <button id="cameraOpenSettingsBtn" class="webcam-placeholder-action" type="button" data-i18n="cameraOpenSettingsBtn">카메라 설정 열기</button>
         </div>
         </div>
-        <div id="cameraSequenceDock" class="camera-sequence-dock" aria-label="시퀀스 시간">
-          <div class="camera-sequence-heading">
-            <span id="cameraSequenceMissionName" class="camera-sequence-kicker">SEQUENCE</span>
-          </div>
-          <div class="camera-sequence-rule" aria-hidden="true"></div>
-          
-        </div>
+        <p id="cameraMapCredit" class="camera-map-credit"><span data-terrain-heading hidden>궤적 방향은 상대값 · </span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a><span data-terrain-source hidden> · Terrain: Mapzen</span></p>
         <div id="cameraControlMenuLayer" class="camera-control-menu-layer hidden">
           <aside id="cameraControlMenu" class="camera-control-menu" role="dialog" aria-modal="true" aria-labelledby="cameraControlMenuTitle">
             <header class="camera-control-menu-head">
@@ -1241,50 +1264,54 @@
 
         <header id="cameraSystemStatusBar" class="camera-system-statusbar" aria-label="현재 기체 시스템 상태">
           <section id="cameraStageStatus" class="camera-system-stage">
-            <div class="camera-system-stage-name"><i></i><strong id="cameraStageName">STAGE 1</strong><span id="cameraStageLink">OFFLINE</span></div>
-            <div class="camera-system-stage-metrics">
-              <span>ARM <b id="cameraStageArm">--</b></span>
-              <span>STORAGE <b id="cameraStageStorage">--</b></span>
-              <span>TEMP <b id="cameraStageTemp">--</b></span>
-              <span>LINK <b id="cameraStageRate">--</b>Hz</span>
-              <span>STATE <b id="cameraStageState" class="camera-system-stage-state">--</b></span>
+            <div class="camera-status-item camera-status-item--state">
+              <div><span data-i18n="statusBarState">비행 상태</span><strong id="cameraStageState">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--link" data-status-detail="link" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="1.7 0 20.6 24" aria-hidden="true"><path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.8 12.7a8.8 8.8 0 0 1 12.4 0M9 16.1a4.2 4.2 0 0 1 6 0M12 19.5v.1"></path></svg>
+              <div><span id="cameraStageLink">--</span><strong id="cameraStageRate">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--battery" data-status-detail="battery" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="0.7 0 22.4 24" role="img"><title data-i18n="statusBarBattery">배터리</title><rect x="1.5" y="6.5" width="18" height="11" rx="3"></rect><path d="M22.3 10.3v3.4"></path><rect id="cameraStageBatteryFill" class="camera-status-fill" x="4" y="9" width="0" height="6" rx="1"></rect></svg>
+              <div><span id="cameraStageBattery">-- V</span><strong id="cameraStageBatteryPct">--%</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--temp" data-status-detail="temp" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="6.7 0 10.6 24" aria-hidden="true"><path d="M9 13.8V5.5a3 3 0 0 1 6 0v8.3a4.5 4.5 0 1 1-6 0zM12 9v8"></path></svg>
+              <div><span data-i18n="statusBarTemp">보드 온도</span><strong id="cameraStageTemp">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--storage" data-status-detail="storage" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="4.2 0 15.6 24" aria-hidden="true"><path d="M6 3h8.5L19 7.5V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1zM9 7v3M12.5 7v3"></path></svg>
+              <div><span data-i18n="statusBarStorage">저장공간</span><strong id="cameraStageStorage">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--arm" data-status-detail="arm" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="3.7 0 16.6 24" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"></rect><path class="camera-status-locked" d="M8 10.5V7.3a4 4 0 0 1 8 0v3.2"></path><path class="camera-status-unlocked" d="M8 10.5V7.3a4 4 0 0 1 7.7-1.5"></path></svg>
+              <div><span>ARM</span><strong id="cameraStageArm">--</strong></div>
             </div>
           </section>
           <div class="camera-system-tools">
             <time id="cameraSystemClock" class="camera-system-clock" aria-label="현재 날짜 및 시간" aria-live="off" title="대한민국 표준시 (KST)">—</time>
-            <button id="cameraNotificationsBtn" class="camera-system-action" type="button" aria-label="Open notifications" title="Notifications" aria-controls="alarmHistoryPanel" aria-expanded="false">NOTIFICATIONS</button>
-            <button id="cameraControlsBtn" class="camera-system-action" type="button" aria-label="Open control" title="Control" aria-controls="controlCenterPanel" aria-expanded="false">CONTROL</button>
+            <button id="cameraNotificationsBtn" class="camera-system-action" type="button" aria-label="Open notifications" aria-controls="alarmHistoryPanel" aria-expanded="false"><svg viewBox="0 0 24 24" role="img"><title data-i18n="statusBarNotifications">알림</title><path d="M6 10a6 6 0 0 1 12 0c0 4.6 1.4 6.2 2.2 7H3.8C4.6 16.2 6 14.6 6 10zM9.8 20.2a2.4 2.4 0 0 0 4.4 0"></path></svg></button>
+            <button id="cameraControlsBtn" class="camera-system-action" type="button" aria-label="Open control" aria-controls="controlCenterPanel" aria-expanded="false"><svg viewBox="0 0 24 24" role="img"><title data-i18n="statusBarControl">컨트롤</title><path d="M3.5 7.5h8.7M17.8 7.5h2.7M3.5 16.5h2.7M11.8 16.5h8.7"></path><circle cx="15" cy="7.5" r="2.8"></circle><circle cx="9" cy="16.5" r="2.8"></circle></svg></button>
+            <button id="cameraSettingsBtn" class="camera-system-action" type="button" data-control-center-action="settings" aria-label="설정"><svg viewBox="0 0 24 24" role="img"><title data-i18n="statusBarSettings">설정</title><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06A1.65 1.65 0 0 0 15 19.4a1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z"/></svg></button>
           </div>
 
         </header>
 
         <div class="camera-hud">
           <div class="camera-hud-inner">
-            <div class="camera-flight-instruments">
-              <div class="camera-sequence-time camera-sequence-time--timeline">
-                <span id="cameraHudTimerTag" class="camera-tmark">T-</span>
-                <strong id="cameraHudCountdown" class="camera-count-time">00:00</strong>
+            <div id="cameraFlightInstruments" class="camera-flight-instruments">
+              <div class="camera-readout">
+                <span class="camera-readout-label" data-i18n="hudSequence">시퀀스</span>
+                <strong><i id="cameraHudTimerTag">T-</i><b id="cameraHudCountdown">00:00</b></strong>
               </div>
-            <section id="cameraHudFlightGauges" class="camera-hud-left">
-              <div class="camera-gauge camera-gauge--alt">
-                <div class="camera-gauge-readout">
-                  <div class="camera-gauge-copy">
-                    <div class="camera-gauge-label">ALTITUDE</div>
-                    <div class="camera-gauge-unit">m</div>
-                  </div>
-                  <div id="cameraHudAltitudeGauge" class="camera-gauge-value">--</div>
-                </div>
+              <div class="camera-readout">
+                <span class="camera-readout-label" data-i18n="hudAltitude">고도</span>
+                <strong><b id="cameraHudAltitudeGauge">--</b><i>m</i></strong>
               </div>
-              <div class="camera-gauge camera-gauge--speed">
-                <div class="camera-gauge-readout">
-                  <div class="camera-gauge-copy">
-                    <div class="camera-gauge-label">SPEED</div>
-                    <div class="camera-gauge-unit">m/s</div>
-                  </div>
-                  <div id="cameraHudSpeedGauge" class="camera-gauge-value">--</div>
-                </div>
+              <div class="camera-readout">
+                <span class="camera-readout-label" data-i18n="hudSpeed">속도</span>
+                <strong><b id="cameraHudSpeedGauge">--</b><i>m/s</i></strong>
               </div>
-            </section>
             </div>
 
             <aside class="camera-data-stack" aria-label="비행 지도">
@@ -1621,6 +1648,11 @@
             <img class="mobile-stb-preview-image" src="img/stb_img.png" alt="">
             <div id="gyro3dViewport" class="status-gyro-canvas status-gyro-canvas--3d" role="group" tabindex="0" aria-label="3D 비행체와 비행 경로">
               <canvas id="gyroGlPreview" class="gyro3d-canvas" width="180" height="180" aria-label="gyro preview"></canvas>
+              <p id="gyroTerrainCredit" class="gyro-terrain-credit" hidden><span data-terrain-heading hidden>궤적 방향은 상대값 · </span>© OpenStreetMap contributors · Terrain: Mapzen</p>
+              <p id="gyroRecoveryNote" class="gyro-terrain-credit gyro-recovery-note" hidden>낙하산 · 사출 신호 기준 표시 (전개 확인 센서 아님)</p>
+              <div id="gyroSceneVeil" class="gyro-scene-veil" aria-hidden="true"></div>
+              <p id="gyroSceneNote" class="gyro-scene-note" role="status"></p>
+              <div id="gyroLandingLabel" class="gyro-landing-label" hidden><span class="gyro-landing-text"></span><span class="gyro-landing-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></span></div>
               <div class="status-gyro-actions">
                 <button class="status-gyro-btn status-gyro-btn--map-close" id="gyro3dMapCloseBtn" type="button" aria-label="Close map">⛶</button>
                 <button class="status-gyro-btn status-gyro-btn--expand" id="gyro3dExpandBtn" type="button" aria-expanded="false">⛶</button>
@@ -2645,6 +2677,7 @@
             <div class="mobile-settings-menu-card">
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="connect" data-settings-mobile-title="하드웨어"><span>하드웨어</span><i>›</i></button>
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="communication" data-settings-mobile-title="통신"><span>통신</span><i>›</i></button>
+              <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="view" data-settings-mobile-title="화면"><span>화면</span><i>›</i></button>
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="units" data-settings-mobile-title="인터페이스"><span>인터페이스</span><i>›</i></button>
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="sequence" data-settings-mobile-title="미션"><span>미션</span><i>›</i></button>
             </div>
@@ -2659,6 +2692,7 @@
             <div class="settings-nav-title" data-i18n="settingsNavTitle">섹션</div>
             <button class="settings-nav-btn active" data-target="connect"><span data-i18n="settingsNavConnect">하드웨어</span><span class="settings-nav-badge">Hardware</span></button>
             <button class="settings-nav-btn" data-target="communication"><span data-i18n="settingsNavCommunication">통신</span><span class="settings-nav-badge">LINK</span></button>
+            <button class="settings-nav-btn" data-target="view"><span data-i18n="settingsNavView">화면</span><span class="settings-nav-badge">View</span></button>
             <button class="settings-nav-btn" data-target="units"><span data-i18n="settingsNavInterface">인터페이스</span><span class="settings-nav-badge">Interface</span></button>
             <button class="settings-nav-btn" data-target="sequence"><span data-i18n="settingsNavSequence">미션</span><span class="settings-nav-badge">Mission</span></button>
             <button class="settings-nav-btn" data-target="safety"><span data-i18n="settingsNavSafety">SAFETY</span><span class="settings-nav-badge">Safety</span></button>
@@ -2951,6 +2985,52 @@
             </div>
 
             <!-- UNITS -->
+            <div class="settings-panel" data-panel="view">
+              <button class="desktop-split-settings control-center-display" type="button" data-split-action="setup" data-row-action="설정">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="19" height="15" rx="3"/><rect x="11" y="12" width="18" height="15" rx="3"/></svg>
+              <strong>화면 스플릿</strong><span id="desktopSplitConnection">화면 연결</span>
+              </button>
+              <div class="scene3d-controls" role="group" aria-label="3D 시점 조작">
+                <div class="scene3d-heading"><strong>3D 화면</strong><span class="scene3d-mode"><i aria-hidden="true"></i><span data-gyro-mode-label>기체 추적</span></span></div>
+                <div class="scene3d-presets scene3d-focus" role="group" aria-label="우선 보기 선택" title="스페이스바로도 바꿀 수 있습니다">
+                  <span class="control-center-row-label">우선 보기<small>스페이스바로 전환</small></span>
+                  <button type="button" data-gyro-focus="auto" aria-pressed="true" title="발사부터 착륙까지 알맞은 시점으로 바꿉니다">자동</button>
+                  <button type="button" data-gyro-focus="flight" aria-pressed="false">궤적</button>
+                  <button type="button" data-gyro-focus="vehicle" aria-pressed="false">로켓</button>
+                  <button type="button" data-gyro-focus="ground" aria-pressed="false">지상</button>
+                </div>
+                <div class="scene3d-presets scene3d-onboard" role="group" aria-label="로켓 카메라 방향 선택" title="스페이스바로도 바꿀 수 있습니다">
+                  <span class="control-center-row-label">로켓 카메라<small>로켓에 단 카메라로 봅니다</small></span>
+                  <button type="button" data-gyro-focus="up" aria-pressed="false" aria-label="로켓에서 위쪽 보기"><i class="scene3d-compact">로켓에서 </i>위쪽</button>
+                  <button type="button" data-gyro-focus="down" aria-pressed="false" aria-label="로켓에서 아래쪽 보기"><i class="scene3d-compact">로켓에서 </i>아래쪽</button>
+                </div>
+                <div class="scene3d-presets" role="group" aria-label="시점 선택">
+                  <span class="control-center-row-label">시점</span>
+                  <button type="button" data-gyro-preset="orbit" aria-pressed="true" title="입체 시점">입체</button>
+                  <button type="button" data-gyro-preset="top" aria-pressed="false" title="위에서 보기">상단</button>
+                  <button type="button" data-gyro-preset="side" aria-pressed="false" title="옆에서 보기">측면</button>
+                </div>
+                <button type="button" data-row-toggle data-gyro-action="follow" aria-pressed="true" aria-label="기체 추적 전환" title="기체 추적 / 시점 고정">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg><span>기체<i class="control-center-long"> 추적</i></span>
+                </button>
+                <div class="scene3d-zoom" role="group" aria-label="확대와 축소">
+                  <span class="control-center-row-label">확대 · 축소</span>
+                  <button type="button" data-gyro-action="zoom-out" aria-label="3D 축소" title="축소">−</button>
+                  <button type="button" data-gyro-action="zoom-in" aria-label="3D 확대" title="확대">+</button>
+                </div>
+                <button type="button" data-row-toggle data-gyro-action="grid" aria-pressed="true" aria-label="격자 표시 전환" title="격자 표시">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v18M16 3v18M3 8h18M3 16h18"/></svg><span>격자<i class="control-center-long"> 표시</i></span>
+                </button>
+                <button type="button" data-row-action="초기화" data-gyro-action="reset" aria-label="3D 시점 초기화" title="시점 초기화 (0)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span><i class="control-center-long">시점 </i>초기화</span>
+                </button>
+                <button type="button" data-row-action="전환" data-gyro-action="expand" aria-expanded="false" aria-label="3D 화면 크게 보기" title="3D 화면 크게 보기">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg><span>화면 확대</span>
+                </button>
+              </div>
+
+            </div>
+
             <div class="settings-panel" data-panel="units">
               <div class="settings-group">
                 <div class="settings-group-title" data-i18n="settingsGroupInterface">인터페이스 설정</div>
@@ -3333,74 +3413,70 @@
 
             <!-- FW -->
             <div class="settings-panel" data-panel="fw">
-              <div class="settings-group fw-info-group">
-                <section class="fw-product-card" aria-labelledby="fwProductTitle">
-                  <div class="fw-head">
-                    <div class="fw-logo-block">
-                      <img class="fw-f-logo" src="img/Flash_logo.svg" alt="FLASH">
-                    </div>
-                  </div>
-                  <div class="fw-product-copy">
-                    <div class="fw-product-eyebrow">AVIONICS CONTROL SOFTWARE</div>
-                    <h2 id="fwProductTitle">FLASH7</h2>
-                    <p>Flight telemetry, mission control and data acquisition.</p>
-                  </div>
-                  <span class="fw-release-state">STABLE · B83</span>
-
-                  <dl class="fw-build-grid" aria-label="software build information">
-                    <div>
-                      <dt>PROGRAM</dt>
-                      <dd>Altis_Intelligent3_firmware1</dd>
-                    </div>
-                    <div>
-                      <dt>BUILD ID</dt>
-                      <dd>v6 b84</dd>
-                    </div>
-                    <div>
-                      <dt>PROTOCOL</dt>
-                      <dd>ALTIS Intelligent-b16</dd>
-                    </div>
-                  </dl>
-                </section>
-
-                <div class="fw-credits-grid">
-                  <section class="fw-credit-block" aria-label="development team">
-                    <div class="fw-team-inline" aria-hidden="true">
-                      <div class="fw-team-inline-label">DEVELOPED BY</div>
-                      <div class="fw-team-inline-logos">
-                        <img src="img/altis_logo_txt.svg" alt="">
-                        <img loading="lazy" decoding="async" src="img/gnu_logo.png" alt="">
-                        <img loading="lazy" decoding="async" class="is-invert is-small" src="img/hanwool_logo.png" alt="">
-                      </div>
-                    </div>
-                  </section>
-                  <section class="fw-credit-block" aria-label="technology partners">
-                    <div class="fw-partner-inline">
-                      <div class="fw-team-inline-label">PARTNERS</div>
-                      <div class="fw-partner-logos">
-                        <span class="fw-partner-logo is-jlcpcb"><img loading="lazy" decoding="async" src="img/JLCPCB_logo.png" alt="JLCPCB"></span>
-                        <span class="fw-partner-logo is-easyeda"><img loading="lazy" decoding="async" src="img/Easy_eda_logo.png" alt="EasyEDA"></span>
-                        <span class="fw-partner-logo is-innospace"><img loading="lazy" decoding="async" src="img/innospace_logo.png" alt="Innospace"></span>
-                      </div>
-                    </div>
-                  </section>
+              <div class="settings-group about-product">
+                <img class="about-mark" src="img/Flash_logo.svg" alt="">
+                <div>
+                  <h2 class="about-name">FLASH7</h2>
+                  <p data-i18n="settingsAboutSummary">비행 데이터 · 미션 제어 · 데이터 수집</p>
                 </div>
+              </div>
 
-                <section class="fw-legal">
-                  <div class="fw-legal-heading"><span>오픈소스 및 법적 고지</span><strong>MIT LICENSE</strong></div>
-                  <div class="fw-legal-body">
-                    <p>Copyright (c) 2026 ALTIS - YBB</p>
-                    <p>
-                      Permission is hereby granted, free of charge, to any person obtaining a copy
-                      of this software and associated documentation files (the “Software”), to deal
-                      in the Software without restriction, including without limitation the rights
-                      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-                      copies of the Software, and to permit persons to whom the Software is furnished
-                      to do so, subject to the following conditions:
-                    </p>
-                    <p>THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.</p>
-                  </div>
-                </section>
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutSoftware">소프트웨어</div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutRelease">버전</div>
+                  <span class="settings-desc">STABLE · B83</span>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutProgram">프로그램</div>
+                  <span class="settings-desc">Altis_Intelligent3_firmware1</span>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutBuild">빌드</div>
+                  <span class="settings-desc">v6 b84</span>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutProtocol">프로토콜</div>
+                  <span class="settings-desc">ALTIS Intelligent-b16</span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutTeam">개발</div>
+                <div class="about-logos">
+                  <span><img loading="lazy" decoding="async" class="is-altis" src="img/altis_logo_txt.svg" alt="ALTIS"></span>
+                  <span><img loading="lazy" decoding="async" class="is-gnu" src="img/gnu_logo.png" alt="Gyeongsang National University"></span>
+                  <span><img loading="lazy" decoding="async" class="is-hanwool" src="img/hanwool_logo.png" alt="hanwool"></span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutPartners">파트너</div>
+                <div class="about-logos">
+                  <span><img loading="lazy" decoding="async" class="is-jlcpcb" src="img/JLCPCB_logo.png" alt="JLCPCB"></span>
+                  <span><img loading="lazy" decoding="async" class="is-easyeda" src="img/Easy_eda_logo.png" alt="EasyEDA"></span>
+                  <span><img loading="lazy" decoding="async" class="is-innospace" src="img/innospace_logo.png" alt="INNOSPACE"></span>
+                  <span><img loading="lazy" decoding="async" class="is-ansys" src="img/partner-ansys.png" alt="Ansys"></span>
+                  <span><img loading="lazy" decoding="async" class="is-composite" src="img/partner-composite.png" alt="컴포짓파크"></span>
+                  <span><img loading="lazy" decoding="async" class="is-sjq" src="img/partner-sjq.png" alt="Sjq"></span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutLegal">오픈소스 및 법적 고지</div>
+                <details class="about-license">
+                  <summary>MIT License</summary>
+                  <p>Copyright (c) 2026 ALTIS - YBB</p>
+                  <p>
+                    Permission is hereby granted, free of charge, to any person obtaining a copy
+                    of this software and associated documentation files (the “Software”), to deal
+                    in the Software without restriction, including without limitation the rights
+                    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+                    copies of the Software, and to permit persons to whom the Software is furnished
+                    to do so, subject to the following conditions:
+                  </p>
+                  <p>THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.</p>
+                </details>
               </div>
             </div>
 
@@ -4731,7 +4807,7 @@
         <div id="pyroConfirmTitle" class="disconnect-title">파이로 동작 확인</div>
         <button id="pyroConfirmCancelBtn" class="confirm-cancel" type="button" aria-label="닫기">취소</button>
         <div id="pyroConfirmDesc" class="disconnect-text">CH1 동작을 실행할까요?</div>
-        <div id="pyroConfirmHint" class="confirm-note">지속시간: 500 ms\n긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>
+        <div id="pyroConfirmHint" class="confirm-note">지속시간: 500 ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>
         <div class="reboot-actions wifi-connect-actions">
           <button id="pyroConfirmOkBtn" class="disconnect-ok reboot-confirm pyro-hold-button" type="button"><span>3초간 길게 누르기</span></button>
         </div>
@@ -5064,6 +5140,6 @@
     <button id="controlsOverlayClose" class="controls-overlay-close" type="button" aria-label="close">×</button>
     </div>
 
-  <script src="scripts/flash7-watchdog.js?v=20261221-launch-view"></script>
+  <script src="scripts/flash7-watchdog.js?v=20261226-pad-camera-entry"></script>
 </body>
 </html> 

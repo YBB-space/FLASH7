@@ -6,7 +6,7 @@
 }
 #controlCenterPanel.is-detail > .alarm-history-header{
   position:static;
-  display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;
   min-height:42px;padding:0 0 10px;border-bottom:1px solid #ffffff13;
   border-radius:0;background:transparent;
 }
@@ -14,11 +14,6 @@
   display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
   font-size:14px;font-weight:600;
 }
-#controlCenterPanel .control-center-back{
-  width:30px;height:30px;padding:0;border-radius:var(--center-button-radius);background:var(--center-control);
-  font-size:26px;font-weight:300;line-height:1;text-align:center;
-}
-#controlCenterPanel .control-center-back:hover{background:var(--center-hover);color:#fff}
 #controlCenterPanel #controlCenterContent .control-center-surface :is(.settings-header,.mobile-chart-picker-head,.flash-role-config-head){display:none !important}
 #controlCenterPanel #controlCenterContent .control-center-surface > :first-child{padding:0 !important;overflow:visible !important}
 #controlCenterPanel #controlCenterContent .control-center-surface :is(.hardware-servo-dialog-body,.pyro-control-body,.data-storage-dialog-body,.flash-link-report-body){
@@ -104,7 +99,7 @@
 /* Settings use a compact category grid instead of a full desktop sidebar. */
 #controlCenterPanel #controlCenterContent #settingsOverlay .mobile-settings-home{display:none !important}
 #controlCenterPanel #controlCenterContent #settingsOverlay .settings-body{display:flex !important;flex-direction:column !important;gap:12px !important;padding:0 !important;margin:0 !important;min-height:0 !important;max-height:none !important;height:auto !important;overflow:visible !important}
-#controlCenterPanel #controlCenterContent #settingsOverlay .settings-nav{display:grid !important;grid-template-columns:repeat(3,minmax(0,1fr)) !important;gap:6px !important;flex:none !important;width:100% !important;min-width:0 !important;margin:0 !important;padding:0 !important;border:0 !important}
+#controlCenterPanel #controlCenterContent #settingsOverlay .settings-nav{display:grid !important;grid-template-columns:repeat(4,minmax(0,1fr)) !important;gap:6px !important;flex:none !important;width:100% !important;min-width:0 !important;margin:0 !important;padding:0 !important;border:0 !important}
 #controlCenterPanel #controlCenterContent #settingsOverlay .settings-nav::before,
 #controlCenterPanel #controlCenterContent #settingsOverlay .settings-nav::after{content:none !important;display:none !important}
 #controlCenterPanel #controlCenterContent #settingsOverlay .settings-nav-btn{display:flex !important;justify-content:center !important;min-width:0 !important;min-height:36px !important;margin:0 !important;padding:8px 4px !important;border:1px solid var(--center-border) !important;border-radius:11px !important;background:var(--center-control) !important;color:#b5bdc7 !important;font-size:11px !important}

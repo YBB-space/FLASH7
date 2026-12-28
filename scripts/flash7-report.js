@@ -461,7 +461,7 @@
           const msg = String((err && err.message) || err || "");
           if(msg.toLowerCase().indexOf("cancel") >= 0) return;
           reportSilentException("native-report-share", err);
-          showToast("네이티브 저장을 열 수 없어 브라우저 다운로드로 전환합니다.", "notice", {key:"native-report-fallback"});
+          showToast("저장 창을 열지 못했습니다\n브라우저 다운로드로 저장합니다.", "notice", {key:"native-report-fallback"});
           triggerBrowserDownload(blob, filename);
         }
       })();

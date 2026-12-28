@@ -28,8 +28,26 @@
 .split-entry-link button{flex:0 0 auto;padding:9px 13px;border:1px solid #ffffff28;border-radius:6px;background:#ffffff12;color:#ccc;font-size:12px;cursor:pointer}
 .split-entry-error{margin:16px 0 0;color:#bbb;font-size:12px;line-height:1.7;word-break:keep-all}
 .split-entry-error:empty{display:none}
-body.desktop-split-entry-active{overflow:hidden}
-body.desktop-split-entry-active :is(.camera-view,.alarm-history-toggle,.control-center-toggle,.alarm-history-panel,.notification-rail){visibility:hidden!important;pointer-events:none!important}
+/* The host setup is a compact popover below the stage status strip.
+   The standalone companion retains its existing full-screen waiting view. */
+#desktopSplitEntry.split-entry{
+  inset:calc(var(--camera-bar-height,36px) + 6px) auto auto 18px;z-index:90930;display:block;
+  width:min(350px,calc(100vw - 36px));max-height:calc(100dvh - var(--camera-bar-height,36px) - 18px);
+  padding:16px;overflow:auto;overscroll-behavior:contain;
+  border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;
+}
+#desktopSplitEntry .split-entry-content{position:relative;width:100%;padding:0;text-align:left}
+#desktopSplitEntry .split-entry-icon{position:absolute;top:0;left:0;width:34px;height:28px;margin:0;color:#c8cdd3}
+#desktopSplitEntry :is(h1,h2){display:flex;align-items:center;min-height:28px;margin:0;padding-left:44px;font-size:17px;font-weight:600;letter-spacing:-.02em}
+#desktopSplitEntry .split-entry-description{margin:12px 0 16px;color:#a8adb3;font-size:12px;line-height:1.6}
+#desktopSplitEntry .split-entry-primary{width:100%;min-width:0;min-height:38px;padding:8px 14px;border-radius:6px;font-size:13px;box-shadow:none}
+#desktopSplitEntry .split-entry-primary:hover{transform:none}
+#desktopSplitEntry :is(.split-entry-skip,.split-entry-back){width:100%;margin:8px 0 0;padding:8px;color:#a8adb3}
+#desktopSplitEntry .split-entry-status{justify-content:flex-start;margin:12px 0;color:#b5bac0;font-size:11px}
+#desktopSplitEntry .split-entry-link{margin:0 0 12px;border-color:#35383d;border-radius:6px;background:#1b1d20}
+#desktopSplitEntry .split-entry-link button{border-radius:4px;background:#202226}
+#desktopSplitEntry .split-entry-error{margin:10px 0 0;font-size:11px}
+@media(min-width:901px) and (max-width:1250px){#desktopSplitEntry.split-entry{left:12px}}
 .split-monitor{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:40px minmax(0,1fr);align-items:stretch;justify-content:stretch;width:100%;height:100dvh;min-height:0;margin:0;padding:0;overflow:hidden;background:#000;color:#ddd;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 html[data-theme] body.split-monitor{background:#000;color:#ddd}
 .split-monitor::before{display:none}

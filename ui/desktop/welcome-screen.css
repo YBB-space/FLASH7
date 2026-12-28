@@ -7,4 +7,9 @@
     padding:8px 0 8px clamp(32px,5vw,76px);
     border-left:1px solid var(--welcome-line);
   }
+  #welcomeConnectScreen[data-welcome-simulation]:not([data-welcome-simulation=""]) .welcome-home-readiness{
+    width:min(100%,1100px);
+    grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);
+    column-gap:clamp(38px,5vw,76px);
+  }
 }

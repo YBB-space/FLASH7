@@ -1,0 +1,29 @@
+/* Settings > Info: product, build values, team, partners, licence.
+   Titles and rows are the ordinary settings ones; only the marks are laid out here. */
+#settingsOverlay :is(.about-name,.about-product p,.about-license){color:#f0f2f4}
+#settingsOverlay .about-product{display:flex;align-items:center;gap:16px}
+#settingsOverlay .about-mark{flex:0 0 34px;width:34px;height:34px;object-fit:contain}
+#settingsOverlay .about-name{margin:0;font-size:18px;font-weight:650;line-height:24px;letter-spacing:-.01em}
+#settingsOverlay .about-product p{margin:2px 0 0;font-size:12px;line-height:17px;opacity:.66}
+/* Equal cells with each mark centred, so rows and columns line up whatever a mark's own shape is. */
+#settingsOverlay .about-logos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 0 4px}
+#settingsOverlay .about-logos > span{display:grid;place-items:center;height:64px;border-radius:8px;background:#ffffff0a}
+/* Every mark in white, so none of them shouts: the settings surface is dark in both themes. */
+#settingsOverlay :is(.about-logos img,.about-mark){filter:brightness(0) invert(1)}
+#settingsOverlay .about-logos img{display:block;max-width:100%;height:auto;object-fit:contain;opacity:.86}
+/* Widths balance the visible weight: wide wordmarks run wider and lower, compact badges stay narrow and taller. */
+#settingsOverlay .about-logos .is-altis{width:74px}
+#settingsOverlay .about-logos .is-gnu{width:92px}
+#settingsOverlay .about-logos .is-hanwool{width:70px}
+#settingsOverlay .about-logos .is-easyeda{width:86px}
+#settingsOverlay .about-logos .is-ansys{width:62px}
+#settingsOverlay .about-logos .is-composite{width:46px}
+#settingsOverlay .about-logos .is-sjq{width:25px}
+/* These two files carry wide empty margins; cover crops them away. */
+#settingsOverlay .about-logos .is-jlcpcb{width:80px;height:18px;object-fit:cover}
+#settingsOverlay .about-logos .is-innospace{width:92px;height:12px;object-fit:cover}
+#settingsOverlay .about-license summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:13px;font-weight:600;cursor:pointer;list-style:none}
+#settingsOverlay .about-license summary::-webkit-details-marker{display:none}
+#settingsOverlay .about-license summary::after{content:"";width:6px;height:6px;margin:0 4px 4px 0;border:solid currentColor;border-width:0 1.4px 1.4px 0;opacity:.66;transform:rotate(45deg)}
+#settingsOverlay .about-license[open] summary::after{margin-bottom:-2px;transform:rotate(225deg)}
+#settingsOverlay .about-license p{margin:0 0 10px;font-size:11px;line-height:17px;opacity:.66}

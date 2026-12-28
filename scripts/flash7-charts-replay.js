@@ -1606,12 +1606,11 @@
       if(type === "alarm"){
         if(isReplayItem && replayHasStoredMissionAlarms) return;
         const title = normalizeMissionAlarmTitle(then.title);
-        const message = normalizeMissionAlarmMessage(then.message) || "미션 알람";
+        const message = normalizeMissionAlarmMessage(then.message) || "미션에 설정한 알림입니다.";
         showToast(message, "notice", {
           key:"mission-alarm-" + blockNo + "-" + Date.now(),
           title:title,
           duration:9000,
-          keep:true,
           forceToast:true
         });
         addLogLine(logPrefix + " block #" + blockNo + " → ALARM \"" + title + "\" : " + message, logTag);
@@ -1929,8 +1928,8 @@
           const seq = Number(rawEvent && rawEvent.seq);
           if(!isFinite(seq) || seq <= 0) continue;
           const block = Math.max(0, Math.round(Number(rawEvent.block) || 0));
-          const title = normalizeMissionAlarmTitle(rawEvent.title) || "미션 알람";
-          const message = normalizeMissionAlarmMessage(rawEvent.message) || "미션 알람";
+          const title = normalizeMissionAlarmTitle(rawEvent.title) || "미션에 설정한 알림입니다.";
+          const message = normalizeMissionAlarmMessage(rawEvent.message) || "미션에 설정한 알림입니다.";
           const timestampMs = Math.max(0, Math.round(Number(rawEvent.timestampMs) || 0));
           const key = "seq:" + seq;
           if(seen.has(key)) continue;
@@ -2324,7 +2323,7 @@
         }catch(_error){}
       }
       showToast(
-        copied ? "HUD LIVE 링크를 복사했습니다." : "주소를 선택해 직접 복사해 주세요.",
+        copied ? "실시간 화면 링크를 복사했습니다" : "링크를 자동으로 복사하지 못했습니다\n주소를 직접 선택해서 복사하세요.",
         copied ? "success" : "warn",
         {key:"replay-hud-live-copy"}
       );
@@ -2809,7 +2808,7 @@
 
     function startReplayPlayback(){
       if(!replayState.samples.length){
-        showToast("리플레이 파일을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+        showToast("먼저 비행 기록을 고르세요", "notice", {key:"replay-no-file"});
         return;
       }
       if(replaySeekProcessing) return;
@@ -3066,7 +3065,7 @@
 
     function startReplayVirtualCountdown(){
       if(!replayState.samples.length){
-        showToast("리플레이 파일을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+        showToast("먼저 비행 기록을 고르세요", "notice", {key:"replay-no-file"});
         return false;
       }
       if(replaySeekProcessing) return false;
@@ -3104,7 +3103,7 @@
 
     function seekReplayToQuickStart(){
       if(startReplayVirtualCountdown()){
-        showToast("15초 가상 카운트다운 시작", "info", {key:"replay-quick-start"});
+        showToast("15초 뒤에 재생을 시작합니다", "info", {key:"replay-quick-start"});
       }
     }
 
@@ -3218,7 +3217,7 @@
 
     function proceedWithSelectedReplay(){
       if(!Array.isArray(replayState.samples) || !replayState.samples.length){
-        showToast("비행 데이터를 먼저 선택하세요.", "notice", {key:"replay-proceed-empty"});
+        showToast("먼저 비행 기록을 고르세요", "notice", {key:"replay-proceed-empty"});
         return false;
       }
       replayAlarmEventsOpen = false;
@@ -3320,7 +3319,7 @@
             await replayFileLoader(file);
           }catch(err){
             const reason = (err && err.message) ? err.message : String(err || "unknown");
-            showToast("저장 기록을 열지 못했습니다: " + reason, "error", {key:"replay-app-session-fail"});
+            showToast("저장된 비행 기록을 열지 못했습니다\n" + noticeReason(reason), "error", {key:"replay-app-session-fail"});
           }finally{
             button.disabled = false;
             button.classList.remove("is-loading");
@@ -4388,14 +4387,10 @@
           " ~ b" + REPLAY_PROTOCOL_COMPATIBLE_MAX;
       }
       if(file) file.textContent = String(fileName || "BIN flight data");
-      overlay.classList.remove("hidden");
-      overlay.style.display = "flex";
-      overlay.setAttribute("aria-hidden", "false");
+      setOverlayVisible(overlay, true);
       return new Promise((resolve)=>{
         const close = ()=>{
-          overlay.classList.add("hidden");
-          overlay.style.display = "none";
-          overlay.setAttribute("aria-hidden", "true");
+          setOverlayVisible(overlay, false);
           if(button) button.removeEventListener("click", close);
           resolve();
         };

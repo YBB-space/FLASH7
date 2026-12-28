@@ -615,7 +615,7 @@
         stageNode,
         origin: avionics ? "avionics" : "local",
         label: avionics ? ("에비오닉스" + stageLabel + " 저장공간") : "수신기 저장공간",
-        statusLabel: avionics ? ("에비오닉스" + stageLabel + " 저장공간") : "SPI Flash 저장소"
+        statusLabel: avionics ? ("에비오닉스" + stageLabel + " 저장공간") : "보드 저장공간"
       };
     }
 
@@ -939,7 +939,7 @@
     async function toggleFlightDataLogging(){
       if(flightDataLoggingPending) return;
       if(!simEnabled && !(connOk || wsConnected || serialConnected)){
-        showToast("보드 연결 후 비행데이터 로깅을 시작할 수 있습니다.", "warn");
+        showToast("비행 기록을 시작할 수 없습니다\n먼저 보드를 연결하세요.", "warn");
         return;
       }
       const previous = flightDataLoggingEnabled;
@@ -960,7 +960,7 @@
         flightDataLoggingEnabled = next;
         if(!next) finalizeAppDataSession();
         syncFlightDataLoggingUi();
-        showToast(next ? "시뮬레이션 비행데이터 로깅을 시작했습니다." : "시뮬레이션 비행데이터 로깅을 종료했습니다.", "success");
+        showToast(next ? "시뮬레이션 비행 기록을 시작했습니다" : "시뮬레이션 비행 기록을 끝냈습니다", "success");
         return;
       }
 
@@ -995,12 +995,12 @@
           flightDataLoggingByStage[stageId] !== next
         );
         const stageText = unresolved.length
-          ? unresolved.map((stageId)=>stageId + "단부").join(", ") + " 상태 확인 실패"
-          : "상태 확인 실패";
+          ? unresolved.map((stageId)=>stageId + "단").join(", ") + "의 비행 기록 상태를 확인하지 못했습니다"
+          : "비행 기록 상태를 확인하지 못했습니다";
         showToast(
           commandAccepted
-            ? stageText + ": 저장공간과 A.I LINK를 확인하세요."
-            : "비행데이터 로깅 명령을 전송하지 못했습니다. 연결을 확인하세요.",
+            ? stageText + "\n기체 보드의 저장공간과 무선 연결(A.I LINK)을 확인하세요."
+            : "비행 기록 설정을 바꾸지 못했습니다\n보드 연결을 확인하고 다시 시도하세요.",
           "error"
         );
         return;
@@ -1008,8 +1008,8 @@
 
       showToast(
         next
-          ? "비행데이터 로깅을 시작했습니다. 새 기록 세션이 생성됩니다."
-          : "비행데이터 로깅을 종료하고 기록을 안전하게 닫았습니다.",
+          ? "비행 기록을 시작했습니다"
+          : "비행 기록을 끝내고 저장했습니다",
         "success"
       );
     }
@@ -1042,31 +1042,27 @@
     function showSequenceStorageGuardToast(force){
       const guard = getSequenceStorageGuard();
       if(guard.level === "unknown" && guard.blocked){
-        showToast("에비오닉스 저장공간 상태를 확인할 수 없어 시퀀스를 시작할 수 없습니다. A.I LINK 연결과 양쪽 펌웨어를 확인하세요.", "critical", {
+        showToast("시퀀스를 시작할 수 없습니다\n기체 보드의 저장공간을 확인하지 못했습니다. 무선 연결(A.I LINK)과 두 보드의 펌웨어 버전을 확인하세요.", "critical", {
           key:"sequence-storage-unknown",
-          keep:true,
-          duration:7000,
-          title:"저장공간 상태"
+          duration:7000
         });
         return true;
       }
       if(!isFinite(guard.pct) || guard.level === "ok") return false;
       const pctText = guard.pct.toFixed(1) + "%";
       if(guard.level === "red"){
-        showToast("저장공간 " + pctText + " 사용 중입니다. 데이터 유실 방지를 위해 시퀀스 권한을 해제했습니다. 저장공간을 초기화하세요.", "critical", {
+        showToast("저장공간이 부족해 시퀀스를 시작할 수 없습니다\n" + pctText + " 사용 중입니다. 기록을 내려받은 뒤 저장공간을 비우세요.", "critical", {
           key:"sequence-storage-red",
-          keep:true,
-          duration:7000,
-          title:"저장공간 상태"
+          duration:7000
         });
         return true;
       }
       if(guard.level === "orange"){
-        showToast("저장공간 " + pctText + " 사용 중입니다. 시퀀스 전 초기화를 권장합니다.", "warn", {key:"sequence-storage-orange", keep:!!force, duration:6000});
+        showToast("저장공간이 절반 넘게 찼습니다\n" + pctText + " 사용 중입니다. 시퀀스 전에 기록을 내려받고 비우세요.", "warn", {key:"sequence-storage-orange", duration:6000});
         return true;
       }
       if(guard.level === "green"){
-        showToast("저장공간 " + pctText + " 사용 중입니다. 꼭 필요하진 않지만 데이터 유실 방지를 위해 초기화하면 좋습니다.", "success", {key:"sequence-storage-green", keep:!!force, duration:5200});
+        showToast("저장공간을 " + pctText + " 사용 중입니다\n지금 시작해도 됩니다. 여유 있을 때 비워 두세요.", "success", {key:"sequence-storage-green", duration:5200});
         return true;
       }
       return false;
@@ -2432,7 +2428,7 @@
           if(downloadBtn.disabled) return;
           const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
           if(!items.length){
-            showToast("다운로드할 저장 기록이 없습니다.", "notice", {key:"storage-download-empty"});
+            showToast("내려받을 비행 기록이 없습니다", "notice", {key:"storage-download-empty"});
             return;
           }
           stopDataListLiveStatus();
@@ -2444,7 +2440,7 @@
           renderDataListItems(overlay);
           downloadBtn.textContent = "저장 기록을 선택하세요";
           const summary = overlay.querySelector("#dataListSummary");
-          if(summary) summary.textContent = "다운로드할 저장 기록을 선택하세요.";
+          if(summary) summary.textContent = "내려받을 비행 기록을 고르세요";
           overlay.querySelectorAll(".data-list-item").forEach(item=>item.classList.add("is-download-select"));
         });
       }
@@ -2493,8 +2489,7 @@
             }
           }catch(err){
             const reason = (err && err.message) ? err.message : String(err || "unknown");
-            const prefix = selected.kind === "app" ? "APP BIN" : "저장 기록";
-            showToast(prefix + " 다운로드 실패: " + reason, "error", {key:"data-download-unhandled-fail"});
+            showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"data-download-unhandled-fail"});
           }finally{
             await finishStorageDownloadProgress(downloadSucceeded, totalBytes);
             if(downloadBtn){
@@ -3192,7 +3187,7 @@
       const blob = new Blob([fileBytes], {type:"application/octet-stream"});
       const safeName = String(selectedItem && selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
       downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("SPI Flash BIN(Serial) 다운로드 완료", "success", {key:"spi-flash-dump-serial"});
+      showToast("비행 기록을 내려받았습니다", "success", {key:"spi-flash-dump-serial"});
     }
 
     async function fetchSpiFlashRemoteChunk(off, len, requestedNodeId){
@@ -3290,7 +3285,7 @@
       const blob = new Blob([fileBytes], {type:"application/octet-stream"});
       const safeName = String(selectedItem && selectedItem.name || "FLASH7_AVIONICS").replace(/[^A-Za-z0-9_-]+/g, "_");
       downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("에비오닉스 BIN 무선 다운로드 완료", "success", {key:"spi-flash-dump-remote"});
+      showToast("기체의 비행 기록을 무선으로 내려받았습니다", "success", {key:"spi-flash-dump-remote"});
     }
 
     async function fetchSpiFlashStatus(opts){
@@ -3520,7 +3515,7 @@
             if(confirmed){
               syncStoragePreview("0.0%", true);
               showToast(
-                target.statusLabel + "를 초기화했습니다.",
+                target.statusLabel + "을 비웠습니다",
                 "success",
                 {key:"spi-flash-init"}
               );
@@ -3531,7 +3526,7 @@
             // flash operation. Re-open the storage view and let its live poll
             // converge without blocking the user in the hold dialog.
             showToast(
-              target.statusLabel + " 초기화 요청이 완료되었습니다. 상태를 다시 동기화합니다.",
+              target.statusLabel + "을 비우는 중입니다\n사용량이 0%로 바뀌면 끝난 것입니다.",
               "info",
               {key:"spi-flash-init-sync"}
             );
@@ -3543,7 +3538,7 @@
 
         const reason = lastReason || "RESET_COMMAND_FAILED";
         showToast(
-          target.label + " 초기화 실패: " + reason,
+          target.statusLabel + "을 비우지 못했습니다\n" + noticeReason(reason),
           "error",
           {key:"spi-flash-init-fail"}
         );
@@ -3591,7 +3586,7 @@
 
     async function downloadSpiFlashDump(selectedItem){
       if(!selectedItem || !(Number(selectedItem.bytes) > 0)){
-        showToast("다운로드할 저장 기록을 선택하세요.", "notice", {key:"storage-download-select"});
+        showToast("내려받을 비행 기록을 고르세요", "notice", {key:"storage-download-select"});
         return false;
       }
       const remoteTarget =
@@ -3617,7 +3612,7 @@
           const reason = (err && err.name === "AbortError")
             ? "TIMEOUT - A.I LINK 연결 상태를 확인하세요"
             : ((err && err.message) ? err.message : String(err || "unknown"));
-          showToast("에비오닉스 BIN 무선 다운로드 실패: " + reason, "error", {key:"spi-flash-dump-remote-fail"});
+          showToast("기체의 비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-remote-fail"});
           
           return false;
         }finally{
@@ -3639,7 +3634,7 @@
           return true;
         }catch(err){
           const reason = (err && err.message) ? err.message : String(err || "unknown");
-          showToast("SPI Flash BIN(Serial) 다운로드 실패: " + reason, "error", {key:"spi-flash-dump-serial-fail"});
+          showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-serial-fail"});
           
           return false;
         }finally{
@@ -3672,7 +3667,7 @@
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
         const safeName = String(selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
         downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-        showToast("SPI Flash BIN 다운로드 완료", "success", {key:"spi-flash-dump"});
+        showToast("비행 기록을 내려받았습니다", "success", {key:"spi-flash-dump"});
         await fetchSpiFlashStatus({force:true});
         return true;
       }catch(err){
@@ -3680,7 +3675,7 @@
         const reason = isAbort
           ? "TIMEOUT(180s) - 보드 Wi-Fi 연결 또는 192.168.4.1 접근 상태를 확인하세요"
           : ((err && err.message) ? err.message : String(err || "unknown"));
-        showToast("SPI Flash BIN 다운로드 실패: " + reason, "error", {key:"spi-flash-dump-fail"});
+        showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-fail"});
         
         return false;
       }finally{

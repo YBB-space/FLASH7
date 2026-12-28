@@ -125,11 +125,11 @@
       if(result && result.ok){
         findingBuzzerActiveByStage[stage] = nextActive;
         showToast(
-          "STAGE " + stage + " 파인딩 버저 " + (nextActive ? "작동" : "정지"),
+          stage + "단 위치 찾기 버저를 " + (nextActive ? "켰습니다" : "껐습니다"),
           nextActive ? "info" : "success"
         );
       }else{
-        showToast("파인딩 버저 명령을 전송하지 못했습니다.", "error");
+        showToast("위치 찾기 버저를 바꾸지 못했습니다\n기체 보드의 연결을 확인하세요.", "error");
       }
       updateFindingBuzzerUi();
     }
@@ -841,10 +841,10 @@
         clearLocalGyroZeroReference();
         if(hpa != null){
           if(status) status.textContent = "완료 · GPS " + lat.toFixed(5) + ", " + lon.toFixed(5) + " · 기준기압 " + hpa.toFixed(1) + " hPa · 자이로 0°";
-          showToast("인텔리전트 캘리브레이션 완료", "success");
+          showToast("센서 기준을 맞췄습니다\n자세, GPS 위치, 기압 기준을 저장했습니다.", "success");
         }else{
           if(status) status.textContent = "자이로 영점 완료 · " + baroSkippedReason + " 해면기압 기준을 저장하지 못해 고도 데이터의 신뢰도가 낮아질 수 있습니다.";
-          showToast("자이로 영점 완료 · GPS/기압 기준 없음", "warn");
+          showToast("자세만 0°로 맞췄습니다\n기압 기준을 저장하지 못해 고도가 부정확할 수 있습니다.", "warn");
         }
       }catch(e){
         if(status) status.textContent = "실패 · " + (e && e.message ? e.message : "UNKNOWN");
@@ -912,7 +912,7 @@
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_COMPLETE);
       }else{
         addLogLine("Loadcell calibration failed: " + result.reason, "ERR");
-        showToast(t("loadcellSaveFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellSaveFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     async function saveLoadcellNoiseZero(){
@@ -933,7 +933,7 @@
         if(el.loadcellWeightInput) el.loadcellWeightInput.focus();
       }else{
         addLogLine("Loadcell noise zero failed: " + result.reason, "ERR");
-        showToast(t("loadcellNoiseSaveFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellNoiseSaveFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     async function saveLoadcellZero(){
@@ -957,7 +957,7 @@
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_NOISE);
       }else{
         addLogLine("Loadcell zero failed: " + result.reason, "ERR");
-        showToast(t("loadcellZeroSaveFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellZeroSaveFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     async function resetLoadcellCalibration(){
@@ -988,7 +988,7 @@
         await sendCommand({http:"/reset", ser:"/reset"}, true);
       }else{
         addLogLine("Loadcell reset failed: " + result.reason, "ERR");
-        showToast(t("loadcellResetFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellResetFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     function setForceSlidePosition(x){
@@ -1334,7 +1334,7 @@
         ){
           rebootRecoveryReloaded = true;
           addLogLine("재부팅 후 자동 복구: UI 새로고침 차단, 연결 재시도 유지", "NET");
-          showToast("UI 새로고침 없이 보드 재연결을 계속 시도합니다.", "info", {key:"reboot-no-reload", duration:5000});
+          showToast("보드에 다시 연결하는 중입니다\n새로고침하지 않아도 됩니다.", "info", {key:"reboot-no-reload", duration:5000});
           scheduleRebootRecoveryLoop(REBOOT_RECOVERY_POLL_MS);
           return;
         }

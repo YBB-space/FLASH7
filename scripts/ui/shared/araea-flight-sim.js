@@ -105,7 +105,7 @@ function startAraeaFlightSimulation(){
   missionStandbyUiActive=false;userWaitingLocal=false;
   onIncomingSample(buildSimSample(),"SIMULATION",{forceUi:true});
   setControlCenterOpen(false);
-  showToast("ARAEA-I · 목표 10,000 ft 비행 시뮬레이션", "info", {key:"araea-flight-simulation"});
+  showToast("ARAEA-I 비행 시뮬레이션을 시작했습니다\n목표 고도는 10,000ft(약 3km)입니다.", "info", {key:"araea-flight-simulation"});
   return true;
 }
 

@@ -25,6 +25,7 @@
 
       el.toastContainer = document.getElementById("toastContainer");
       el.criticalAlertStack = document.getElementById("criticalAlertStack");
+      mountNotificationRail();
       el.alarmHistoryToggle = document.getElementById("alarmHistoryToggle");
       el.alarmHistoryPanel = document.getElementById("alarmHistoryPanel");
       el.controlCenterToggle = document.getElementById("controlCenterToggle");
@@ -196,9 +197,6 @@
       el.gyro3dHudMetricSecondaryCard = document.getElementById("gyro3dHudMetricSecondaryCard");
       el.gyro3dHudMetricSecondaryLabel = document.getElementById("gyro3dHudMetricSecondaryLabel");
       el.gyro3dHudMetricSecondaryValue = document.getElementById("gyro3dHudMetricSecondaryValue");
-      el.cameraHudFlightGauges = document.getElementById("cameraHudFlightGauges");
-      el.cameraSequenceDock = document.getElementById("cameraSequenceDock");
-      el.cameraSequenceMissionName = document.getElementById("cameraSequenceMissionName");
       
       el.cameraControlMenuLayer = document.getElementById("cameraControlMenuLayer");
       el.cameraControlMenu = document.getElementById("cameraControlMenu");
@@ -221,7 +219,7 @@
       el.cameraSystemClock = document.getElementById("cameraSystemClock");
       el.cameraNotificationsBtn = document.getElementById("cameraNotificationsBtn");
       el.cameraControlsBtn = document.getElementById("cameraControlsBtn");
-      ["Status", "Name", "Link", "State", "Arm", "Storage", "Temp", "Rate"].forEach((suffix)=>{
+      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct", "BatteryFill"].forEach((suffix)=>{
         el["cameraStage" + suffix] = document.getElementById("cameraStage" + suffix);
       });
       
@@ -907,7 +905,7 @@
         ).filter(Boolean);
         if(!files.length) return;
         if(files.length > 2){
-          showToast("리플레이 파일은 최대 2개까지 함께 선택할 수 있습니다.", "notice", {key:"replay-file-limit"});
+          showToast("비행 기록은 2개까지만 고를 수 있습니다", "notice", {key:"replay-file-limit"});
           return;
         }
         setReplayFileSelectionMode(files.length === 2 ? "dual" : "single", {
@@ -960,10 +958,8 @@
           
           showToast(
             (selection.synchronized
-              ? "1·2단 비행 데이터 자동 동기화 완료"
-              : "리플레이 파일 로딩 완료") +
-              " (" + selection.parserLabel + "): " + samples.length +
-              " samples · 리플레이 진행 준비 완료",
+              ? "1단과 2단 비행 기록을 불러왔습니다\n시간을 맞춰 두었습니다. 이제 재생할 수 있습니다."
+              : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다."),
             "success",
             {key:"replay-load"}
           );
@@ -984,7 +980,7 @@
           updateReplayModeUi();
           updateExportButtonState();
           
-          notifyAlarm("REPLAY_FORMAT", {reason});
+          notifyAlarm("REPLAY_FORMAT", {reason:noticeReason(reason)});
         }finally{
           if(el.replayFileInput) el.replayFileInput.value = "";
         }
@@ -1043,14 +1039,14 @@
         const selected = Array.isArray(files) ? files : [];
         if(mode === "dual" && selected.length !== 2){
           showToast(
-            "2단부 운용 리플레이는 1단과 2단 비행 데이터 2개를 함께 선택해야 합니다.",
+            "비행 기록이 하나 더 필요합니다\n1단 기록과 2단 기록을 함께 고르세요.",
             "notice",
             {key:"replay-dual-file-count"}
           );
           return false;
         }
         if(mode === "single" && selected.length !== 1){
-          showToast("단일 비행 데이터 1개를 선택하세요.", "notice", {key:"replay-single-file-count"});
+          showToast("비행 기록을 1개만 고르세요", "notice", {key:"replay-single-file-count"});
           return false;
         }
         return true;
@@ -1140,7 +1136,7 @@
       if(el.replayRestartBtn){
         el.replayRestartBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           seekReplayToIndex(0, false);
@@ -1150,7 +1146,7 @@
       if(el.replayEndBtn){
         el.replayEndBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           const last = Math.max(0, replayState.samples.length - 1);
@@ -1182,7 +1178,7 @@
       if(el.replayConvertBtn){
         el.replayConvertBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           if(el.exportCsvBtn) el.exportCsvBtn.click();
@@ -1191,7 +1187,7 @@
       if(el.replayDocxBtn){
         el.replayDocxBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           if(el.exportCsvBtn){
@@ -1428,12 +1424,12 @@
           saveSettings();
           if(!uiSettings.cameraEnabled){
             stopWebcam({preserveSim:cameraSimSourceActive});
-            showToast("카메라가 꺼졌습니다.", "info", {key:"camera-enabled-toggle"});
+            showToast("카메라를 껐습니다", "info", {key:"camera-enabled-toggle"});
             return;
           }
           syncCameraEnabledState();
           showToast(
-            cameraSimSourceActive ? "SIM 카메라 화면을 사용 중입니다." : "카메라를 켰습니다. 영상 권한을 허용해주세요.",
+            cameraSimSourceActive ? "시뮬레이션 카메라 화면을 보여줍니다" : "카메라를 켰습니다\n브라우저가 물어보면 카메라 사용을 허용하세요.",
             "info",
             {key:"camera-enabled-toggle"}
           );
@@ -1465,7 +1461,7 @@
           setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
           updateControlAccessUI(currentSt);
           showToast(
-            requested ? "안전 모드 적용 확인 중" : "안전 모드 해제 확인 중",
+            requested ? "안전 모드를 켜는 중입니다\n보드의 응답을 기다리고 있습니다." : "안전 모드를 끄는 중입니다\n보드의 응답을 기다리고 있습니다.",
             "info",
             {key:"safety-mode-toggle", duration:2600}
           );
@@ -1499,7 +1495,7 @@
           updateTogglePill(el.armLockPill, armLockEnabled);
           updateMobileArmLockWideButton();
           showToast(
-            armLockEnabled ? "ARM ON LOCK 적용 확인 중" : "ARM ON LOCK 해제 확인 중",
+            armLockEnabled ? "ARM 잠금을 켜는 중입니다\n보드의 응답을 기다리고 있습니다." : "ARM 잠금을 푸는 중입니다\n보드의 응답을 기다리고 있습니다.",
             "info",
             {key:"arm-lock-toggle", duration:2600}
           );
@@ -1545,7 +1541,7 @@
           saveSettings();
           sendCommand({http:"/set?mute="+(muteEnabled?1:0), ser:"/set?mute="+(muteEnabled?1:0)}, true);
           showToast(
-            muteEnabled ? "무음 모드 켜짐. 버저 출력이 차단됩니다." : "무음 모드 꺼짐. 버저 출력이 활성화됩니다.",
+            muteEnabled ? "무음 모드를 켰습니다\n버저 소리가 나지 않습니다." : "무음 모드를 껐습니다\n버저 소리가 납니다.",
             "info",
             {key:"mute-mode-toggle"}
           );
@@ -1562,7 +1558,7 @@
             ser:"/set?roll_control="+(enabled?1:0)
           }, true);
           showToast(
-            enabled ? "롤 제어가 활성화되었습니다." : "롤 제어가 비활성화되었습니다.",
+            enabled ? "롤 제어를 켰습니다" : "롤 제어를 껐습니다",
             "info",
             {key:"roll-control-toggle"}
           );
@@ -1580,7 +1576,7 @@
           applySettingsToUI();
           if(acknowledgeWelcomeMissionLocalSave()) return;
           showToast(
-            BUILTIN_MISSION_PROFILES[selectedMission].name + " 미션을 선택했습니다.",
+            BUILTIN_MISSION_PROFILES[selectedMission].name + " 미션을 골랐습니다",
             "info",
             {key:"mission-profile-select"}
           );
@@ -1605,7 +1601,7 @@
             neutral:Number(card.querySelector('[data-field="neutral"]')?.value)
           }));
           if(!params.channels.some((channel)=>channel.enabled)){
-            showToast("롤 제어 출력 채널을 하나 이상 선택하세요.", "warn", {key:"roll-control-channel"});
+            showToast("롤 제어를 켤 수 없습니다\n출력 채널을 하나 이상 고르세요.", "warn", {key:"roll-control-channel"});
             return;
           }
           uiSettings.rollControlParams = params;
@@ -1613,7 +1609,7 @@
           saveSettings();
           applySettingsToUI();
           if(acknowledgeWelcomeMissionLocalSave()) return;
-          showToast("롤 제어 파라미터를 UI에 저장했습니다.", "success", {key:"roll-control-params"});
+          showToast("롤 제어 설정을 이 화면에 저장했습니다\n보드에는 아직 저장되지 않았습니다.", "success", {key:"roll-control-params"});
         });
       }
       if(el.rollControlResetBtn){
@@ -1622,7 +1618,7 @@
           uiSettings.rollControlSavedAt = 0;
           saveSettings();
           applySettingsToUI();
-          showToast("롤 제어 파라미터를 기본값으로 되돌렸습니다.", "info", {key:"roll-control-reset"});
+          showToast("롤 제어 설정을 기본값으로 되돌렸습니다", "info", {key:"roll-control-reset"});
         });
       }
       
@@ -1766,6 +1762,11 @@
         window.addEventListener("resize",()=>{
           requestAnimationFrame(updateDesktopNavAbortButton);
         }, {passive:true});
+        // Opening, closing and page changes all resize these panels.
+        if(typeof ResizeObserver === "function"){
+          const panelWatch = new ResizeObserver(()=>positionDesktopNavAbortButton());
+          [el.controlCenterPanel, el.alarmHistoryPanel].forEach(panel=>{ if(panel) panelWatch.observe(panel); });
+        }
         updateDesktopNavAbortButton();
       }
 
@@ -1867,23 +1868,34 @@
       }
 
       const welcomeSimConnectBtn=document.getElementById("welcomeSimConnectBtn");
+      const welcomeSimulationChoices=document.getElementById("welcomeSimulationChoices");
       const welcomeFlightBtn=document.getElementById("welcomeFlightBtn");
       if(welcomeFlightBtn) listenApp(welcomeFlightBtn,"click",selectWelcomeFlight);
+      listenApp(document.getElementById("welcomeSimulationClearBtn"),"click",clearWelcomeSimulation);
       if(welcomeSimConnectBtn) listenApp(welcomeSimConnectBtn,"click",()=>{
-        const choices=document.getElementById("welcomeSimulationChoices");
-        setWelcomeSimulationChoicesVisible(choices && choices.hidden);
+        setWelcomeSimulationChoicesVisible(welcomeSimulationChoices?.hidden);
+      });
+      listenApp(document,"pointerdown",event=>{
+        if(!welcomeSimulationChoices || welcomeSimulationChoices.hidden) return;
+        if(welcomeSimConnectBtn?.contains(event.target) || welcomeSimulationChoices.contains(event.target)) return;
+        setWelcomeSimulationChoicesVisible(false,false);
       });
       listenApp(document,"keydown",event=>{
         if(event.defaultPrevented || event.key!=="Escape" || !isWelcomeStartVisible()) return;
+        if(welcomeSimulationChoices?.hidden===false){
+          event.preventDefault();
+          setWelcomeSimulationChoicesVisible(false);
+          return;
+        }
         const view=el.welcomeConnectScreen.dataset.welcomeView;
         if(view==="flight") return;
         event.preventDefault();
         if(view==="replay") setReplayDataPickerVisible(false);
         else if(view==="mission") finishWelcomeMissionSettings();
-        else setWelcomeSimulationChoicesVisible(false);
+        else setWelcomeStartView("flight");
       });
       document.querySelectorAll("[data-simulation-mode]").forEach((button)=>{
-        listenApp(button,"click",()=>startWelcomeSimulation(button.dataset.simulationMode));
+        listenApp(button,"click",()=>selectWelcomeSimulation(button.dataset.simulationMode));
       });
       document.querySelectorAll("[data-simulation-switch-mode]").forEach((button)=>{
         listenApp(button,"click",()=>switchSimulationDisplayMode(button.dataset.simulationSwitchMode));
@@ -2555,7 +2567,7 @@
           const usingReplayExport = !!(replayUiActive && replayState && Array.isArray(replayState.samples) && replayState.samples.length > 0);
           const sourceExportRows = usingReplayExport ? buildReplayExportRows() : (Array.isArray(logData) ? logData.slice() : []);
           if(!sourceExportRows.length){
-            showToast("내보낼 데이터가 없습니다. (실시간 로그 또는 Replay 파일 필요)", "warn");
+            showToast("저장할 데이터가 없습니다\n보드를 연결하거나 비행 기록을 먼저 불러오세요.", "warn");
             return;
           }
           const replayExportMode = usingReplayExport
@@ -2577,11 +2589,11 @@
           const flightRecordWindow = flightExportMode ? selectFlightRecordWindow(sourceExportRows) : null;
           const exportRows = flightExportMode ? flightRecordWindow.rows : sourceExportRows;
           if(flightExportMode && !exportRows.length){
-            showToast("ARM OFF 또는 실제 비행 시작 시점을 찾지 못해 보고서를 만들 수 없습니다.", "warn", {key:"flight-export-window"});
+            showToast("보고서를 만들 수 없습니다\n데이터에서 비행이 시작된 시점을 찾지 못했습니다.", "warn", {key:"flight-export-window"});
             return;
           }
           if(flightExportMode && !flightRecordWindow.landed){
-            showToast("LANDED 상태가 없어 마지막 수신 데이터까지 포함합니다.", "notice", {key:"flight-export-incomplete"});
+            showToast("착지 기록이 없습니다\n마지막으로 받은 데이터까지 보고서에 넣습니다.", "notice", {key:"flight-export-incomplete"});
           }
           const exportStartMs = Date.parse(exportRows[0].time);
           const exportEndMs = Date.parse(exportRows[exportRows.length - 1].time);
@@ -3331,7 +3343,7 @@
               reportExportedOnce = true;
               updateExportGuardUi();
               addLogLine("Flight DOCX export: " + filenameDocx, "INFO");
-              showToast("Flight 데이터를 Word 보고서로 내보냈습니다.", "success");
+              showToast("비행 보고서를 Word 파일로 저장했습니다", "success");
               return;
             }
             const xlsxBytes = buildXlsxBytes([
@@ -3349,12 +3361,12 @@
             reportExportedOnce = true;
             updateExportGuardUi();
             addLogLine("Flight XLSX export: " + filenameXlsx, "INFO");
-            showToast("Flight 데이터를 XLSX로 내보냈습니다.", "success");
+            showToast("비행 데이터를 엑셀 파일로 저장했습니다", "success");
             return;
           }
 
           if(requestedReportFormat === "docx"){
-            showToast("Word 보고서는 Flight 모드 데이터에서 내보낼 수 있습니다.", "notice", {key:"docx-flight-only"});
+            showToast("Word 보고서를 만들 수 없습니다\nFlight 모드의 비행 데이터가 필요합니다.", "notice", {key:"docx-flight-only"});
             return;
           }
 
@@ -3620,6 +3632,8 @@
           navBtns.forEach(b=>b.classList.remove("active"));
           btn.classList.add("active");
           panels.forEach(p=>p.classList.toggle("active",p.dataset.panel===target));
+          const list=btn.closest(".settings-body")?.querySelector(".settings-panels");
+          if(list) list.scrollTop=0;
           if(target === "communication") scheduleFlashLinkChartRender();
         });
       });
@@ -3799,7 +3813,6 @@
           }
           // Dashboard is gyro-first; Shift+C only opens the camera temporarily.
           activateNavItem("Dashboard");
-          ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
           syncCameraGyroPreviewMount();
           return;
         }
@@ -3877,7 +3890,7 @@
         const targets = gyroZeroCommandTargets();
         const failures = [];
         showToast(
-          targets[0].label + " 자이로 영점을 저장합니다.",
+          targets[0].label + "의 자세를 0°로 맞추는 중입니다\n기체를 움직이지 마세요.",
           "info",
           {key:"gyro-zero-progress"}
         );
@@ -3897,7 +3910,7 @@
             const gyroNotReady = failures.some((entry)=>entry.reason.indexOf("GYRO_NOT_READY") >= 0);
             const summary = failures.map((entry)=>entry.label).join(" · ");
             showToast(
-              summary + (gyroNotReady ? " 자이로 데이터가 준비되지 않았습니다." : " 영점 저장에 실패했습니다."),
+              summary + "의 자세를 0°로 맞추지 못했습니다\n" + (gyroNotReady ? "아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요." : noticeReason(failures[0].reason)),
               "error",
               {key:"gyro-zero-result"}
             );
@@ -3907,7 +3920,7 @@
           // additional local replay/reference offset neutral.
           clearLocalGyroZeroReference();
           showToast(
-            targets[0].label + " 자이로 영점 저장 완료",
+            targets[0].label + "의 현재 자세를 0°로 맞췄습니다",
             "success",
             {key:"gyro-zero-result"}
           );
@@ -3918,7 +3931,7 @@
           setOverlayVisible(el.gyroZeroOverlay, false);
         }catch(err){
           const msg = (err && err.message) ? err.message : "UNKNOWN";
-          showToast("자이로 영점 저장 실패: " + msg, "error", {key:"gyro-zero-result"});
+          showToast("자세를 0°로 맞추지 못했습니다\n" + noticeReason(msg), "error", {key:"gyro-zero-result"});
         }finally{
           gyroZeroCommandBusy = false;
           setHardwareControlTargetDisabled(false, el.gyroZeroOverlay);
@@ -4454,7 +4467,7 @@
         const missionName = String(name || "").trim();
         if(!missionName) return;
         if(missionName === "motor-support"){
-          showToast("모터 프리셋 추가 문의: ybb1833@naver.com", "info", {key:"mission-motor-support"});
+          showToast("원하는 모터가 없나요?\nybb1833@naver.com으로 추가를 요청하세요.", "info", {key:"mission-motor-support"});
           setMissionPresetSelectionUi("");
           return;
         }
@@ -4489,7 +4502,7 @@
         }
         const label = missionName === "no-motor" ? "메타데이터 없음" : missionName;
         if(opts.showToast !== false){
-          showToast("미션 지정: " + label, "success", {key:"mission-set"});
+          showToast("미션을 정했습니다\n" + label, "success", {key:"mission-set"});
         }
       };
       const missionQuickButtons = document.querySelectorAll("[data-mission-quick]");
@@ -4559,7 +4572,7 @@
             if(missionName){
               assignMissionQuick(missionName, {keepMissionOpen:true, showToast:false});
               const label = missionName === "no-motor" ? "메타데이터 없음" : missionName;
-              showToast("프리셋 적용: " + label, "success", {key:"mission-preset-apply"});
+              showToast("모터 설정을 적용했습니다\n" + label, "success", {key:"mission-preset-apply"});
               return;
             }
             if(btn.id === "missionCustomBtn"){
@@ -4817,7 +4830,7 @@
                 "<div id=\"pyroConfirmTitle\" class=\"disconnect-title\">파이로 동작 확인</div>" +
                 "<div id=\"pyroConfirmDesc\" class=\"disconnect-text\">CH1 동작을 실행할까요?</div>" +
                 "<div class=\"ignition-warning-illustration pyro-control-confirm-illustration\" aria-hidden=\"true\"><img src=\"img/pyro-lipo-safety.png\" alt=\"\"></div>" +
-                "<div id=\"pyroConfirmHint\" class=\"confirm-note\">지속시간: 500 ms\n긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>" +
+                "<div id=\"pyroConfirmHint\" class=\"confirm-note\">지속시간: 500 ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>" +
                 "<div class=\"reboot-actions wifi-connect-actions\">" +
                   "<button id=\"pyroConfirmOkBtn\" class=\"disconnect-ok reboot-confirm pyro-hold-button\" type=\"button\"><span>3초간 길게 누르기</span></button>" +
                   "<button id=\"pyroConfirmCancelBtn\" class=\"confirm-cancel\" type=\"button\">취소</button>" +
@@ -4834,12 +4847,12 @@
         const okBtn = pyroConfirmOkBtnEl || document.getElementById("pyroConfirmOkBtn");
         const cancelBtn = pyroConfirmCancelBtnEl || document.getElementById("pyroConfirmCancelBtn");
         if(!overlay || !titleEl || !descEl || !hintEl || !okBtn || !cancelBtn){
-          showToast("확인 모달을 열 수 없습니다.", "error", {key:"pyro-confirm-open-fail"});
+          showToast("파이로를 테스트할 수 없습니다\n확인 창이 열리지 않았습니다. 새로고침 후 다시 시도하세요.", "error", {key:"pyro-confirm-open-fail"});
           return Promise.resolve(false);
         }
         titleEl.textContent = "파이로 동작 확인";
         descEl.textContent = "파이로 제어는 고위험 동작 입니다! STAGE " + targetStage + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
-        hintEl.textContent = "지속시간: " + durMs + " ms - 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
+        hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
         setOverlayVisible(overlay, true);
         return new Promise((resolve)=>{
           let settled = false;
@@ -4880,7 +4893,7 @@
         const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
         if(!ok) return;
         const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-        showToast("STAGE " + targetStage + " 파이로 CH" + ch + " 테스트: " + durMs + "ms", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+        showToast("파이로 테스트 명령을 보냅니다\n" + targetStage + "단 CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
         await sendCommand({http:path, ser:path}, true);
         addLogLine("STAGE " + targetStage + " Hardware PYRO CH" + ch + " → ON " + durMs + "ms", "CMD");
       };
@@ -5115,7 +5128,7 @@
         if(acknowledgeWelcomeMissionLocalSave()) return;
         syncDaqSequencePyroChannelToBoard(false);
         if(before !== next){
-          showToast("DAQ 시퀀스 채널: PYRO" + next, "info", {key:"daq-sequence-pyro-channel"});
+          showToast("점화 채널을 바꿨습니다\nDAQ 시퀀스에서 파이로 CH" + next + "을 사용합니다.", "info", {key:"daq-sequence-pyro-channel"});
           addLogLine("DAQ sequence pyro -> CH" + next, "CFG");
         }
       };
@@ -5155,7 +5168,7 @@
           "&mission_s1_eject_angle_deg=" + s1EjectionAngle +
           "&mission_s2_eject_angle_deg=" + s2EjectionAngle;
         const result = await sendCommand({http:"/set?" + query, ser:"/set?" + query}, false);
-        showToast(result && result.ok ? "내장 미션 설정을 보드에 저장했습니다." : "미션 설정 저장 응답을 확인하지 못했습니다.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
+        showToast(result && result.ok ? "미션 설정을 보드에 저장했습니다" : "미션 설정이 저장됐는지 확인하지 못했습니다\n보드 연결을 확인하고 다시 저장하세요.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
       };
 
       if(el.ignTimeSave){
@@ -5400,7 +5413,7 @@
           flashLinkStage2MismatchSuppressUntil = Date.now() + 60000;
           hideFlashLinkStage2MismatchPrompt(false);
           showToast(
-            "지상국 물리 버튼을 6회 누른 뒤 길게 눌러 2단 운용 설정을 여세요.",
+            "2단 운용 설정이 잠겨 있습니다\n지상국 보드의 버튼을 6번 누른 뒤 길게 누르세요.",
             "warning",
             {key:"flash-link-role-hardware-unlock", duration:6200}
           );
@@ -5422,7 +5435,7 @@
           if(before !== next){
             syncFlashLinkDataModeToBoard(false);
             const modeLabel = next === "flight" ? t("flashLinkDataModeFlight") : t("flashLinkDataModeDaq");
-            showToast("ALTIS INTELLIGENT LINK1 data: " + modeLabel, "info");
+            showToast("무선 데이터 모드를 바꿨습니다\n" + modeLabel, "info");
           }
         });
       }
@@ -5432,9 +5445,6 @@
           uiSettings.gyroPreview = normalizeGyroPreviewMode(el.gyroPreviewSelect.value || "3d");
           saveSettings();
           applySettingsToUI();
-          if(uiSettings.gyroPreview === "3d"){
-            ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
-          }
           renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         });
       }
@@ -5633,21 +5643,28 @@
           if(!event.target.closest("[data-split-action]")) event.stopPropagation();
         });
       });
+      if(el.controlCenterPanel) el.controlCenterPanel.querySelectorAll("[data-control-tab-target]").forEach(button=>{
+        button.addEventListener("click", ()=>setControlCenterTab(button.dataset.controlTabTarget));
+      });
       if(el.alarmControlButtons && el.alarmControlButtons.length){
         el.alarmControlButtons.forEach((button)=>{
           button.addEventListener("click", (event)=>{
             event.preventDefault();
             event.stopPropagation();
             const action = String(button.dataset.controlCenterAction || "").toLowerCase();
-            if(action === "back"){ navigateControlCenterBack(); return; }
+            if(action === "close" && hasControlCenterSurface()){ closeControlCenterSurface(); return; }
             if(action === "more"){
               setAlarmControlMoreOpen(!(el.alarmControlMorePanel && !el.alarmControlMorePanel.classList.contains("hidden")));
               return;
             }
             if(action === "storage"){ void showDataListOverlay(); return; }
-            else if(action === "settings"){ showSettings(); return; }
+            else if(action === "settings"){
+              // The top-bar button both opens and closes it.
+              if(isControlCenterSurface(el.settingsOverlay)) setControlCenterOpen(false);
+              else showSettings();
+              return;
+            }
             else if(action === "dashboard") activateNavItem("Dashboard");
-            else if(action === "mission") activateNavItem("Mission");
             else if(action === "terminal") activateNavItem("Terminal");
             setControlCenterOpen(false);
           });
@@ -5657,6 +5674,14 @@
       if(araeaSimLaunchBtn) listenApp(araeaSimLaunchBtn,"click",event=>{
         event.preventDefault();event.stopPropagation();startAraeaFlightSimulation();
       });
+      // The switches in the open control center follow their source buttons, including a change the board rejects.
+      if(typeof MutationObserver === "function" && el.alarmControlProxyButtons){
+        const proxyWatch = new MutationObserver(()=>{ if(controlCenterIsOpen()) syncAlarmControlButtons(); });
+        el.alarmControlProxyButtons.forEach(button=>{
+          const source = document.getElementById(String(button.dataset.controlCenterProxy || ""));
+          if(source) proxyWatch.observe(source, {attributes:true, attributeFilter:["class","disabled","aria-pressed","aria-disabled"]});
+        });
+      }
       let controlCenterProxyDispatching = false;
       if(el.alarmControlProxyButtons && el.alarmControlProxyButtons.length){
         el.alarmControlProxyButtons.forEach((button)=>{
@@ -5671,6 +5696,8 @@
           });
         });
       }
+      mountStatusDetails();
+      document.getElementById("alarmHistoryClose")?.addEventListener("click", ()=>setAlarmHistoryOpen(false));
       if(el.alarmHistoryClear){
         el.alarmHistoryClear.addEventListener("click", ()=>{
           alarmHistory = [];
@@ -5678,8 +5705,9 @@
           renderAlarmHistory();
         });
       }
-      listenApp(document, "click", ()=>{
-        if(controlCenterProxyDispatching) return;
+      listenApp(document, "click", (event)=>{
+        // Answering a modal that opened over a docked tool must not close the tool too.
+        if(controlCenterProxyDispatching || event.target?.closest?.('[id$="Overlay"]')) return;
         if(alarmHistoryIsOpen()) setAlarmHistoryOpen(false);
         if(controlCenterIsOpen()) setControlCenterOpen(false);
       });
@@ -5687,7 +5715,7 @@
         if(event.key === "Escape" && hasControlCenterSurface()){
           event.preventDefault();
           event.stopImmediatePropagation();
-          navigateControlCenterBack();
+          closeControlCenterSurface();
         }
       }, true);
       listenApp(document, "keydown", (event)=>{
@@ -5799,6 +5827,7 @@
         window.__flashBoot.phase = "app_ready";
       }
       bootBeacon("app_ready");
+      finishSplashIntro();
       }catch(err){
         const msg = (err && err.message) ? err.message : String(err || "dom_ready_error");
         bootBeacon("dom_ready_fail", msg);

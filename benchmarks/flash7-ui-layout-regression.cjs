@@ -6,6 +6,12 @@ const root = path.resolve(__dirname, "..");
 const {runtimeModules} = require("../flash7-loader.js");
 const read = name=>fs.readFileSync(path.join(root, name), "utf8");
 
+// Every mark on the info page is named and exists on disk.
+const aboutPage = read("ui/shared/document.html").split('data-panel="fw"')[1].split("</details>")[0];
+const aboutMarks = [...aboutPage.matchAll(/class="is-(\w+)" src="([^"]+)" alt="([^"]+)"/g)];
+assert.deepEqual(aboutMarks.map(mark=>mark[1]), ["altis","gnu","hanwool","jlcpcb","easyeda","innospace","ansys","composite","sjq"]);
+for(const mark of aboutMarks) assert(fs.existsSync(path.join(root, mark[2])), mark[2]);
+
 // Exercise the deployed loader, including relative URLs, bundle fallback and source mode.
 for(const sourceMode of [false, true]){
   const scripts = [];
@@ -145,7 +151,10 @@ async function checkStartup(){
     let timerId = 0;
     const splash = {classList:{add:name=>classes.add('splash:' + name)}, remove:()=>{}};
     const app = {classList:{add:name=>classes.add('app:' + name)}};
+    let completeIntro;
+    const introReady = new Promise(resolve=>{ completeIntro = resolve; });
     const context = vm.createContext({
+      window:{__flashBoot:{introReady}},
       Image:class {
         set src(_value){ if(!stalled) queueMicrotask(()=>this.onload()); }
       },
@@ -162,6 +171,12 @@ async function checkStartup(){
     }
     await complete;
     assert.ok(classes.has('app:ready'));
+    assert.ok(!classes.has('splash:hide'), 'preloaded assets must not cut the intro short');
+    const dismissal = vm.runInContext('finishSplashIntro()', context);
+    await Promise.resolve();
+    assert.ok(!classes.has('splash:hide'), 'ready dashboard waits for the intro timeline');
+    completeIntro();
+    await dismissal;
     assert.ok(classes.has('splash:hide'));
     assert.ok([...timers.values()].every(timer=>timer.delay === 350), 'only the cosmetic splash removal may remain queued');
   }
@@ -177,7 +192,15 @@ async function checkStartup(){
 }
 
 checkStartup().then(()=>{
-  console.log("FLASH7 UI regression: PASS (loader fallback, device layouts, frame coalescing, lifecycle cleanup, startup timing)");
+  // The notification center is the same right-hand drawer as the control center: shared shell, close button outside the list.
+{
+ const page=fs.readFileSync('flash7.html','utf8'),panel=page.slice(page.indexOf('id="alarmHistoryPanel"'),page.indexOf('id="controlCenterPanel"'));
+ assert.ok(panel.indexOf('id="alarmHistoryClose"')>0&&panel.indexOf('id="alarmHistoryClose"')<panel.indexOf('id="alarmHistoryList"'));
+ const drawer=fs.readFileSync('ui/desktop/control-center-drawer.css','utf8');
+ assert.ok(drawer.includes(':is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) > .alarm-history-header{'));
+ assert.ok(/#alarmHistoryPanel:not\(#_\) \.alarm-history-list\{[^}]*overflow:hidden auto/.test(drawer),'only the list scrolls');
+}
+console.log("FLASH7 UI regression: PASS (loader fallback, device layouts, frame coalescing, lifecycle cleanup, startup timing)");
 }).catch(error=>{
   console.error(error);
   process.exitCode = 1;

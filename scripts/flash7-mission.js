@@ -54,9 +54,6 @@
       if(isStatusMapViewportExpanded()){
         setStatusMapViewportExpanded(false);
       }
-      if(isGyroViewportExpanded()){
-        setGyroViewportExpanded(false);
-      }
       closeIgnitionModals();
       hideMobileControlsPanel();
       document.documentElement.classList.add("settings-open");
@@ -121,9 +118,9 @@
     }
     function missionEditUnavailableMessage(){
       if(missionFirmwareLocked){
-        return "이 보드에는 미션 코드가 내장되어 있어 미션을 수정할 수 없습니다.";
+        return "이 보드의 미션은 수정할 수 없습니다\n미션이 펌웨어에 들어 있습니다.";
       }
-      return "미션 수정은 IDLE(시퀀스 전)에서만 가능합니다.";
+      return "지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.";
     }
     function setMissionFirmwareCapability(locked, source, reason){
       const nextLocked = !!locked;
@@ -2703,7 +2700,7 @@
         if(removeBtn){
           removeBtn.addEventListener("click",()=>{
             if(!isMissionEditableNow()){
-              showToast("시퀀스 중에는 블럭을 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+              showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
               return;
             }
             const current = buildMissionBlocksFromUi();
@@ -2758,7 +2755,7 @@
     }
     function addMissionBlock(kind){
       if(!isMissionEditableNow()){
-        showToast("시퀀스 중에는 블럭을 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
         return;
       }
       const current = buildMissionBlocksFromUi();
@@ -2768,7 +2765,7 @@
     }
     function clearMissionBlocks(){
       if(!isMissionEditableNow()){
-        showToast("시퀀스 중에는 블럭을 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
         return;
       }
       missionBlocksState = [];
@@ -2985,14 +2982,14 @@
         return false;
       }
       if(missionBoardSavePending){
-        showToast("보드 저장 중입니다. 완료될 때까지 기다리세요.", "notice", {
+        showToast("미션을 저장하는 중입니다\n끝날 때까지 기다리세요.", "notice", {
           key:"mission-board-save-pending",
           forceToast:true
         });
         return false;
       }
       if(!isMissionEditableNow()){
-        showToast("미션 수정은 IDLE(시퀀스 전)에서만 가능합니다.", "notice", {
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.", "notice", {
           key:"mission-edit-lock",
           forceToast:true
         });
@@ -3006,20 +3003,20 @@
         body = JSON.stringify(payload);
         bodyBytes = new TextEncoder().encode(body).length;
       }catch(err){
-        showToast("보드 저장 실패: 미션 컴파일 오류 (" + (err && err.message ? err.message : err) + ")", "error", {key:"mission-board-save-fail"});
+        showToast("미션을 저장하지 못했습니다\n미션 내용에 잘못된 부분이 있습니다. (" + (err && err.message ? err.message : err) + ")", "error", {key:"mission-board-save-fail"});
         return false;
       }
       const boardMissionMaxBytes = 24576;
       if(bodyBytes > boardMissionMaxBytes){
         showToast(
-          "보드 저장 실패: 미션 JSON 크기 초과 (" + bodyBytes + " / " + boardMissionMaxBytes + " bytes)",
+          "미션을 저장하지 못했습니다\n미션이 너무 큽니다(" + Math.ceil(bodyBytes / 1024) + "KB, 최대 " + (boardMissionMaxBytes / 1024) + "KB). 블록을 줄이세요.",
           "error",
           {key:"mission-board-save-fail"}
         );
         return false;
       }
       missionBoardSavePending = true;
-      showToast("보드에 미션 저장 요청 중...", "info", {
+      showToast("미션을 보드에 저장하는 중입니다", "info", {
         key:"mission-board-save-progress",
         forceToast:true,
         duration:1800
@@ -3034,7 +3031,7 @@
           const loadedMatch = String(serialRes.reason || "").match(/\bblocks=(\d+)/i);
           const loadedBlocks = loadedMatch ? Number(loadedMatch[1]) : null;
           if(expectedRuntimeBlocks > 0 && loadedBlocks === 0){
-            showToast("보드 저장 실패: 런타임 블록이 로드되지 않았습니다.", "error", {
+            showToast("미션을 저장하지 못했습니다\n보드가 미션 내용을 읽지 못했습니다. 다시 저장하세요.", "error", {
               key:"mission-board-save-fail",
               forceToast:true
             });
@@ -3042,7 +3039,7 @@
             return false;
           }
           missionProfileDoc = payload;
-          showToast("미션이 보드 플래시에 저장되었습니다.", "success", {key:"mission-board-save"});
+          showToast("미션을 보드에 저장했습니다", "success", {key:"mission-board-save"});
           missionBoardSavePending = false;
           return true;
         }
@@ -3056,7 +3053,7 @@
           return false;
         }
         addLogLine("Mission save via SERIAL failed: " + serialRes.reason, "ERR");
-        showToast("시리얼 저장 실패 → HTTP 저장 재시도: " + (serialRes.reason || "SERIAL_FAIL"), "notice", {
+        showToast("USB로 저장하지 못했습니다\nWi-Fi로 다시 저장하는 중입니다.", "notice", {
           key:"mission-board-save-serial-fallback",
           forceToast:true
         });
@@ -3090,7 +3087,7 @@
           return false;
         }
         if(res.status === 409){
-          showToast("시퀀스 진행 중에는 저장할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+          showToast("지금은 미션을 저장할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
           return false;
         }
         if(!res.ok){
@@ -3115,22 +3112,22 @@
         if(expectedRuntimeBlocks > 0 &&
            saveResult &&
            Number(saveResult.runtime_blocks) === 0){
-          throw new Error("보드 런타임에 미션 블록이 로드되지 않았습니다.");
+          throw new Error("보드가 미션 내용을 읽지 못했습니다. 다시 저장하세요.");
         }
         missionProfileDoc = payload;
-        showToast("미션이 보드 플래시에 저장되었습니다.", "success", {key:"mission-board-save"});
+        showToast("미션을 보드에 저장했습니다", "success", {key:"mission-board-save"});
         return true;
       }catch(err){
         if(abortTimer){ clearTimeout(abortTimer); abortTimer = null; }
         const isAbort = !!(err && (err.name === "AbortError" || String(err).indexOf("AbortError") >= 0));
         if(isAbort){
-          showToast("보드 저장 실패: 응답 시간 초과(연결 확인 필요)", "error", {
+          showToast("미션을 저장하지 못했습니다\n보드가 응답하지 않았습니다. 연결을 확인하고 다시 저장하세요.", "error", {
             key:"mission-board-save-fail",
             forceToast:true
           });
           return false;
         }
-        showToast("보드 저장 실패: " + (err && err.message ? err.message : err), "error", {
+        showToast("미션을 저장하지 못했습니다\n" + noticeReason(err && err.message ? err.message : err), "error", {
           key:"mission-board-save-fail",
           forceToast:true
         });
@@ -3156,7 +3153,7 @@
         URL.revokeObjectURL(link.href);
         link.remove();
       }, 0);
-      showToast("미션 JSON을 내보냈습니다.", "success", {key:"mission-export"});
+      showToast("미션을 파일로 저장했습니다", "success", {key:"mission-export"});
     }
     function importMissionProfileFromFile(file){
       if(!file) return;
@@ -3166,7 +3163,7 @@
         return;
       }
       if(!isMissionEditableNow()){
-        showToast("미션 수정은 IDLE(시퀀스 전)에서만 가능합니다.", "notice", {key:"mission-edit-lock"});
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.", "notice", {key:"mission-edit-lock"});
         return;
       }
       const reader = new FileReader();
@@ -3180,15 +3177,15 @@
           if(!applyMissionProfileDoc(doc)){
             throw new Error("apply failed");
           }
-          showToast("미션 JSON을 불러왔습니다.", "success", {key:"mission-import"});
+          showToast("미션을 불러왔습니다", "success", {key:"mission-import"});
         }catch(err){
-          showToast("미션 JSON 형식 오류: " + (err && err.message ? err.message : err), "error", {key:"mission-import-fail"});
+          showToast("미션 파일을 불러오지 못했습니다\n이 앱에서 저장한 미션 파일인지 확인하세요.", "error", {key:"mission-import-fail"});
         }finally{
           if(el.missionImportInput) el.missionImportInput.value = "";
         }
       };
       reader.onerror = ()=>{
-        showToast("파일 읽기 실패", "error", {key:"mission-import-read-fail"});
+        showToast("파일을 읽지 못했습니다\n파일을 다시 고르세요.", "error", {key:"mission-import-read-fail"});
         if(el.missionImportInput) el.missionImportInput.value = "";
       };
       reader.readAsText(file);
@@ -3212,7 +3209,7 @@
         el.missionOpenBtn.setAttribute("aria-hidden", missionProfileAvailable ? "false" : "true");
         el.missionOpenBtn.setAttribute("aria-disabled", (missionProfileAvailable && editable) ? "false" : "true");
         el.missionOpenBtn.title = !missionProfileAvailable
-          ? "Flight 모드에서는 미션 프로필을 사용할 수 없습니다."
+          ? "Flight 모드에서는 이 기능을 사용할 수 없습니다"
           : (editable ? "" : lockMessage);
       }
       
@@ -3235,7 +3232,7 @@
         el.mobileMissionWideBtn.setAttribute("aria-hidden", missionProfileAvailable ? "false" : "true");
         el.mobileMissionWideBtn.setAttribute("aria-disabled", missionProfileAvailable ? "false" : "true");
         el.mobileMissionWideBtn.title = !missionProfileAvailable
-          ? "Flight 모드에서는 미션 프로필을 사용할 수 없습니다."
+          ? "Flight 모드에서는 이 기능을 사용할 수 없습니다"
           : "";
       }
       updateMobileArmLockWideButton();
@@ -3298,7 +3295,7 @@
     }
     function showMission(){
       if(isFlightModeUi()){
-        showToast("Flight 모드에서는 미션 프로필을 사용할 수 없습니다.", "notice", {key:"mission-profile-flight-disabled"});
+        showToast("Flight 모드에서는 이 기능을 사용할 수 없습니다", "notice", {key:"mission-profile-flight-disabled"});
         return;
       }
       if(missionFirmwareLocked){
@@ -3309,7 +3306,7 @@
       }
       if(!isMissionEditableNow()){
         if(!missionFirmwareLocked){
-          showToast("시퀀스 중에는 미션 편집만 잠깁니다.", "notice", {key:"mission-edit-lock"});
+          showToast("미션을 볼 수만 있습니다\n시퀀스 중에는 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
         }
       }
       const missionViewActive = !!(el.missionView && !el.missionView.classList.contains("hidden"));

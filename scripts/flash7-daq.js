@@ -134,7 +134,7 @@ function setDaqValveLock(locked){
 function requestDaqMockValve(index,opening,silent){
   if(!simEnabled || getDisplayOperationModeValue() !== "daq") return false;
   if(daqMockState.valveLocked || daqMockState.running){
-    showToast(daqMockState.running ? "자동 시퀀스 실행 중에는 수동 제어할 수 없습니다." : "LOCK을 해제해야 밸브를 제어할 수 있습니다.","error",{key:"daq-valve-locked"});
+    showToast(daqMockState.running ? "지금은 밸브를 직접 움직일 수 없습니다\n자동 시퀀스가 끝난 뒤 다시 시도하세요." : "밸브가 잠겨 있습니다\n잠금(LOCK)을 풀고 다시 시도하세요.","error",{key:"daq-valve-locked"});
     return false;
   }
   return setDaqMockValve(index,opening,!!silent);

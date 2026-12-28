@@ -127,7 +127,7 @@
   <!-- Preload 축소: AP 모드/저메모리 환경에서 동시 요청 버스트를 줄임 -->
   <script>
     (function(){
-    var ASSET_VER = "20261221-launch-view";
+    var ASSET_VER = "20261226-pad-camera-entry";
       window.__flashBoot = window.__flashBoot || {jsReady:false,lastError:"",phase:"static_loader",version:ASSET_VER};
       var isLocalPreview = !!window.__flashBoot.localPreview;
       var beaconEnabled = (window.__flashBoot.beaconEnabled !== false);
@@ -365,19 +365,33 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles/flash7-app.css?v=20261221-launch-view">
+  <link rel="stylesheet" href="styles/flash7-app.css?v=20261226-pad-camera-entry">
 </head>
 <body>
   <!-- ✅ LOCKOUT 배경 오버레이 -->
   <div id="lockoutBg" class="lockout-bg" aria-hidden="true"></div>
 
-  <!-- ✅ SPLASH: FLASH 로고 + 이미지 프리로드 -->
-  <div id="splash" aria-label="loading">
-    <img class="splash-logo splash-logo--flash" src="img/Flash_logo.svg" alt="FLASH">
-    <div id="splashLoading" data-i18n-html="splashLoading">로딩중<span id="splashDots"></span></div>
-  </div>
+<!-- @include ui/shared/splash.html -->
   <script>
     (function(){
+      // Start the visual timeline as soon as the splash is parsed.
+      var logo = document.querySelector("#splash .splash-logo");
+      window.__flashBoot.introReady = new Promise(function(resolve){
+        if(!logo || window.matchMedia("(prefers-reduced-motion: reduce)").matches){
+          resolve();
+          return;
+        }
+        var timeout = setTimeout(finish, 2400);
+        function finish(){
+          clearTimeout(timeout);
+          logo.removeEventListener("animationend", onEnd);
+          resolve();
+        }
+        function onEnd(event){
+          if(event.target === logo && event.animationName === "flash-intro-settle") finish();
+        }
+        logo.addEventListener("animationend", onEnd);
+      });
       function forceOpenApp(reason){
         try{
           if(window.__flashBoot && window.__flashBoot.jsReady) return;
@@ -405,18 +419,19 @@
     </section>
     <button id="alarmHistoryToggle" class="alarm-history-toggle" type="button" aria-label="Open notifications" title="Notifications" aria-controls="alarmHistoryPanel" aria-expanded="false">NOTIFICATIONS</button>
     <button id="controlCenterToggle" class="control-center-toggle" type="button" aria-label="Open control" title="Control" aria-controls="controlCenterPanel" aria-expanded="false">CONTROL</button>
+    <button class="control-center-toggle settings-toggle" type="button" data-control-center-action="settings" aria-label="설정">SETTINGS</button>
     <aside id="alarmHistoryPanel" class="alarm-history-panel hidden" aria-label="알림 센터" aria-hidden="true">
-      <header class="alarm-history-header"><strong>알림 센터</strong></header>
-      <section class="alarm-history-section alarm-history-flight-section" aria-label="알람 기록">
+      <header class="alarm-history-header"><strong>알림 센터</strong><button id="alarmHistoryClose" class="control-center-close" type="button" aria-label="알림 센터 닫기">닫기</button></header>
+      <section class="alarm-history-section alarm-history-flight-section" aria-label="알림 기록">
         <div class="alarm-history-section-header">
           <div>
-            <strong>알람</strong>
+            <strong>지난 알림</strong>
             <span id="alarmHistoryCount">0</span>
           </div>
           <button id="alarmHistoryClear" type="button">기록 지우기</button>
         </div>
         <div id="alarmHistoryList" class="alarm-history-list">
-          <div class="alarm-history-empty">알람 기록이 없습니다.</div>
+          <div class="alarm-history-empty">지난 알림이 없습니다.</div>
         </div>
       </section>
       <section id="daqControlEventSection" class="alarm-history-section daq-control-event-section" aria-label="DAQ 이벤트 로그">
@@ -437,6 +452,7 @@
 <!-- @include ui/shared/welcome-screen.html -->
 
 <!-- @include ui/desktop/split-entry.html -->
+<!-- @include ui/desktop/status-details.html -->
     <div class="app-shell">
 <!-- @include ui/desktop/navigation.html --><!-- @include ui/mobile/navigation.html -->
     <div id="intelligentMobileReturn" class="reboot-overlay intelligent-mobile-return hidden" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="intelligentMobileReturnTitle" aria-describedby="intelligentMobileReturnText" aria-hidden="true">
@@ -508,13 +524,7 @@
           <button id="cameraOpenSettingsBtn" class="webcam-placeholder-action" type="button" data-i18n="cameraOpenSettingsBtn">카메라 설정 열기</button>
         </div>
         </div>
-        <div id="cameraSequenceDock" class="camera-sequence-dock" aria-label="시퀀스 시간">
-          <div class="camera-sequence-heading">
-            <span id="cameraSequenceMissionName" class="camera-sequence-kicker">SEQUENCE</span>
-          </div>
-          <div class="camera-sequence-rule" aria-hidden="true"></div>
-          
-        </div>
+        <p id="cameraMapCredit" class="camera-map-credit"><span data-terrain-heading hidden>궤적 방향은 상대값 · </span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a><span data-terrain-source hidden> · Terrain: Mapzen</span></p>
         <div id="cameraControlMenuLayer" class="camera-control-menu-layer hidden">
           <aside id="cameraControlMenu" class="camera-control-menu" role="dialog" aria-modal="true" aria-labelledby="cameraControlMenuTitle">
             <header class="camera-control-menu-head">
@@ -564,13 +574,28 @@
 
         <header id="cameraSystemStatusBar" class="camera-system-statusbar" aria-label="현재 기체 시스템 상태">
           <section id="cameraStageStatus" class="camera-system-stage">
-            <div class="camera-system-stage-name"><i></i><strong id="cameraStageName">STAGE 1</strong><span id="cameraStageLink">OFFLINE</span></div>
-            <div class="camera-system-stage-metrics">
-              <span>ARM <b id="cameraStageArm">--</b></span>
-              <span>STORAGE <b id="cameraStageStorage">--</b></span>
-              <span>TEMP <b id="cameraStageTemp">--</b></span>
-              <span>LINK <b id="cameraStageRate">--</b>Hz</span>
-              <span>STATE <b id="cameraStageState" class="camera-system-stage-state">--</b></span>
+            <div class="camera-status-item camera-status-item--state">
+              <div><span data-i18n="statusBarState">비행 상태</span><strong id="cameraStageState">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--link" data-status-detail="link" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="1.7 0 20.6 24" aria-hidden="true"><path d="M2.5 9.2a13.5 13.5 0 0 1 19 0M5.8 12.7a8.8 8.8 0 0 1 12.4 0M9 16.1a4.2 4.2 0 0 1 6 0M12 19.5v.1"></path></svg>
+              <div><span id="cameraStageLink">--</span><strong id="cameraStageRate">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--battery" data-status-detail="battery" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="0.7 0 22.4 24" role="img"><title data-i18n="statusBarBattery">배터리</title><rect x="1.5" y="6.5" width="18" height="11" rx="3"></rect><path d="M22.3 10.3v3.4"></path><rect id="cameraStageBatteryFill" class="camera-status-fill" x="4" y="9" width="0" height="6" rx="1"></rect></svg>
+              <div><span id="cameraStageBattery">-- V</span><strong id="cameraStageBatteryPct">--%</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--temp" data-status-detail="temp" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="6.7 0 10.6 24" aria-hidden="true"><path d="M9 13.8V5.5a3 3 0 0 1 6 0v8.3a4.5 4.5 0 1 1-6 0zM12 9v8"></path></svg>
+              <div><span data-i18n="statusBarTemp">보드 온도</span><strong id="cameraStageTemp">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--storage" data-status-detail="storage" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="4.2 0 15.6 24" aria-hidden="true"><path d="M6 3h8.5L19 7.5V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1zM9 7v3M12.5 7v3"></path></svg>
+              <div><span data-i18n="statusBarStorage">저장공간</span><strong id="cameraStageStorage">--</strong></div>
+            </div>
+            <div class="camera-status-item camera-status-item--arm" data-status-detail="arm" role="button" tabindex="0" aria-controls="statusDetailCard" aria-expanded="false">
+              <svg viewBox="3.7 0 16.6 24" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"></rect><path class="camera-status-locked" d="M8 10.5V7.3a4 4 0 0 1 8 0v3.2"></path><path class="camera-status-unlocked" d="M8 10.5V7.3a4 4 0 0 1 7.7-1.5"></path></svg>
+              <div><span>ARM</span><strong id="cameraStageArm">--</strong></div>
             </div>
           </section>
 <!-- @include ui/desktop/system-tools.html -->
@@ -578,31 +603,19 @@
 
         <div class="camera-hud">
           <div class="camera-hud-inner">
-            <div class="camera-flight-instruments">
-              <div class="camera-sequence-time camera-sequence-time--timeline">
-                <span id="cameraHudTimerTag" class="camera-tmark">T-</span>
-                <strong id="cameraHudCountdown" class="camera-count-time">00:00</strong>
+            <div id="cameraFlightInstruments" class="camera-flight-instruments">
+              <div class="camera-readout">
+                <span class="camera-readout-label" data-i18n="hudSequence">시퀀스</span>
+                <strong><i id="cameraHudTimerTag">T-</i><b id="cameraHudCountdown">00:00</b></strong>
               </div>
-            <section id="cameraHudFlightGauges" class="camera-hud-left">
-              <div class="camera-gauge camera-gauge--alt">
-                <div class="camera-gauge-readout">
-                  <div class="camera-gauge-copy">
-                    <div class="camera-gauge-label">ALTITUDE</div>
-                    <div class="camera-gauge-unit">m</div>
-                  </div>
-                  <div id="cameraHudAltitudeGauge" class="camera-gauge-value">--</div>
-                </div>
+              <div class="camera-readout">
+                <span class="camera-readout-label" data-i18n="hudAltitude">고도</span>
+                <strong><b id="cameraHudAltitudeGauge">--</b><i>m</i></strong>
               </div>
-              <div class="camera-gauge camera-gauge--speed">
-                <div class="camera-gauge-readout">
-                  <div class="camera-gauge-copy">
-                    <div class="camera-gauge-label">SPEED</div>
-                    <div class="camera-gauge-unit">m/s</div>
-                  </div>
-                  <div id="cameraHudSpeedGauge" class="camera-gauge-value">--</div>
-                </div>
+              <div class="camera-readout">
+                <span class="camera-readout-label" data-i18n="hudSpeed">속도</span>
+                <strong><b id="cameraHudSpeedGauge">--</b><i>m/s</i></strong>
               </div>
-            </section>
             </div>
 
             <aside class="camera-data-stack" aria-label="비행 지도">
@@ -939,6 +952,11 @@
             <img class="mobile-stb-preview-image" src="img/stb_img.png" alt="">
             <div id="gyro3dViewport" class="status-gyro-canvas status-gyro-canvas--3d" role="group" tabindex="0" aria-label="3D 비행체와 비행 경로">
               <canvas id="gyroGlPreview" class="gyro3d-canvas" width="180" height="180" aria-label="gyro preview"></canvas>
+              <p id="gyroTerrainCredit" class="gyro-terrain-credit" hidden><span data-terrain-heading hidden>궤적 방향은 상대값 · </span>© OpenStreetMap contributors · Terrain: Mapzen</p>
+              <p id="gyroRecoveryNote" class="gyro-terrain-credit gyro-recovery-note" hidden>낙하산 · 사출 신호 기준 표시 (전개 확인 센서 아님)</p>
+              <div id="gyroSceneVeil" class="gyro-scene-veil" aria-hidden="true"></div>
+              <p id="gyroSceneNote" class="gyro-scene-note" role="status"></p>
+              <div id="gyroLandingLabel" class="gyro-landing-label" hidden><span class="gyro-landing-text"></span><span class="gyro-landing-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></span></div>
               <div class="status-gyro-actions">
                 <button class="status-gyro-btn status-gyro-btn--map-close" id="gyro3dMapCloseBtn" type="button" aria-label="Close map">⛶</button>
                 <button class="status-gyro-btn status-gyro-btn--expand" id="gyro3dExpandBtn" type="button" aria-expanded="false">⛶</button>
@@ -1963,6 +1981,7 @@
             <div class="mobile-settings-menu-card">
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="connect" data-settings-mobile-title="하드웨어"><span>하드웨어</span><i>›</i></button>
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="communication" data-settings-mobile-title="통신"><span>통신</span><i>›</i></button>
+              <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="view" data-settings-mobile-title="화면"><span>화면</span><i>›</i></button>
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="units" data-settings-mobile-title="인터페이스"><span>인터페이스</span><i>›</i></button>
               <button class="mobile-settings-home-btn" type="button" data-settings-mobile-target="sequence" data-settings-mobile-title="미션"><span>미션</span><i>›</i></button>
             </div>
@@ -1977,6 +1996,7 @@
             <div class="settings-nav-title" data-i18n="settingsNavTitle">섹션</div>
             <button class="settings-nav-btn active" data-target="connect"><span data-i18n="settingsNavConnect">하드웨어</span><span class="settings-nav-badge">Hardware</span></button>
             <button class="settings-nav-btn" data-target="communication"><span data-i18n="settingsNavCommunication">통신</span><span class="settings-nav-badge">LINK</span></button>
+            <button class="settings-nav-btn" data-target="view"><span data-i18n="settingsNavView">화면</span><span class="settings-nav-badge">View</span></button>
             <button class="settings-nav-btn" data-target="units"><span data-i18n="settingsNavInterface">인터페이스</span><span class="settings-nav-badge">Interface</span></button>
             <button class="settings-nav-btn" data-target="sequence"><span data-i18n="settingsNavSequence">미션</span><span class="settings-nav-badge">Mission</span></button>
             <button class="settings-nav-btn" data-target="safety"><span data-i18n="settingsNavSafety">SAFETY</span><span class="settings-nav-badge">Safety</span></button>
@@ -2269,6 +2289,14 @@
             </div>
 
             <!-- UNITS -->
+            <div class="settings-panel" data-panel="view">
+              <button class="desktop-split-settings control-center-display" type="button" data-split-action="setup" data-row-action="설정">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="19" height="15" rx="3"/><rect x="11" y="12" width="18" height="15" rx="3"/></svg>
+              <strong>화면 스플릿</strong><span id="desktopSplitConnection">화면 연결</span>
+              </button>
+<!-- @include ui/shared/scene3d-controls.html -->
+            </div>
+
             <div class="settings-panel" data-panel="units">
               <div class="settings-group">
                 <div class="settings-group-title" data-i18n="settingsGroupInterface">인터페이스 설정</div>
@@ -2651,74 +2679,70 @@
 
             <!-- FW -->
             <div class="settings-panel" data-panel="fw">
-              <div class="settings-group fw-info-group">
-                <section class="fw-product-card" aria-labelledby="fwProductTitle">
-                  <div class="fw-head">
-                    <div class="fw-logo-block">
-                      <img class="fw-f-logo" src="img/Flash_logo.svg" alt="FLASH">
-                    </div>
-                  </div>
-                  <div class="fw-product-copy">
-                    <div class="fw-product-eyebrow">AVIONICS CONTROL SOFTWARE</div>
-                    <h2 id="fwProductTitle">FLASH7</h2>
-                    <p>Flight telemetry, mission control and data acquisition.</p>
-                  </div>
-                  <span class="fw-release-state">STABLE · B83</span>
-
-                  <dl class="fw-build-grid" aria-label="software build information">
-                    <div>
-                      <dt>PROGRAM</dt>
-                      <dd>Altis_Intelligent3_firmware1</dd>
-                    </div>
-                    <div>
-                      <dt>BUILD ID</dt>
-                      <dd>v6 b84</dd>
-                    </div>
-                    <div>
-                      <dt>PROTOCOL</dt>
-                      <dd>ALTIS Intelligent-b16</dd>
-                    </div>
-                  </dl>
-                </section>
-
-                <div class="fw-credits-grid">
-                  <section class="fw-credit-block" aria-label="development team">
-                    <div class="fw-team-inline" aria-hidden="true">
-                      <div class="fw-team-inline-label">DEVELOPED BY</div>
-                      <div class="fw-team-inline-logos">
-                        <img src="img/altis_logo_txt.svg" alt="">
-                        <img loading="lazy" decoding="async" src="img/gnu_logo.png" alt="">
-                        <img loading="lazy" decoding="async" class="is-invert is-small" src="img/hanwool_logo.png" alt="">
-                      </div>
-                    </div>
-                  </section>
-                  <section class="fw-credit-block" aria-label="technology partners">
-                    <div class="fw-partner-inline">
-                      <div class="fw-team-inline-label">PARTNERS</div>
-                      <div class="fw-partner-logos">
-                        <span class="fw-partner-logo is-jlcpcb"><img loading="lazy" decoding="async" src="img/JLCPCB_logo.png" alt="JLCPCB"></span>
-                        <span class="fw-partner-logo is-easyeda"><img loading="lazy" decoding="async" src="img/Easy_eda_logo.png" alt="EasyEDA"></span>
-                        <span class="fw-partner-logo is-innospace"><img loading="lazy" decoding="async" src="img/innospace_logo.png" alt="Innospace"></span>
-                      </div>
-                    </div>
-                  </section>
+              <div class="settings-group about-product">
+                <img class="about-mark" src="img/Flash_logo.svg" alt="">
+                <div>
+                  <h2 class="about-name">FLASH7</h2>
+                  <p data-i18n="settingsAboutSummary">비행 데이터 · 미션 제어 · 데이터 수집</p>
                 </div>
+              </div>
 
-                <section class="fw-legal">
-                  <div class="fw-legal-heading"><span>오픈소스 및 법적 고지</span><strong>MIT LICENSE</strong></div>
-                  <div class="fw-legal-body">
-                    <p>Copyright (c) 2026 ALTIS - YBB</p>
-                    <p>
-                      Permission is hereby granted, free of charge, to any person obtaining a copy
-                      of this software and associated documentation files (the “Software”), to deal
-                      in the Software without restriction, including without limitation the rights
-                      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-                      copies of the Software, and to permit persons to whom the Software is furnished
-                      to do so, subject to the following conditions:
-                    </p>
-                    <p>THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.</p>
-                  </div>
-                </section>
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutSoftware">소프트웨어</div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutRelease">버전</div>
+                  <span class="settings-desc">STABLE · B83</span>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutProgram">프로그램</div>
+                  <span class="settings-desc">Altis_Intelligent3_firmware1</span>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutBuild">빌드</div>
+                  <span class="settings-desc">v6 b84</span>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-label" data-i18n="settingsAboutProtocol">프로토콜</div>
+                  <span class="settings-desc">ALTIS Intelligent-b16</span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutTeam">개발</div>
+                <div class="about-logos">
+                  <span><img loading="lazy" decoding="async" class="is-altis" src="img/altis_logo_txt.svg" alt="ALTIS"></span>
+                  <span><img loading="lazy" decoding="async" class="is-gnu" src="img/gnu_logo.png" alt="Gyeongsang National University"></span>
+                  <span><img loading="lazy" decoding="async" class="is-hanwool" src="img/hanwool_logo.png" alt="hanwool"></span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutPartners">파트너</div>
+                <div class="about-logos">
+                  <span><img loading="lazy" decoding="async" class="is-jlcpcb" src="img/JLCPCB_logo.png" alt="JLCPCB"></span>
+                  <span><img loading="lazy" decoding="async" class="is-easyeda" src="img/Easy_eda_logo.png" alt="EasyEDA"></span>
+                  <span><img loading="lazy" decoding="async" class="is-innospace" src="img/innospace_logo.png" alt="INNOSPACE"></span>
+                  <span><img loading="lazy" decoding="async" class="is-ansys" src="img/partner-ansys.png" alt="Ansys"></span>
+                  <span><img loading="lazy" decoding="async" class="is-composite" src="img/partner-composite.png" alt="컴포짓파크"></span>
+                  <span><img loading="lazy" decoding="async" class="is-sjq" src="img/partner-sjq.png" alt="Sjq"></span>
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="settings-group-title" data-i18n="settingsAboutLegal">오픈소스 및 법적 고지</div>
+                <details class="about-license">
+                  <summary>MIT License</summary>
+                  <p>Copyright (c) 2026 ALTIS - YBB</p>
+                  <p>
+                    Permission is hereby granted, free of charge, to any person obtaining a copy
+                    of this software and associated documentation files (the “Software”), to deal
+                    in the Software without restriction, including without limitation the rights
+                    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+                    copies of the Software, and to permit persons to whom the Software is furnished
+                    to do so, subject to the following conditions:
+                  </p>
+                  <p>THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.</p>
+                </details>
               </div>
             </div>
 
@@ -4049,7 +4073,7 @@
         <div id="pyroConfirmTitle" class="disconnect-title">파이로 동작 확인</div>
         <button id="pyroConfirmCancelBtn" class="confirm-cancel" type="button" aria-label="닫기">취소</button>
         <div id="pyroConfirmDesc" class="disconnect-text">CH1 동작을 실행할까요?</div>
-        <div id="pyroConfirmHint" class="confirm-note">지속시간: 500 ms\n긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>
+        <div id="pyroConfirmHint" class="confirm-note">지속시간: 500 ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>
         <div class="reboot-actions wifi-connect-actions">
           <button id="pyroConfirmOkBtn" class="disconnect-ok reboot-confirm pyro-hold-button" type="button"><span>3초간 길게 누르기</span></button>
         </div>
@@ -4382,6 +4406,6 @@
     <button id="controlsOverlayClose" class="controls-overlay-close" type="button" aria-label="close">×</button>
     </div>
 
-  <script src="scripts/flash7-watchdog.js?v=20261221-launch-view"></script>
+  <script src="scripts/flash7-watchdog.js?v=20261226-pad-camera-entry"></script>
 </body>
 </html> 

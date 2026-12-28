@@ -82,6 +82,18 @@ console.log("FLASH7 split link: PASS (session/project isolation, origin/source c
 
 // Exercise host session restoration and peer handover without a browser or board.
 const hostSource=fs.readFileSync(path.join(__dirname,'../scripts/ui/desktop/split-entry.js'),'utf8');
+// A setup popup must coexist with the actual dashboard and open after the entry motion.
+const popupClasses=new Set(['hidden']),bodyClasses=new Set(['camera-view-active','welcome-vehicle-transition']);
+const title={focus(){popupDocument.activeElement=this;}},dashboardControl={isConnected:true,getClientRects:()=>[{}],focus(){popupDocument.activeElement=this;}};
+const popupRoot={classList:{contains:key=>popupClasses.has(key),toggle:(key,on)=>on?popupClasses.add(key):popupClasses.delete(key)},
+ contains:node=>node===title,setAttribute(){},querySelector:()=>title};
+const popupDocument={body:{classList:{contains:key=>bodyClasses.has(key)}},activeElement:dashboardControl,getElementById:()=>popupRoot};
+const popupContext=vm.createContext({document:popupDocument,isDesktopLayout:()=>true,welcomeDashboardEntered:false,simEnabled:true,replayUiActive:false,replaySourceActive:false});
+vm.runInContext(hostSource,popupContext);popupContext.syncDesktopSplitEntry();assert.ok(popupClasses.has('hidden'));
+bodyClasses.delete('welcome-vehicle-transition');popupContext.syncDesktopSplitEntry();assert.ok(!popupClasses.has('hidden'));
+assert.equal(popupDocument.activeElement,title);assert.deepEqual([...bodyClasses],['camera-view-active']);
+popupDocument.activeElement=dashboardControl;vm.runInContext('desktopSplitEntry.allowed=true',popupContext);popupContext.syncDesktopSplitEntry();
+assert.ok(popupClasses.has('hidden'));assert.equal(popupDocument.activeElement,dashboardControl);
 const persisted=new Map();
 function hostFixture(){
  const nodes=new Map(),links=[],callbacks=[];

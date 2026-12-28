@@ -80,7 +80,7 @@
           await releaseSerialForPlatformioUpload(token);
           if(hadSerial){
             showToast(
-              "펌웨어 업로드를 위해 USB 연결을 자동으로 해제했습니다.",
+              "USB 연결을 잠시 끊었습니다\n펌웨어를 올리기 위해서입니다.",
               "notice",
               {key:"platformio-upload-handoff", duration:3200});
           }
@@ -1041,12 +1041,12 @@
           addLogLine(t("webserialConnected") + " @" + serialCurrentBaud + "bps", "SER");
         }else{
           addLogLine("WebSerial control link established @" + serialCurrentBaud + "bps; telemetry stream is inactive.", "SER");
-          showToast("시리얼 제어 연결됨. 텔레메트리 대기 중", "success", {duration:2600, key:"serial-control-link"});
+          showToast("USB로 보드와 연결됐습니다\n기체 데이터를 기다리고 있습니다.", "success", {duration:2600, key:"serial-control-link"});
         }
         serialAutoReconnectAttempts = 0;
         if(autoReconnect){
           hideDisconnectOverlay();
-          showToast("시리얼 재연결됨", "success", {key:"serial-auto-reconnect"});
+          showToast("USB로 다시 연결됐습니다", "success", {key:"serial-auto-reconnect"});
         }
         syncDaqSequencePyroChannelToBoard(false);
         return true;
@@ -1064,21 +1064,21 @@
           // Automatic discovery may inspect more than one granted ESP32 port.
           // Keep rejected non-ground ports out of the operator notification UI.
         }else if(e && e.name === "NotFoundError"){
-          showToast("USB 포트 선택을 취소했습니다.", "notice", {key:"serial-picker-cancel"});
+          showToast("USB 연결을 취소했습니다", "notice", {key:"serial-picker-cancel"});
         }else if(e && e.name === "SecurityError"){
-          showToast("USB 연결 버튼을 다시 눌러 포트 권한을 허용하세요.", "notice", {key:"serial-picker-permission"});
+          showToast("USB 사용 권한이 필요합니다\n연결 버튼을 다시 누르고 보드를 고르세요.", "notice", {key:"serial-picker-permission"});
         }else if(serialErrText === "SERIAL_NOT_GROUND_STATION"){
-          showToast("선택한 장치는 지상국 보드가 아닙니다. 지상국 보드를 선택하세요.", "error", {key:"serial-ground-role"});
+          showToast("지상국 보드가 아닙니다\n목록에서 지상국 보드를 고르세요.", "error", {key:"serial-ground-role"});
         }else if(serialErrText === "SERIAL_GROUND_ROLE_UNVERIFIED"){
-          showToast("지상국 역할을 확인하지 못했습니다. 보드 전원과 펌웨어를 확인하세요.", "error", {key:"serial-ground-role"});
+          showToast("지상국 보드인지 확인하지 못했습니다\n보드 전원과 펌웨어를 확인하세요.", "error", {key:"serial-ground-role"});
         }else if(serialErrText === "SERIAL_GROUND_TELEMETRY_TIMEOUT"){
-          showToast("지상국 응답은 확인했지만 텔레메트리가 없습니다. 지상국 모드와 스트림을 확인하세요.", "error", {key:"serial-ground-telemetry"});
+          showToast("지상국은 연결됐지만 데이터가 없습니다\n지상국 모드인지, 데이터 전송이 켜져 있는지 확인하세요.", "error", {key:"serial-ground-telemetry"});
         }else if(autoReconnect){
-          showToast("시리얼 재연결 중", "notice", {key:"serial-auto-reconnect"});
+          showToast("USB로 다시 연결하는 중입니다", "notice", {key:"serial-auto-reconnect"});
         }else if(serialErrText === "SERIAL_DATA_TIMEOUT"){
-          showToast("USB는 열렸지만 보드 응답이 없습니다. 포트와 모드를 확인하세요.", "error", {key:"serial-data-timeout"});
+          showToast("USB는 연결됐지만 보드가 응답하지 않습니다\n다른 장치를 고르지 않았는지, 보드 모드가 맞는지 확인하세요.", "error", {key:"serial-data-timeout"});
         }else if(/busy|already open|failed to open|invalidstate/i.test(serialErrText)){
-          showToast("USB 포트가 사용 중입니다. 다른 탭이나 프로그램을 닫으세요.", "error", {key:"serial-port-busy"});
+          showToast("다른 곳에서 USB를 쓰고 있습니다\n다른 탭이나 프로그램을 닫고 다시 연결하세요.", "error", {key:"serial-port-busy"});
         }else{
           showToast(t("webserialConnectFailedToast"), "error");
         }
@@ -1216,6 +1216,10 @@
 
     function cancelQueuedSerialTelemetry(){
       pendingSerialTelemetrySample = null;
+      cancelSerialTelemetryFrame();
+    }
+
+    function cancelSerialTelemetryFrame(){
       if(!serialTelemetryFrameHandle) return;
       try{ cancelAnimationFrame(serialTelemetryFrameHandle); }catch(_e){}
       try{ clearTimeout(serialTelemetryFrameHandle); }catch(_e){}
@@ -1238,6 +1242,12 @@
       // Coalesce to one update per paint so ACK lines stay responsive while
       // the dashboard is rendering charts and maps.
       pendingSerialTelemetrySample = sample;
+      // A background tab never paints, so waiting for a frame would stop live data and its recording.
+      if(typeof document !== "undefined" && document.hidden){
+        cancelSerialTelemetryFrame();
+        flushQueuedSerialTelemetry();
+        return;
+      }
       if(serialTelemetryFrameHandle) return;
       if(typeof requestAnimationFrame === "function"){
         serialTelemetryFrameHandle = requestAnimationFrame(flushQueuedSerialTelemetry);

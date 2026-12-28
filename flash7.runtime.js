@@ -349,14 +349,15 @@ if (typeof window !== "undefined") {
     const GYRO_TRAIL_ZOOM_IN_SMOOTH = 0.025;
     const GYRO_WORLD_ALTITUDE_BASE = 0.23;
     const GYRO_FOV_DEG = 44;
-    const GYRO_CAMERA_DEFAULT = Object.freeze({yawDeg:42, pitchDeg:28, distance:1.95});
+    // South-west of the vehicle looking north-east: map north stays up and hills stay in view.
+    const GYRO_CAMERA_DEFAULT = Object.freeze({yawDeg:222, pitchDeg:14, distance:1.95});
     const GYRO_CAMERA_PREVIEW_DISTANCE = 0.9;
     const GYRO_CAMERA_PREVIEW_TARGET_Y_OFFSET = 0;
     const GYRO_CAMERA_MIN_DISTANCE = 1.9;
     const GYRO_CAMERA_MAX_DISTANCE = 30;
     const GYRO_CAMERA_TARGET_SMOOTH = 0.16;
     const GYRO_CAMERA_DISTANCE_SMOOTH = 0.12;
-    const GYRO_CAMERA_PAN_LIMIT = 9.5;
+    const GYRO_CAMERA_PAN_LIMIT = 120;
     const GYRO_PREVIEW_TRACK_TARGET_X = 0.52;
     const GYRO_PREVIEW_TRACK_TARGET_Y = 0.34;
     const GYRO_PREVIEW_TRACK_SMOOTH = 0.26;
@@ -368,26 +369,10 @@ if (typeof window !== "undefined") {
     const GYRO_ROCKET_3MF_MAX_TRIANGLES = 100000;
     const GYRO_ROCKET_TARGET_LENGTH = 1.56;
     const GYRO_ROCKET_ACTUAL_HEIGHT_M = 1.9;
-    // Absolute heading is not available yet. Keep terrain/map loading disabled
-    // until a trustworthy heading source such as a magnetometer is present.
-    const GYRO_TERRAIN_ENABLED = false;
+    // Absolute heading is not available yet. Terrain marks the GPS launch place,
+    // but GPS must not rotate or bend the local flight path.
     const GYRO_ABSOLUTE_TRAJECTORY_ENABLED = false;
-    const GYRO_TERRAIN_ZOOM = 15;
-    const GYRO_TERRAIN_MAP_ZOOM = 15;
-    const GYRO_TERRAIN_MAP_TILE_SIZE = 256;
-    const GYRO_TERRAIN_SPAN_M = 4000;
-    const GYRO_TERRAIN_GRID_SIZE = 161;
-    const GYRO_TERRAIN_TEXTURE_SIZE = 2048;
-    const GYRO_TERRAIN_EXAGGERATION = 1.6;
-    const GYRO_TERRAIN_VERTICAL_COMPRESSION = 2.4;
     const GYRO_TERRAIN_DEFAULT_CAMERA_DISTANCE = 2.4;
-    const GYRO_TERRAIN_RETRY_MS = 30000;
-    const GYRO_TERRAIN_BUILDING_RADIUS_M = 500;
-    const GYRO_TERRAIN_BUILDING_TIMEOUT_MS = 10000;
-    const GYRO_TERRAIN_BUILDING_URL = "https://api.openstreetmap.org/api/0.6/map";
-    const GYRO_TERRAIN_ELEVATION_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-    // Disabled terrain imagery uses user-supplied tiles; do not bulk-fetch public map tiles.
-    const GYRO_TERRAIN_MAP_URL = "tiles/{z}/{x}/{y}.png";
     const MOBILE_MOCKUP_3MF_PATH = "3d/ALTIS INTELLIGNET3b3 Mockup.3mf";
     const MOBILE_MOCKUP_PREVIEW_PATH = "3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json";
     const MOBILE_MOCKUP_MAX_TRIANGLES = 16000;
@@ -789,16 +774,6 @@ if (typeof window !== "undefined") {
       homeParent: null,
       homeNextSibling: null,
       mounted: false
-    };
-    const gyroTerrainState = {
-      status: "idle",
-      key: "",
-      requestToken: 0,
-      retryAt: 0,
-      originLat: NaN,
-      originLon: NaN,
-      centerElevationM: 0,
-      mesh: null
     };
     const statusMapViewportPortalState = {
       homeParent: null,
@@ -1503,573 +1478,6 @@ if (typeof window !== "undefined") {
       return buf;
     }
 
-    function gyroTerrainTileUrl(template, z, x, y){
-      return template.replace("{z}", z).replace("{x}", x).replace("{y}", y);
-    }
-
-    function gyroTerrainWorldPixel(lat, lon, zoom){
-      const scale = 256 * Math.pow(2, zoom);
-      const safeLat = clampLocal(Number(lat), -85.05112878, 85.05112878);
-      const sinLat = Math.sin(safeLat * DEG_TO_RAD);
-      return {
-        x: ((Number(lon) + 180) / 360) * scale,
-        y: (0.5 - (Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI))) * scale
-      };
-    }
-
-    async function loadGyroTerrainTile(url){
-      const response = await fetch(url, {mode:"cors", cache:"default"});
-      if(!response.ok) throw new Error("tile " + response.status);
-      const blob = await response.blob();
-      if(typeof createImageBitmap === "function") return createImageBitmap(blob);
-      return new Promise((resolve, reject)=>{
-        const image = new Image();
-        const objectUrl = URL.createObjectURL(blob);
-        image.onload = ()=>{
-          URL.revokeObjectURL(objectUrl);
-          resolve(image);
-        };
-        image.onerror = ()=>{
-          URL.revokeObjectURL(objectUrl);
-          reject(new Error("tile image decode failed"));
-        };
-        image.src = objectUrl;
-      });
-    }
-
-    function decodeTerrariumHeight(r, g, b){
-      return (r * 256) + g + (b / 256) - 32768;
-    }
-
-    async function requestGyroBuildingFootprints(lat, lon){
-      const latDelta = GYRO_TERRAIN_BUILDING_RADIUS_M / 111320;
-      const lonDelta = GYRO_TERRAIN_BUILDING_RADIUS_M /
-        Math.max(1, 111320 * Math.cos(Number(lat) * DEG_TO_RAD));
-      const bbox = [
-        Number(lon) - lonDelta,
-        Number(lat) - latDelta,
-        Number(lon) + lonDelta,
-        Number(lat) + latDelta
-      ].map((value)=>value.toFixed(7)).join(",");
-      const controller = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = controller ? setTimeout(()=>controller.abort(), GYRO_TERRAIN_BUILDING_TIMEOUT_MS) : 0;
-      try{
-        const response = await fetch(
-          GYRO_TERRAIN_BUILDING_URL + "?bbox=" + encodeURIComponent(bbox),
-          {mode:"cors", cache:"default", signal:controller ? controller.signal : undefined}
-        );
-        if(!response.ok) throw new Error("building " + response.status);
-        const xml = new DOMParser().parseFromString(await response.text(), "application/xml");
-        if(xml.querySelector("parsererror")) throw new Error("building XML parse failed");
-        const nodes = new Map();
-        xml.querySelectorAll("node").forEach((node)=>{
-          nodes.set(node.getAttribute("id"), {
-            lat:Number(node.getAttribute("lat")),
-            lon:Number(node.getAttribute("lon"))
-          });
-        });
-        const buildings = [];
-        xml.querySelectorAll("way").forEach((way)=>{
-          const tags = {};
-          way.querySelectorAll(":scope > tag").forEach((tag)=>{
-            tags[tag.getAttribute("k")] = tag.getAttribute("v");
-          });
-          if(!tags.building && !tags["building:part"]) return;
-          const geometry = [];
-          way.querySelectorAll(":scope > nd").forEach((nd)=>{
-            const point = nodes.get(nd.getAttribute("ref"));
-            if(point && isFinite(point.lat) && isFinite(point.lon)) geometry.push(point);
-          });
-          if(geometry.length >= 4) buildings.push({tags, geometry});
-        });
-        return buildings.slice(0, 1500);
-      }finally{
-        if(timer) clearTimeout(timer);
-      }
-    }
-
-    function triangulateBuildingRing(ring){
-      if(!Array.isArray(ring) || ring.length < 3) return [];
-      const indices = ring.map((_, index)=>index);
-      const triangles = [];
-      const cross2 = (a, b, c)=>
-        ((b.x - a.x) * (c.z - a.z)) - ((b.z - a.z) * (c.x - a.x));
-      const pointInTriangle = (p, a, b, c)=>{
-        const c1 = cross2(a, b, p);
-        const c2 = cross2(b, c, p);
-        const c3 = cross2(c, a, p);
-        return c1 >= -0.0001 && c2 >= -0.0001 && c3 >= -0.0001;
-      };
-      let guard = ring.length * ring.length;
-      while(indices.length > 3 && guard-- > 0){
-        let clipped = false;
-        for(let i=0;i<indices.length;i++){
-          const prev = indices[(i + indices.length - 1) % indices.length];
-          const curr = indices[i];
-          const next = indices[(i + 1) % indices.length];
-          const a = ring[prev], b = ring[curr], c = ring[next];
-          if(cross2(a, b, c) <= 0.0001) continue;
-          let containsPoint = false;
-          for(let j=0;j<indices.length;j++){
-            const test = indices[j];
-            if(test === prev || test === curr || test === next) continue;
-            if(pointInTriangle(ring[test], a, b, c)){
-              containsPoint = true;
-              break;
-            }
-          }
-          if(containsPoint) continue;
-          triangles.push([prev, curr, next]);
-          indices.splice(i, 1);
-          clipped = true;
-          break;
-        }
-        if(!clipped) break;
-      }
-      if(indices.length === 3) triangles.push([indices[0], indices[1], indices[2]]);
-      return triangles;
-    }
-
-    function buildGyroBuildingMesh(elements, originLat, originLon, heights, centerElevationM){
-      const mesh = {pos:[], norm:[], col:[], count:0};
-      if(!Array.isArray(elements) || !heights || !heights.length) return mesh;
-      const size = GYRO_TERRAIN_GRID_SIZE;
-      const halfSpan = GYRO_TERRAIN_SPAN_M * 0.5;
-      const stepM = GYRO_TERRAIN_SPAN_M / (size - 1);
-      const metersPerLon = 111320 * Math.cos(Number(originLat) * DEG_TO_RAD);
-      const groundAt = (eastM, northM)=>{
-        const col = clampLocal(Math.round((eastM + halfSpan) / stepM), 0, size - 1);
-        const row = clampLocal(Math.round((halfSpan - northM) / stepM), 0, size - 1);
-        return heights[(row * size) + col] - centerElevationM;
-      };
-      const parseHeight = (tags)=>{
-        const explicit = parseFloat(String(tags && tags.height != null ? tags.height : "").replace(",", "."));
-        if(isFinite(explicit) && explicit > 0) return clampLocal(explicit, 2.5, 70);
-        const levels = parseFloat(String(tags && tags["building:levels"] != null ? tags["building:levels"] : ""));
-        if(isFinite(levels) && levels > 0) return clampLocal(levels * 3.15, 2.5, 70);
-        const kind = String(tags && (tags.building || tags["building:part"]) || "").toLowerCase();
-        if(kind === "shed" || kind === "garage" || kind === "garages") return 4.2;
-        if(kind === "house" || kind === "residential" || kind === "detached") return 7.2;
-        if(kind === "industrial" || kind === "warehouse") return 10.5;
-        return 8.5;
-      };
-      elements.forEach((element)=>{
-        const geometry = Array.isArray(element && element.geometry) ? element.geometry : [];
-        if(geometry.length < 4) return;
-        let ring = geometry.map((point)=>{
-          const pointLat = Number(point && point.lat);
-          const pointLon = Number(point && point.lon);
-          if(!isFinite(pointLat) || !isFinite(pointLon)) return null;
-          return {
-            x:(pointLon - originLon) * metersPerLon,
-            z:(pointLat - originLat) * 111320
-          };
-        }).filter(Boolean);
-        if(ring.length < 4) return;
-        if(Math.hypot(ring[0].x - ring[ring.length - 1].x, ring[0].z - ring[ring.length - 1].z) < 0.2){
-          ring.pop();
-        }
-        if(ring.length < 3) return;
-        let signedArea = 0;
-        for(let i=0;i<ring.length;i++){
-          const a = ring[i];
-          const b = ring[(i + 1) % ring.length];
-          signedArea += (a.x * b.z) - (b.x * a.z);
-        }
-        if(signedArea < 0) ring = ring.slice().reverse();
-        const buildingHeight = parseHeight(element.tags || {});
-        let centerX = 0, centerZ = 0, centerGround = 0;
-        ring.forEach((point)=>{
-          centerX += point.x;
-          centerZ += point.z;
-          centerGround += groundAt(point.x, point.z);
-        });
-        centerX /= ring.length;
-        centerZ /= ring.length;
-        centerGround /= ring.length;
-        const baseGround = centerGround - 0.18;
-        const toneVariation = (Math.sin((centerX * 0.031) + (centerZ * 0.023)) + 1) * 0.025;
-        const wallTone = 0.42 + toneVariation;
-        const roofTone = Math.min(0.68, wallTone + 0.15);
-        const wallColor = [wallTone, wallTone + 0.008, wallTone + 0.014, 1];
-        const roofColor = [roofTone, roofTone, roofTone - 0.008, 1];
-        for(let i=0;i<ring.length;i++){
-          const a = ring[i];
-          const b = ring[(i + 1) % ring.length];
-          const a0 = [a.x, baseGround, a.z];
-          const b0 = [b.x, baseGround, b.z];
-          const a1 = [a.x, baseGround + buildingHeight, a.z];
-          const b1 = [b.x, baseGround + buildingHeight, b.z];
-          const wallNormal = vec3Normalize([b.z - a.z, 0, -(b.x - a.x)]);
-          pushSolidTri(mesh, a0, b0, b1, wallColor, wallNormal, wallNormal, wallNormal);
-          pushSolidTri(mesh, a0, b1, a1, wallColor, wallNormal, wallNormal, wallNormal);
-        }
-        const roofY = baseGround + buildingHeight;
-        const roofTriangles = triangulateBuildingRing(ring);
-        for(const triangle of roofTriangles){
-          const a = ring[triangle[0]];
-          const b = ring[triangle[1]];
-          const c = ring[triangle[2]];
-          pushSolidTri(
-            mesh,
-            [a.x, roofY, a.z],
-            [b.x, roofY, b.z],
-            [c.x, roofY, c.z],
-            roofColor,
-            [0,1,0], [0,1,0], [0,1,0]
-          );
-        }
-      });
-      return mesh;
-    }
-
-    function buildGyroTerrainMesh(heightData, textureCanvas, metersPerPixel, sourceLeft, sourceTop, sourceSpanPx){
-      const size = GYRO_TERRAIN_GRID_SIZE;
-      const halfSpan = GYRO_TERRAIN_SPAN_M * 0.5;
-      const stepM = GYRO_TERRAIN_SPAN_M / (size - 1);
-      const heights = new Float32Array(size * size);
-      const sampleHeight = (sourceX, sourceY)=>{
-        const x = clampLocal(Math.round(sourceX), 0, heightData.width - 1);
-        const y = clampLocal(Math.round(sourceY), 0, heightData.height - 1);
-        const i = ((y * heightData.width) + x) * 4;
-        return decodeTerrariumHeight(heightData.data[i], heightData.data[i + 1], heightData.data[i + 2]);
-      };
-      for(let row=0;row<size;row++){
-        for(let col=0;col<size;col++){
-          const sourceX = sourceLeft + ((col / (size - 1)) * sourceSpanPx);
-          const sourceY = sourceTop + ((row / (size - 1)) * sourceSpanPx);
-          heights[(row * size) + col] = sampleHeight(sourceX, sourceY);
-        }
-      }
-      const centerElevationM = heights[((size >> 1) * size) + (size >> 1)];
-      const vertex = (row, col)=>{
-        const index = (row * size) + col;
-        const left = heights[(row * size) + Math.max(0, col - 1)];
-        const right = heights[(row * size) + Math.min(size - 1, col + 1)];
-        const north = heights[(Math.max(0, row - 1) * size) + col];
-        const south = heights[(Math.min(size - 1, row + 1) * size) + col];
-        const dxDen = stepM * (col > 0 && col < size - 1 ? 2 : 1);
-        const dzDen = stepM * (row > 0 && row < size - 1 ? 2 : 1);
-        const dhdx = (right - left) / Math.max(0.001, dxDen);
-        const dhdz = (north - south) / Math.max(0.001, dzDen);
-        const normal = vec3Normalize([
-          -dhdx,
-          1,
-          -dhdz
-        ]);
-        return {
-          pos:[
-            -halfSpan + (col * stepM),
-            heights[index] - centerElevationM,
-            halfSpan - (row * stepM)
-          ],
-          norm:normal,
-          uv:[col / (size - 1), row / (size - 1)]
-        };
-      };
-      const positions = [];
-      const normals = [];
-      const uvs = [];
-      const push = (v)=>{
-        positions.push(v.pos[0], v.pos[1], v.pos[2]);
-        normals.push(v.norm[0], v.norm[1], v.norm[2]);
-        uvs.push(v.uv[0], v.uv[1]);
-      };
-      for(let row=0;row<size-1;row++){
-        for(let col=0;col<size-1;col++){
-          const a = vertex(row, col);
-          const b = vertex(row + 1, col);
-          const c = vertex(row + 1, col + 1);
-          const d = vertex(row, col + 1);
-          push(a); push(b); push(c);
-          push(a); push(c); push(d);
-        }
-      }
-      return {
-        pos:positions,
-        norm:normals,
-        uv:uvs,
-        count:positions.length / 3,
-        textureCanvas,
-        centerElevationM,
-        metersPerPixel,
-        heightGrid:heights
-      };
-    }
-
-    async function requestGyroTerrainMesh(lat, lon, token){
-      const zoom = GYRO_TERRAIN_ZOOM;
-      const buildingPromise = requestGyroBuildingFootprints(lat, lon).catch((error)=>{
-        console.warn("[gyro] 3D buildings unavailable:", error);
-        return [];
-      });
-      const centerPx = gyroTerrainWorldPixel(lat, lon, zoom);
-      const earthCircumferenceM = 40075016.686;
-      const metersPerPixel = Math.cos(Number(lat) * DEG_TO_RAD) * earthCircumferenceM /
-        (256 * Math.pow(2, zoom));
-      const sourceSpanPx = GYRO_TERRAIN_SPAN_M / Math.max(0.01, metersPerPixel);
-      const worldLeft = centerPx.x - (sourceSpanPx * 0.5);
-      const worldTop = centerPx.y - (sourceSpanPx * 0.5);
-      const worldRight = worldLeft + sourceSpanPx;
-      const worldBottom = worldTop + sourceSpanPx;
-      const minTileX = Math.floor(worldLeft / 256);
-      const maxTileX = Math.floor(worldRight / 256);
-      const minTileY = Math.floor(worldTop / 256);
-      const maxTileY = Math.floor(worldBottom / 256);
-      const tileCols = (maxTileX - minTileX) + 1;
-      const tileRows = (maxTileY - minTileY) + 1;
-      const elevationCanvas = document.createElement("canvas");
-      elevationCanvas.width = tileCols * 256;
-      elevationCanvas.height = tileRows * 256;
-      const elevationCtx = elevationCanvas.getContext("2d", {willReadFrequently:true});
-      if(!elevationCtx) throw new Error("terrain canvas unavailable");
-      const tasks = [];
-      for(let tileY=minTileY;tileY<=maxTileY;tileY++){
-        for(let tileX=minTileX;tileX<=maxTileX;tileX++){
-          const dx = (tileX - minTileX) * 256;
-          const dy = (tileY - minTileY) * 256;
-          tasks.push((async ()=>{
-            const elevation = await loadGyroTerrainTile(gyroTerrainTileUrl(
-              GYRO_TERRAIN_ELEVATION_URL, zoom, tileX, tileY
-            ));
-            if(token !== gyroTerrainState.requestToken) return;
-            elevationCtx.drawImage(elevation, dx, dy, 256, 256);
-            if(typeof elevation.close === "function") elevation.close();
-          })());
-        }
-      }
-      await Promise.all(tasks);
-      if(token !== gyroTerrainState.requestToken) throw new Error("terrain request superseded");
-      const localLeft = worldLeft - (minTileX * 256);
-      const localTop = worldTop - (minTileY * 256);
-      const heightData = elevationCtx.getImageData(0, 0, elevationCanvas.width, elevationCanvas.height);
-      const mapZoom = GYRO_TERRAIN_MAP_ZOOM;
-      const mapCenterPx = gyroTerrainWorldPixel(lat, lon, mapZoom);
-      const mapMetersPerPixel = Math.cos(Number(lat) * DEG_TO_RAD) * earthCircumferenceM /
-        (256 * Math.pow(2, mapZoom));
-      const mapSourceSpanPx = GYRO_TERRAIN_SPAN_M / Math.max(0.01, mapMetersPerPixel);
-      const mapWorldLeft = mapCenterPx.x - (mapSourceSpanPx * 0.5);
-      const mapWorldTop = mapCenterPx.y - (mapSourceSpanPx * 0.5);
-      const mapMinTileX = Math.floor(mapWorldLeft / 256);
-      const mapMaxTileX = Math.floor((mapWorldLeft + mapSourceSpanPx) / 256);
-      const mapMinTileY = Math.floor(mapWorldTop / 256);
-      const mapMaxTileY = Math.floor((mapWorldTop + mapSourceSpanPx) / 256);
-      const mapCanvas = document.createElement("canvas");
-      mapCanvas.width = ((mapMaxTileX - mapMinTileX) + 1) * GYRO_TERRAIN_MAP_TILE_SIZE;
-      mapCanvas.height = ((mapMaxTileY - mapMinTileY) + 1) * GYRO_TERRAIN_MAP_TILE_SIZE;
-      const mapCtx = mapCanvas.getContext("2d");
-      const mapTasks = [];
-      let mapTileCount = 0;
-      for(let tileY=mapMinTileY;tileY<=mapMaxTileY;tileY++){
-        for(let tileX=mapMinTileX;tileX<=mapMaxTileX;tileX++){
-          const dx = (tileX - mapMinTileX) * GYRO_TERRAIN_MAP_TILE_SIZE;
-          const dy = (tileY - mapMinTileY) * GYRO_TERRAIN_MAP_TILE_SIZE;
-          mapTasks.push((async ()=>{
-            const mapImage = await loadGyroTerrainTile(gyroTerrainTileUrl(
-              GYRO_TERRAIN_MAP_URL, mapZoom, tileX, tileY
-            ));
-            if(token !== gyroTerrainState.requestToken) return;
-            if(mapCtx) mapCtx.drawImage(
-              mapImage,
-              dx,
-              dy,
-              GYRO_TERRAIN_MAP_TILE_SIZE,
-              GYRO_TERRAIN_MAP_TILE_SIZE
-            );
-            mapTileCount++;
-            if(typeof mapImage.close === "function") mapImage.close();
-          })());
-        }
-      }
-      try{
-        await Promise.all(mapTasks);
-      }catch(_mapError){}
-      const mapTileScale = GYRO_TERRAIN_MAP_TILE_SIZE / 256;
-      const mapLocalLeft = (mapWorldLeft - (mapMinTileX * 256)) * mapTileScale;
-      const mapLocalTop = (mapWorldTop - (mapMinTileY * 256)) * mapTileScale;
-      const mapTextureSpanPx = mapSourceSpanPx * mapTileScale;
-      const textureCanvas = document.createElement("canvas");
-      textureCanvas.width = GYRO_TERRAIN_TEXTURE_SIZE;
-      textureCanvas.height = GYRO_TERRAIN_TEXTURE_SIZE;
-      const textureCtx = textureCanvas.getContext("2d");
-      if(!textureCtx) throw new Error("terrain texture canvas unavailable");
-      if(mapTileCount === mapTasks.length && mapCtx){
-        textureCtx.drawImage(
-          mapCanvas,
-          mapLocalLeft, mapLocalTop, mapTextureSpanPx, mapTextureSpanPx,
-          0, 0, textureCanvas.width, textureCanvas.height
-        );
-      }else{
-        const gradient = textureCtx.createLinearGradient(0, 0, textureCanvas.width, textureCanvas.height);
-        gradient.addColorStop(0, "#27362f");
-        gradient.addColorStop(0.5, "#18251f");
-        gradient.addColorStop(1, "#101a18");
-        textureCtx.fillStyle = gradient;
-        textureCtx.fillRect(0, 0, textureCanvas.width, textureCanvas.height);
-      }
-      const terrainMesh = buildGyroTerrainMesh(
-        heightData,
-        textureCanvas,
-        metersPerPixel,
-        localLeft,
-        localTop,
-        sourceSpanPx
-      );
-      terrainMesh.buildingPromise = buildingPromise.then((buildingElements)=>buildGyroBuildingMesh(
-        buildingElements,
-        Number(lat),
-        Number(lon),
-        terrainMesh.heightGrid,
-        terrainMesh.centerElevationM
-      ));
-      return terrainMesh;
-    }
-
-    function releaseGyroTerrainGlResources(){
-      if(!gyroGl || !gyroGl.gl || !gyroGl.terrain) return;
-      const gl = gyroGl.gl;
-      const terrain = gyroGl.terrain;
-      if(terrain.posBuf) gl.deleteBuffer(terrain.posBuf);
-      if(terrain.normBuf) gl.deleteBuffer(terrain.normBuf);
-      if(terrain.uvBuf) gl.deleteBuffer(terrain.uvBuf);
-      if(terrain.texture) gl.deleteTexture(terrain.texture);
-      if(terrain.buildingPosBuf) gl.deleteBuffer(terrain.buildingPosBuf);
-      if(terrain.buildingNormBuf) gl.deleteBuffer(terrain.buildingNormBuf);
-      if(terrain.buildingColBuf) gl.deleteBuffer(terrain.buildingColBuf);
-      terrain.posBuf = null;
-      terrain.normBuf = null;
-      terrain.uvBuf = null;
-      terrain.texture = null;
-      terrain.count = 0;
-      terrain.buildingPosBuf = null;
-      terrain.buildingNormBuf = null;
-      terrain.buildingColBuf = null;
-      terrain.buildingCount = 0;
-    }
-
-    function applyGyroTerrainMeshToGl(mesh){
-      if(!gyroGl || !gyroGl.gl || !gyroGl.terrain || !mesh || !mesh.count) return false;
-      const gl = gyroGl.gl;
-      const terrain = gyroGl.terrain;
-      releaseGyroTerrainGlResources();
-      terrain.posBuf = createGyroArrayBuffer(gl, mesh.pos, gl.STATIC_DRAW);
-      terrain.normBuf = createGyroArrayBuffer(gl, mesh.norm, gl.STATIC_DRAW);
-      terrain.uvBuf = createGyroArrayBuffer(gl, mesh.uv, gl.STATIC_DRAW);
-      terrain.count = mesh.count;
-      terrain.texture = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, terrain.texture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mesh.textureCanvas);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.bindTexture(gl.TEXTURE_2D, null);
-      const cameraAtDefaultDistance = Math.abs(gyroCameraState.distance - GYRO_CAMERA_DEFAULT.distance) < 0.18 &&
-        Math.abs(gyroCameraState.desiredDistance - GYRO_CAMERA_DEFAULT.distance) < 0.18;
-      if(cameraAtDefaultDistance){
-        gyroCameraState.pitchDeg = 20;
-        gyroCameraState.distance = GYRO_TERRAIN_DEFAULT_CAMERA_DISTANCE;
-        gyroCameraState.desiredDistance = GYRO_TERRAIN_DEFAULT_CAMERA_DISTANCE;
-      }
-      return true;
-    }
-
-    function applyGyroBuildingsToGl(buildings){
-      if(!gyroGl || !gyroGl.gl || !gyroGl.terrain) return false;
-      const gl = gyroGl.gl;
-      const terrain = gyroGl.terrain;
-      if(terrain.buildingPosBuf) gl.deleteBuffer(terrain.buildingPosBuf);
-      if(terrain.buildingNormBuf) gl.deleteBuffer(terrain.buildingNormBuf);
-      if(terrain.buildingColBuf) gl.deleteBuffer(terrain.buildingColBuf);
-      terrain.buildingPosBuf = null;
-      terrain.buildingNormBuf = null;
-      terrain.buildingColBuf = null;
-      terrain.buildingCount = 0;
-      if(buildings && buildings.count){
-        terrain.buildingPosBuf = createGyroArrayBuffer(gl, buildings.pos, gl.STATIC_DRAW);
-        terrain.buildingNormBuf = createGyroArrayBuffer(gl, buildings.norm, gl.STATIC_DRAW);
-        terrain.buildingColBuf = createGyroArrayBuffer(gl, buildings.col, gl.STATIC_DRAW);
-        terrain.buildingCount = buildings.count;
-      }
-      return terrain.buildingCount > 0;
-    }
-
-    function resetGyroTerrain(){
-      gyroTerrainState.requestToken++;
-      gyroTerrainState.status = "idle";
-      gyroTerrainState.key = "";
-      gyroTerrainState.retryAt = 0;
-      gyroTerrainState.originLat = NaN;
-      gyroTerrainState.originLon = NaN;
-      gyroTerrainState.centerElevationM = 0;
-      gyroTerrainState.mesh = null;
-      releaseGyroTerrainGlResources();
-      document.documentElement.classList.remove("gyro-terrain-ready");
-    }
-
-    function getGyroTerrainReferenceGeo(){
-      if(latestTelemetryGeo &&
-         isFinite(Number(latestTelemetryGeo.lat)) &&
-         isFinite(Number(latestTelemetryGeo.lon))){
-        return latestTelemetryGeo;
-      }
-      if(statusMapState &&
-         isFinite(Number(statusMapState.lat)) &&
-         isFinite(Number(statusMapState.lon))){
-        return {lat:Number(statusMapState.lat), lon:Number(statusMapState.lon)};
-      }
-      return {lat:STATUS_MAP_DEFAULT.lat, lon:STATUS_MAP_DEFAULT.lon};
-    }
-
-    function ensureGyroTerrainForGeo(geo){
-      if(!GYRO_TERRAIN_ENABLED){
-        if(gyroTerrainState.status !== "idle" || gyroTerrainState.mesh){
-          resetGyroTerrain();
-        }else{
-          document.documentElement.classList.remove("gyro-terrain-ready");
-        }
-        return;
-      }
-      if(!geo || !isFinite(Number(geo.lat)) || !isFinite(Number(geo.lon))) return;
-      if(getGyroPreviewMode() !== "3d") return;
-      const lat = Number(gyroPathState.originLat != null ? gyroPathState.originLat : geo.lat);
-      const lon = Number(gyroPathState.originLon != null ? gyroPathState.originLon : geo.lon);
-      const key = lat.toFixed(5) + "," + lon.toFixed(5) + "@" + GYRO_TERRAIN_ZOOM;
-      if(gyroTerrainState.status === "ready" && gyroTerrainState.key === key) return;
-      if(gyroTerrainState.status === "loading" && gyroTerrainState.key === key) return;
-      if(gyroTerrainState.status === "error" && gyroTerrainState.key === key && Date.now() < gyroTerrainState.retryAt) return;
-      const token = ++gyroTerrainState.requestToken;
-      gyroTerrainState.status = "loading";
-      gyroTerrainState.key = key;
-      gyroTerrainState.originLat = lat;
-      gyroTerrainState.originLon = lon;
-      document.documentElement.classList.remove("gyro-terrain-ready");
-      requestGyroTerrainMesh(lat, lon, token).then((mesh)=>{
-        if(token !== gyroTerrainState.requestToken) return;
-        gyroTerrainState.mesh = mesh;
-        gyroTerrainState.centerElevationM = mesh.centerElevationM;
-        if(!applyGyroTerrainMeshToGl(mesh)) throw new Error("terrain GPU upload failed");
-        gyroTerrainState.status = "ready";
-        document.documentElement.classList.add("gyro-terrain-ready");
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        if(mesh.buildingPromise){
-          mesh.buildingPromise.then((buildings)=>{
-            if(token !== gyroTerrainState.requestToken) return;
-            applyGyroBuildingsToGl(buildings);
-            renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          });
-        }
-      }).catch((error)=>{
-        if(token !== gyroTerrainState.requestToken) return;
-        gyroTerrainState.status = "error";
-        gyroTerrainState.retryAt = Date.now() + GYRO_TERRAIN_RETRY_MS;
-        gyroTerrainState.mesh = null;
-        document.documentElement.classList.remove("gyro-terrain-ready");
-        console.warn("[gyro] terrain unavailable, using grid fallback:", error);
-      });
-    }
     function pushGyroLine(lineData, x1, y1, z1, x2, y2, z2, r, g, b, a){
       lineData.pos.push(x1,y1,z1, x2,y2,z2);
       lineData.col.push(r,g,b,a, r,g,b,a);
@@ -2273,8 +1681,15 @@ if (typeof window !== "undefined") {
       if(gyroRocketMeshKey===profile.key) return;
       gyroRocketMeshKey=profile.key;const target=gyroGl;
       requestGyroRocketMesh(profile).then(mesh=>{
-        if(!mesh||gyroGl!==target||gyroRocketMeshKey!==profile.key) return;
-        if(applyGyroRocketMeshToGl(mesh)) renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+        if(gyroGl!==target||gyroRocketMeshKey!==profile.key) return;
+        if(mesh && applyGyroRocketMeshToGl(mesh)){
+          applyGyroRecoveryMesh(mesh,profile.key);
+          target.loadedRocketKey=profile.key;
+          renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+        }else{
+          target.failedRocketKey=profile.key;
+          if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")) renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+        }
       });
     }
 
@@ -2867,7 +2282,7 @@ function requestMobileMockup3dMesh(){
       const pitch = getGyroPreviewMode() === "3d" && gyroSceneView.dollyZoom
         ? getGyroSceneOrbitPitch(gyroCameraState.pitchDeg, gyroCameraState.distance, gyroSceneView.orbitReferenceDistance)
         : gyroCameraState.pitchDeg;
-      return clampLocal(pitch, getGyroPreviewMode() === "3d" ? 0 : -84, 84);
+      return getGyroPreviewMode() === "3d" ? clampLocal(pitch, GYRO_SCENE_PITCH.min, GYRO_SCENE_PITCH.max) : clampLocal(pitch, -84, 84);
     }
     function getGyroCameraBasis(){
       const yawRad = gyroCameraState.yawDeg * DEG_TO_RAD;
@@ -3132,6 +2547,9 @@ function requestMobileMockup3dMesh(){
           zoomGyroSceneByFactor(1.1);
           handled = true;
         }else if(key === "0"){
+          startGyroFocusBlend();
+          leaveGyroGroundView();
+          gyroAutoView.on = true;gyroAutoView.applied = "";
           resetGyroCameraPose(true);
           gyroSceneView.mode = "vehicle";
           gyroSceneView.autoFrame = true;
@@ -3202,14 +2620,15 @@ function requestMobileMockup3dMesh(){
         drag.lastY = ev.clientY;
         if(drag.panMode){
           panGyroCameraByScreenDelta(dx, dy);
-        }else{
+        }else if(!dragGyroStandView(dx, dy)){
           gyroSceneView.userAdjusted = true;
           if(gyroSceneView.preset !== "custom"){
             gyroSceneView.preset = "custom";
             syncGyroSceneControls();
           }
           gyroCameraState.yawDeg = normalizeAngleDeg(gyroCameraState.yawDeg - dx * 0.26);
-          gyroCameraState.pitchDeg = clampLocal(gyroCameraState.pitchDeg - (dy * 0.22), getGyroPreviewMode() === "3d" ? 0 : -84, 84);
+          const pitchLimit = getGyroPreviewMode() === "3d" ? GYRO_SCENE_PITCH : {min:-84, max:84};
+          gyroCameraState.pitchDeg = clampLocal(gyroCameraState.pitchDeg - (dy * 0.22), pitchLimit.min, pitchLimit.max);
         }
         redraw();
       });
@@ -3338,107 +2757,14 @@ function requestMobileMockup3dMesh(){
           vec3 outCol = mix(uFogColor, lit, fogT);
           gl_FragColor = vec4(outCol, vCol.a * uOpacity);
         }`;
-      const terrainVs = `
-        attribute vec3 aPos;
-        attribute vec3 aNorm;
-        attribute vec2 aUv;
-        uniform mat4 uModel;
-        uniform mat4 uView;
-        uniform mat4 uProj;
-        uniform vec3 uLightDir;
-        uniform vec3 uModelScale;
-        uniform float uCenterElevationM;
-        uniform float uAmbient;
-        varying vec2 vUv;
-        varying float vShade;
-        varying float vDepth;
-        varying float vElevationM;
-        varying float vSlope;
-        varying float vSun;
-        varying float vSky;
-        void main(){
-          vec4 worldPos = uModel * vec4(aPos, 1.0);
-          vec3 worldN = normalize(vec3(
-            aNorm.x / max(0.0001, uModelScale.x),
-            aNorm.y / max(0.0001, uModelScale.y),
-            aNorm.z / max(0.0001, uModelScale.z)
-          ));
-          float directSun = dot(worldN, normalize(uLightDir));
-          float coolFill = max(dot(worldN, normalize(vec3(0.44, 0.48, -0.76))), 0.0);
-          vSun = smoothstep(-0.18, 0.82, directSun);
-          vSky = clamp((worldN.y * 0.72) + (coolFill * 0.28), 0.0, 1.0);
-          vShade = clamp((uAmbient * 0.72) + (vSun * 0.72) + (coolFill * 0.12), 0.26, 1.16);
-          vSlope = clamp(length(worldN.xz) * 1.45, 0.0, 1.0);
-          vUv = aUv;
-          vElevationM = aPos.y;
-          vec4 viewPos = uView * worldPos;
-          vDepth = -viewPos.z;
-          gl_Position = uProj * viewPos;
-        }`;
-      const terrainFs = `
-        precision mediump float;
-        uniform sampler2D uTexture;
-        uniform vec3 uFogColor;
-        uniform float uFogNear;
-        uniform float uFogFar;
-        uniform float uCenterElevationM;
-        varying vec2 vUv;
-        varying float vShade;
-        varying float vDepth;
-        varying float vElevationM;
-        varying float vSlope;
-        varying float vSun;
-        varying float vSky;
-        void main(){
-          vec4 mapColor = texture2D(uTexture, vUv);
-          float fogT = clamp((uFogFar - vDepth) / max(0.0001, (uFogFar - uFogNear)), 0.0, 1.0);
-          float mapLuma = dot(mapColor.rgb, vec3(0.299, 0.587, 0.114));
-          float absoluteElevationM = vElevationM + uCenterElevationM;
-          float waterBlueSignal = min(mapColor.b - mapColor.r, mapColor.b - mapColor.g);
-          float waterTintSignal = smoothstep(0.018, 0.105, waterBlueSignal);
-          float seaLevelSignal = 1.0 - smoothstep(0.5, 4.0, absoluteElevationM);
-          float seaMask = clamp(waterTintSignal * seaLevelSignal, 0.0, 1.0);
-          float lowlandT = smoothstep(8.0, 85.0, absoluteElevationM);
-          float highlandT = smoothstep(90.0, 330.0, absoluteElevationM);
-          float alpineT = smoothstep(300.0, 720.0, absoluteElevationM);
-          vec3 lowland = vec3(0.82, 0.84, 0.82);
-          vec3 highland = vec3(0.70, 0.71, 0.68);
-          vec3 rock = vec3(0.58, 0.59, 0.57);
-          vec3 elevationColor = mix(lowland, highland, lowlandT);
-          elevationColor = mix(elevationColor, rock, max(highlandT * 0.68, alpineT));
-          vec3 mapChroma = mapColor.rgb - vec3(mapLuma);
-          float compressedLuma = 0.48 + (mapLuma * 0.47);
-          vec3 mapToned = clamp(vec3(compressedLuma) + (mapChroma * 0.52), 0.0, 0.96);
-          vec3 landColor = mix(elevationColor, mapToned, 0.82);
-          landColor = mix(landColor, elevationColor * 0.86, vSlope * 0.26);
-          vec3 waterColor = mix(vec3(0.055, 0.25, 0.36), mapColor.rgb, 0.24);
-          vec3 terrainBase = mix(landColor, waterColor, seaMask);
-          float valleyLight = mix(0.76, 1.0, smoothstep(-55.0, 125.0, vElevationM));
-          float slopeOcclusion = 1.0 - (vSlope * (1.0 - vSun) * 0.30);
-          float reliefLight = clamp(vShade * valleyLight * slopeOcclusion, 0.34, 1.12);
-          vec3 relief = terrainBase * reliefLight;
-          vec3 coolBounce = vec3(0.12, 0.19, 0.23) * (1.0 - vSun) * vSlope * 0.18;
-          relief += coolBounce * vSky;
-          float waterGlint = pow(max(vSun, 0.0), 7.0) * (1.0 - vSlope) * seaMask;
-          relief += vec3(0.18, 0.27, 0.31) * waterGlint * 0.34;
-          float majorDistance = abs(fract((abs(vElevationM) / 10.0) + 0.5) - 0.5);
-          float minorDistance = abs(fract((abs(vElevationM) / 2.0) + 0.5) - 0.5);
-          float majorContour = 1.0 - smoothstep(0.0, 0.055, majorDistance);
-          float minorContour = 1.0 - smoothstep(0.0, 0.032, minorDistance);
-          float contourMix = ((majorContour * 0.22) + (minorContour * 0.035)) * vSlope * (1.0 - seaMask);
-          relief = mix(relief, vec3(0.12, 0.17, 0.16), contourMix);
-          vec3 outColor = mix(uFogColor, relief, fogT);
-          gl_FragColor = vec4(outColor, 1.0);
-        }`;
-
       let lineProg;
       let solidProg;
-      let terrainProg;
+      let terrain;
       let environment;
       try{
         lineProg = createGyroProgram(gl, lineVs, lineFs);
         solidProg = createGyroProgram(gl, solidVs, solidFs);
-        terrainProg = createGyroProgram(gl, terrainVs, terrainFs);
+        terrain = createGyroTerrainGl(gl);
         environment = createGyroSceneEnvironment(gl);
       }catch(err){
         console.warn("[gyro] shader init failed:", err);
@@ -3491,32 +2817,7 @@ function requestMobileMockup3dMesh(){
           rocketStages:null,
           rocketVisualCenter:[0,0,0]
         },
-        terrain: {
-          prog: terrainProg,
-          aPos: gl.getAttribLocation(terrainProg, "aPos"),
-          aNorm: gl.getAttribLocation(terrainProg, "aNorm"),
-          aUv: gl.getAttribLocation(terrainProg, "aUv"),
-          uModel: gl.getUniformLocation(terrainProg, "uModel"),
-          uView: gl.getUniformLocation(terrainProg, "uView"),
-          uProj: gl.getUniformLocation(terrainProg, "uProj"),
-          uLightDir: gl.getUniformLocation(terrainProg, "uLightDir"),
-          uModelScale: gl.getUniformLocation(terrainProg, "uModelScale"),
-          uCenterElevationM: gl.getUniformLocation(terrainProg, "uCenterElevationM"),
-          uAmbient: gl.getUniformLocation(terrainProg, "uAmbient"),
-          uFogColor: gl.getUniformLocation(terrainProg, "uFogColor"),
-          uFogNear: gl.getUniformLocation(terrainProg, "uFogNear"),
-          uFogFar: gl.getUniformLocation(terrainProg, "uFogFar"),
-          uTexture: gl.getUniformLocation(terrainProg, "uTexture"),
-          posBuf:null,
-          normBuf:null,
-          uvBuf:null,
-          texture:null,
-          count:0,
-          buildingPosBuf:null,
-          buildingNormBuf:null,
-          buildingColBuf:null,
-          buildingCount:0
-        },
+        terrain,
         sections: lineGeom.sections,
         proj: mat4Identity(),
         width: 0,
@@ -3529,9 +2830,6 @@ function requestMobileMockup3dMesh(){
       resizeGyroGl();
       renderGyroGl(0,0,0);
       syncGyroRocketMesh();
-      setTimeout(()=>{
-        ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
-      }, 2500);
     }
 
     function resizeGyroGl(){
@@ -3561,8 +2859,8 @@ function requestMobileMockup3dMesh(){
       const resized = gyroGl.width !== w || gyroGl.height !== h;
       // The orbit can reach the same overhead angle as the top preset.
       // Keep the pad clear of the near plane when that angle is reached by dragging.
-      const steepLaunchView = fullScene && getGyroCameraPitchDeg() >= 75 && useGyroLaunchPadScene();
-      const projection=fullScene?getGyroSceneProjection(gyroCameraState.distance,w/h,clip.near,clip.far,gyroSceneView.preset,steepLaunchView):{matrix:mat4Perspective(fov*DEG_TO_RAD,w/h,clip.near,clip.far),mode:"perspective",span:0};
+      const overheadLaunchPad = fullScene && !gyroGroundView.shown && getGyroCameraPitchDeg() >= 75 && useGyroLaunchPadScene() && simState.railExitMs==null;
+      const projection=fullScene?getGyroSceneProjection(gyroCameraState.distance,w/h,clip.near,clip.far,overheadLaunchPad):{matrix:mat4Perspective(fov*DEG_TO_RAD,w/h,clip.near,clip.far),mode:"perspective",span:0};
       if(!resized && gyroGl.fov === fov && gyroGl.near === clip.near && gyroGl.far === clip.far && gyroGl.projectionMode===projection.mode && gyroGl.orthographicSpan===projection.span) return;
       if(resized){
         gyroGl.width = w;
@@ -3581,17 +2879,18 @@ function requestMobileMockup3dMesh(){
     function resetGyroPathTracking(options){
       const opts = options || {};
       if(typeof resetGyroSceneMotion === "function")resetGyroSceneMotion();
+      if(typeof resetGyroRecovery === "function")resetGyroRecovery();
+      if(typeof resetGyroAutoView === "function")resetGyroAutoView();
       if(!opts.singleStage){
         withGyroPathState(gyroStagePathStates[1], ()=>{
           resetGyroPathTracking({singleStage:true});
         });
         withGyroPathState(gyroStagePathStates[2], ()=>{
-          resetGyroPathTracking({singleStage:true, preserveTerrain:true});
+          resetGyroPathTracking({singleStage:true});
         });
         gyroPathState = gyroStagePathStates[1];
         return;
       }
-      if(!opts.preserveTerrain) resetGyroTerrain();
       const stageId = Number(gyroPathState.stageId) === 2 ? 2 : 1;
       gyroPathState.originLat = null;
       gyroPathState.originLon = null;
@@ -3685,11 +2984,6 @@ function requestMobileMockup3dMesh(){
       gyroPathState.uiAttitudeQuat = null;
       gyroPathState.lastTelemetryMs = 0;
       gyroPathState.separationMs = 0;
-      if(gyroGl && !opts.preserveTerrain){
-        setTimeout(()=>{
-          ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
-        }, 80);
-      }
     }
 
     function getGyroPathSourceMeta(){
@@ -5061,130 +4355,54 @@ function requestMobileMockup3dMesh(){
       gl.drawArrays(gl.TRIANGLES, 0, count);
     }
 
-    function drawGyroTerrain(model, view, style, modelScale){
-      if(!gyroGl || !gyroGl.terrain || !gyroGl.terrain.count || !gyroGl.terrain.texture) return false;
-      const gl = gyroGl.gl;
-      const terrain = gyroGl.terrain;
-      gl.useProgram(terrain.prog);
-      bindGyroVertexAttributes([terrain.aPos, terrain.aNorm, terrain.aUv]);
-      gl.bindBuffer(gl.ARRAY_BUFFER, terrain.posBuf);
-      gl.vertexAttribPointer(terrain.aPos, 3, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, terrain.normBuf);
-      gl.vertexAttribPointer(terrain.aNorm, 3, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, terrain.uvBuf);
-      gl.vertexAttribPointer(terrain.aUv, 2, gl.FLOAT, false, 0, 0);
-      const fogColor = style && style.fogColor ? style.fogColor : [0.035,0.055,0.09];
-      const lightDir = style && style.lightDir ? style.lightDir : [0.34,0.88,0.29];
-      gl.uniformMatrix4fv(terrain.uModel, false, new Float32Array(model));
-      gl.uniformMatrix4fv(terrain.uView, false, new Float32Array(view));
-      gl.uniformMatrix4fv(terrain.uProj, false, new Float32Array(gyroGl.proj));
-      gl.uniform3f(terrain.uLightDir, lightDir[0], lightDir[1], lightDir[2]);
-      const scale = modelScale || [1,1,1];
-      gl.uniform3f(terrain.uModelScale, scale[0], scale[1], scale[2]);
-      gl.uniform1f(terrain.uCenterElevationM, isFinite(gyroTerrainState.centerElevationM) ? gyroTerrainState.centerElevationM : 0);
-      gl.uniform1f(terrain.uAmbient, 0.38);
-      gl.uniform3f(terrain.uFogColor, fogColor[0], fogColor[1], fogColor[2]);
-      // Terrain supports a much wider zoom range than the rocket view. Keep
-      // atmospheric fade beyond the usable camera range so zooming out does
-      // not turn the entire map into the sky color.
-      gl.uniform1f(terrain.uFogNear, 320);
-      gl.uniform1f(terrain.uFogFar, 1400);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, terrain.texture);
-      gl.uniform1i(terrain.uTexture, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, terrain.count);
-      gl.bindTexture(gl.TEXTURE_2D, null);
-      return true;
-    }
-    function buildGyroTrailRibbonGeometry(points, eye, width, colorFn){
-      const outPos = [];
-      const outCol = [];
-      if(!points || points.length < 2) return {pos:outPos, col:outCol, count:0};
-      const total = points.length;
-      for(let i=0;i<total;i++){
-        const cur = points[i];
-        const halfW = typeof width === "function"
-          ? Math.max(.000001,Number(width(cur))||.000001)
-          : Math.max(.0005,Number(width)||.01);
-        const prev = points[Math.max(0, i - 1)];
-        const next = points[Math.min(total - 1, i + 1)];
-        const p = [cur.x, cur.y, cur.z];
-        const tangent = vec3Normalize([next.x - prev.x, next.y - prev.y, next.z - prev.z]);
-        let toEye = vec3Normalize([eye[0] - p[0], eye[1] - p[1], eye[2] - p[2]]);
-        let side = vec3Cross(toEye, tangent);
-        let sideLen = vec3Length(side);
-        if(sideLen < 1e-5){
-          side = vec3Cross([0,1,0], tangent);
-          sideLen = vec3Length(side);
-        }
-        if(sideLen < 1e-5){
-          side = [1,0,0];
-          sideLen = 1;
-        }
-        const s = halfW / sideLen;
-        const off = [side[0] * s, side[1] * s, side[2] * s];
-        const t = (total <= 1) ? 0 : (i / (total - 1));
-        const rgba = (typeof colorFn === "function") ? (colorFn(t, i, total) || [1,1,1,1]) : [1,1,1,1];
-        outPos.push(p[0] - off[0], p[1] - off[1], p[2] - off[2]);
-        outCol.push(rgba[0], rgba[1], rgba[2], rgba[3]);
-        outPos.push(p[0] + off[0], p[1] + off[1], p[2] + off[2]);
-        outCol.push(rgba[0], rgba[1], rgba[2], rgba[3]);
+    function renderWelcomeVehiclePreview(){
+      const {gl,solid,width,height}=gyroGl;
+      gl.clearColor(0,0,0,0);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      const status=document.getElementById("welcomeVehicleModelStatus");
+      const loaded=gyroGl.loadedRocketKey===gyroRocketMeshKey;
+      if(status){
+        status.hidden=loaded;
+        if(!loaded) status.textContent=gyroGl.failedRocketKey===gyroRocketMeshKey?"3D 모델을 불러오지 못했습니다.":"3D 모델 불러오는 중";
       }
-      return {pos:outPos, col:outCol, count:Math.floor(outPos.length / 3)};
-    }
-    function buildGyroTrailArrowGeometry(points, eye, width){
-      const outPos = [];
-      const outCol = [];
-      if(!points || points.length < 7) return {pos:outPos, col:outCol, count:0};
-      const step = Math.max(3,Math.floor(points.length/6));
-      for(let i=(step + 1); i<(points.length - 2); i+=step){
-        const cur = points[i];
-        const prev = points[Math.max(0, i - 2)];
-        const next = points[Math.min(points.length - 1, i + 2)];
-        const p = [cur.x, cur.y, cur.z];
-        const tangent = vec3Normalize([next.x - prev.x, next.y - prev.y, next.z - prev.z]);
-        let toEye = vec3Normalize([eye[0] - p[0], eye[1] - p[1], eye[2] - p[2]]);
-        let side = vec3Cross(toEye, tangent);
-        let sideLen = vec3Length(side);
-        if(sideLen < 1e-5){
-          side = vec3Cross([0,1,0], tangent);
-          sideLen = vec3Length(side);
+      if(!loaded){gyroGl.welcomeCamera=null;return;}
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      const units=GYRO_TRAIL_BASE_METERS_PER_UNIT;
+      const rocketScale=getGyroSceneRocketScale(units);
+      // Home shows the vehicle alone, but already at its rail position so the entry camera is seamless.
+      const launchPadActive=welcomeSimulationMode==="flight" && gyroRocketMeshKey==="araea_i";
+      const position={x:0,y:getGyroSceneLaunchOffset(units)+(launchPadActive?getGyroLaunchPadBaseLift(units):0),z:0};
+      const rotation=launchPadActive
+        ? quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0)) : mat4Identity();
+      const model=mat4Mul(mat4Translate(position.x,position.y,position.z),mat4Mul(rotation,mat4Scale(rocketScale,rocketScale,rocketScale)));
+      const visualCenter=mat4TransformVec4(model,...(solid.rocketVisualCenter||[0,0,0]),1).slice(0,3);
+      const sceneHeight=GYRO_ROCKET_TARGET_LENGTH*rocketScale;
+      // Leave room below the vehicle for the floor instead of centering the body alone.
+      const frameTop=position.y+sceneHeight*.5,frameBottom=-.16*sceneHeight;
+      const camera=getWelcomeVehicleStudioFrame(width/Math.max(1,height),
+        [visualCenter[0],(frameTop+frameBottom)*.5,visualCenter[2]],frameTop-frameBottom,sceneHeight);
+      gyroGl.welcomeCamera=camera;
+      const view=camera.view;
+      const previousProjection=gyroGl.proj;
+      gyroGl.proj=camera.projection;
+      const dark=document.documentElement.getAttribute("data-theme")==="dark";
+      const style={ambient:dark ? .74 : .69,colorLift:dark ? .11 : .075,sheen:dark ? .22 : .18,materialDetail:1,lightDir:[0.58,0.66,-0.48],fogNear:20,fogFar:40};
+      try{
+        const panel={left:0,top:0,width:gyroGl.canvas.clientWidth||width,height:gyroGl.canvas.clientHeight||height};
+        drawWelcomeStudio(camera,mat4Mul(camera.projection,view),camera.eye,panel,panel,units,1);
+        if(solid.rocketStages){
+          for(const stage of Object.values(solid.rocketStages)){
+            drawSolidBatch(stage.posBuf,stage.normBuf,stage.colBuf,stage.count,model,view,style);
+          }
+        }else{
+          drawSolidBatch(solid.rocketPosBuf,solid.rocketNormBuf,solid.rocketColBuf,solid.rocketCount,model,view,style);
         }
-        if(sideLen < 1e-5){
-          side = [1,0,0];
-          sideLen = 1;
-        }
-        const nx = side[0] / sideLen;
-        const ny = side[1] / sideLen;
-        const nz = side[2] / sideLen;
-        const t = i / Math.max(1, points.length - 1);
-        const base = typeof width === "function" ? width(cur) : .003;
-        const tip = [
-          p[0] + (tangent[0] * base * 1.95),
-          p[1] + (tangent[1] * base * 1.95),
-          p[2] + (tangent[2] * base * 1.95)
-        ];
-        const left = [
-          p[0] - (tangent[0] * base * 0.62) + (nx * base),
-          p[1] - (tangent[1] * base * 0.62) + (ny * base),
-          p[2] - (tangent[2] * base * 0.62) + (nz * base)
-        ];
-        const right = [
-          p[0] - (tangent[0] * base * 0.62) - (nx * base),
-          p[1] - (tangent[1] * base * 0.62) - (ny * base),
-          p[2] - (tangent[2] * base * 0.62) - (nz * base)
-        ];
-        outPos.push(
-          tip[0], tip[1], tip[2],
-          left[0], left[1], left[2],
-          right[0], right[1], right[2]
-        );
-        const alpha = 0.2 + (0.25 * t);
-        for(let k=0;k<3;k++){
-          outCol.push(1, 1, 1, alpha);
-        }
+      }finally{
+        gyroGl.proj=previousProjection;
       }
-      return {pos:outPos, col:outCol, count:Math.floor(outPos.length / 3)};
     }
 
     function renderGyroGl(pitchDeg, yawDeg, rollDeg){
@@ -5192,9 +4410,16 @@ function requestMobileMockup3dMesh(){
       syncGyroRocketMesh();
       yawDeg = getGyroDisplayYawDeg(yawDeg);
       resizeGyroGl();
+      if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")){
+        renderWelcomeVehiclePreview();
+        return;
+      }
       const gl = gyroGl.gl;
       const previewMode = getGyroPreviewMode();
       const showWorldDecor = (previewMode === "3d");
+      if(showWorldDecor) ensureGyroTerrain();
+      const terrainVisible = showWorldDecor && isGyroTerrainVisible();
+      syncGyroTerrainCredit(terrainVisible);
       const launchPadActive=gyroRocketMeshKey==="araea_i"&&useGyroLaunchPadScene();
       const onLaunchRail=launchPadActive&&simState.railExitMs==null;
       const separation = Math.max(0, Math.min(1, cameraStageSeparationProgress));
@@ -5256,6 +4481,8 @@ function requestMobileMockup3dMesh(){
       const rocketRotation = quatToMat4(
         primaryUiQuat || getGyroRocketModelQuat()
       );
+      const recoveryFrame = getGyroRecoveryFrame(rocketRenderPos, primaryUiQuat || getGyroRocketModelQuat(), gyroSceneView.metersPerUnit);
+      syncGyroRecoveryNote(showWorldDecor && !!recoveryFrame);
       const secondStageRotation = quatToMat4(
         secondaryUiQuat || primaryUiQuat || getGyroRocketModelQuat()
       );
@@ -5307,6 +4534,11 @@ function requestMobileMockup3dMesh(){
             z:onLaunchRail ? rocketRenderPos.z : rocketLookTarget.z
           }
         : {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.46, z:0};
+      if(recoveryFrame && showWorldDecor && !inCameraPreview){
+        const [x,y,z] = recoveryFrame.framing.offsetM.map((value)=>value / recoveryFrame.units);
+        lookTargetSource = {x:lookTargetSource.x + x, y:lookTargetSource.y + y, z:lookTargetSource.z + z};
+      }
+      const vehicleLookTarget = lookTargetSource;
       const rocketLength = GYRO_ROCKET_TARGET_LENGTH * rocketDisplayScale;
       const compactScene = !inCameraPreview && gyroGl.canvas.clientHeight < 320;
       gyroGl.proj[9] = compactScene&&gyroGl.projectionMode!=="orthographic" ? -0.14 : 0;
@@ -5341,15 +4573,14 @@ function requestMobileMockup3dMesh(){
       };
       if(showWorldDecor){
         renderStyle.ambient = darkTheme ? 0.74 : 0.69;
-        renderStyle.lightDir = [-0.58,0.66,0.48];
+        renderStyle.lightDir = [0.58,0.66,-0.48];
         renderStyle.colorLift = darkTheme ? 0.11 : 0.075;
         renderStyle.sheen = darkTheme ? 0.22 : 0.18;
         renderStyle.materialDetail = 1;
-        const terrainReady = gyroTerrainState.status === "ready" && gyroGl.terrain && gyroGl.terrain.count > 0;
         renderStyle.fogColor = environmentPalette.horizon;
         renderStyle.clear = [...renderStyle.fogColor, 1];
-        renderStyle.fogNear = terrainReady ? 42 : 5;
-        renderStyle.fogFar = terrainReady ? 220 : 28;
+        renderStyle.fogNear = terrainVisible ? 42 : 5;
+        renderStyle.fogFar = terrainVisible ? 220 : 28;
       }
       if(inCameraPreview){
         renderStyle.clear = [0.01,0.018,0.03,0.03];
@@ -5363,15 +4594,15 @@ function requestMobileMockup3dMesh(){
       const manualZoomActive = Date.now() < Number(gyroCameraState.manualZoomUntilMs || 0);
       if((!inExpanded || gyroSceneView.userAdjusted) && gyroSceneView.autoFrame && !manualZoomActive){
         const panDamp = showWorldDecor ? 0.88 : 0.82;
-        const terrainOverviewActive = showWorldDecor &&
-          gyroTerrainState.status === "ready" &&
-          (!gyroPathState.points || gyroPathState.points.length === 0);
-        const vehicleDistance = rocketLength * (compactScene ? 1.6 : 2.8) /
+        const viewHeight = Math.max(rocketLength * (compactScene ? 1.6 : 2.8),
+          recoveryFrame ? recoveryFrame.framing.extentM / recoveryFrame.units * (compactScene ? 1.2 : 1.45) : 0) *
+          (showWorldDecor && !inCameraPreview ? getGyroSteepViewFactor(getGyroCameraPitchDeg(), rocketRenderPos.y * getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit)) : 1);
+        const vehicleDistance = viewHeight /
           (2 * Math.tan((showWorldDecor ? GYRO_SCENE_FOV_DEG : GYRO_FOV_DEG) * DEG_TO_RAD * 0.5) * Math.min(1, gyroGl.width / gyroGl.height));
         const autoDistance = inCameraPreview
           ? ((showWorldDecor ? 1.2 : GYRO_CAMERA_PREVIEW_DISTANCE) - (0.18 * cameraFocusEase))
           : (showWorldDecor
-              ? (gyroSceneView.mode === "flight" ? sceneFrame.distance : (terrainOverviewActive ? GYRO_TERRAIN_DEFAULT_CAMERA_DISTANCE : vehicleDistance))
+              ? (gyroSceneView.mode === "flight" ? sceneFrame.distance : vehicleDistance)
               : (GYRO_CAMERA_DEFAULT.distance + 0.34));
         const distanceEase = showWorldDecor ? 0.1 : 0.16;
         if(gyroSceneView.mode !== "free"){
@@ -5412,6 +4643,11 @@ function requestMobileMockup3dMesh(){
         gyroCameraState.targetZ + (basis.orbitDir[2] * eyeDistance)
       ];
       let center = [gyroCameraState.targetX, gyroCameraState.targetY, gyroCameraState.targetZ];
+      if(showWorldDecor && !inCameraPreview){
+        eye=groundGyroSceneEye(eye,center,terrainVisible ? getGyroTerrainEyeFloor(eye,gyroSceneView.metersPerUnit) : getGyroSceneCameraFloor(),getGyroCameraMinDistance());
+        ({eye,center}=applyGyroFocusBlend({eye,center},vehicleLookTarget,getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit)));
+      }
+      if(terrainVisible) eye=liftGyroEyeAboveTerrain(eye,gyroSceneView.metersPerUnit);
       let view = mat4LookAt(eye, center, [0,1,0]);
       let viewProj = mat4Mul(gyroGl.proj, view);
       const stage1FocusSamples = stages && stages.stage1 && stages.stage1.focusSamples;
@@ -5457,220 +4693,186 @@ function requestMobileMockup3dMesh(){
           viewProj = mat4Mul(gyroGl.proj, view);
         }
       }
-      const rocketClip = mat4TransformVec4(
-        viewProj,
-        rocketRenderPos.x,
-        rocketRenderPos.y,
-        rocketRenderPos.z,
-        1
-      );
-      const clipW = rocketClip[3];
-      if(isFinite(clipW) && Math.abs(clipW) > 1e-5){
-        const invW = 1 / clipW;
-        const ndcX = rocketClip[0] * invW;
-        const ndcY = rocketClip[1] * invW;
-        gyroCameraState.previewRocketX = clampLocal((ndcX * 0.5) + 0.5, -0.5, 1.5);
-        gyroCameraState.previewRocketY = clampLocal(0.5 - (ndcY * 0.5), -0.5, 1.5);
-        gyroCameraState.previewRocketValid = true;
-      }else{
-        gyroCameraState.previewRocketValid = false;
-      }
-
-      gl.clearColor(renderStyle.clear[0], renderStyle.clear[1], renderStyle.clear[2], renderStyle.clear[3]);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.LEQUAL);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-      if(showWorldDecor){
-        drawGyroSceneEnvironment(true, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
-        const terrainReady = gyroTerrainState.status === "ready" &&
-          gyroGl.terrain && gyroGl.terrain.count > 0;
-        if(terrainReady){
-          const terrainScaleXZ = 1 / Math.max(0.1, gyroPathState.renderScaleXZ);
-          const terrainScaleY = GYRO_TERRAIN_EXAGGERATION /
-            Math.max(0.1, gyroPathState.renderScaleXZ * GYRO_TERRAIN_VERTICAL_COMPRESSION);
-          const terrainModel = mat4Mul(
-            mat4Translate(0, 0, 0),
-            mat4Scale(terrainScaleXZ, terrainScaleY, terrainScaleXZ)
-          );
-          drawGyroTerrain(
-            terrainModel,
-            view,
-            renderStyle,
-            [terrainScaleXZ, terrainScaleY, terrainScaleXZ]
-          );
-          if(gyroGl.terrain.buildingCount > 0){
-            const buildingStyle = Object.assign({}, renderStyle, {
-              ambient:0.34,
-              colorLift:0,
-              materialDetail:0,
-              lightDir:[-0.58,0.66,0.48],
-              fogNear:320,
-              fogFar:1400
-            });
-            drawSolidBatch(
-              gyroGl.terrain.buildingPosBuf,
-              gyroGl.terrain.buildingNormBuf,
-              gyroGl.terrain.buildingColBuf,
-              gyroGl.terrain.buildingCount,
-              terrainModel,
-              view,
-              buildingStyle
-            );
-          }
-        }else{
-          drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
+      const welcomeEntry=separation<=0.001 ? welcomeVehicleTransition : null;
+      const entryProgress=welcomeEntry
+        ? clampLocal((performance.now()-welcomeEntry.startedAt)/welcomeEntry.duration,0,1) : 1;
+      // The home studio dissolves into the world while the vehicle itself stays fully lit.
+      const entryReveal=smoothGyroStep(0,.9,entryProgress);
+      const normalProjection=gyroGl.proj;
+      gyroSceneView.lensFovDeg=0;
+      if(showWorldDecor && !inCameraPreview){
+        const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),altM=rocketRenderPos.y*units,heightAt=terrainVisible?gyroTerrainState.mesh.heightAt:null;
+        if(!welcomeEntry) stepGyroAutoView(altM,altM-(heightAt?heightAt(-rocketRenderPos.x*units,rocketRenderPos.z*units):0),recoveryFrame ? getGyroRecoveryTimes() : null);
+        const stand=stepGyroGroundView({east:-rocketRenderPos.x*units,north:rocketRenderPos.z*units,altM},
+          [center[0]-eye[0],eye[2]-center[2]],heightAt,gyroSceneView.mode==="vehicle" && !welcomeEntry);
+        if(stand){
+          const extent=Math.max(rocketLength,recoveryFrame ? recoveryFrame.framing.extentM/units : 0);
+          const body=recoveryFrame ? {center:recoveryFrame.pose.aft.center.map(value=>value/units),quaternion:recoveryFrame.pose.aft.quaternion}
+            : {center:[rocketRenderPos.x,rocketRenderPos.y,rocketRenderPos.z],quaternion:primaryUiQuat || getGyroRocketModelQuat()};
+          const camera=stand.onboard ? getGyroOnboardCamera(stand.onboard,body,recoveryFrame ? getGyroRecoveryTimes() : null,units,gyroGl.width/gyroGl.height,gyroGl.far)
+            : getGyroGroundCamera(stand,vehicleLookTarget,units,extent,!!recoveryFrame,gyroGl.width/gyroGl.height,gyroGl.near,gyroGl.far);
+          eye=terrainVisible ? liftGyroEyeAboveTerrain(camera.eye,units) : camera.eye;
+          // An onboard camera keeps its direction when the ground lifts it; the one on the ground keeps its target.
+          center=stand.onboard ? camera.center.map((value,i)=>value+eye[i]-camera.eye[i]) : camera.center;
+          view=mat4LookAt(eye,center,camera.up || [0,1,0]);gyroSceneView.lensFovDeg=camera.fovDeg;
+          gyroGl.proj=camera.projection;gyroGl.proj[9]=normalProjection[9];
+          viewProj=mat4Mul(gyroGl.proj,view);
         }
+      }else syncGyroGroundVeil(0);
+      if(welcomeEntry && entryProgress<1){
+        const camera=getWelcomeVehicleEntryCamera(welcomeEntry.camera,eye,center,normalProjection,
+          welcomeEntry.from,gyroGl.canvas.getBoundingClientRect(),entryProgress);
+        ({eye,center,view}=camera);
+        gyroGl.proj=camera.projection;
+        viewProj=mat4Mul(gyroGl.proj,view);
       }
+      try{
+        const rocketClip = mat4TransformVec4(
+          viewProj,
+          rocketRenderPos.x,
+          rocketRenderPos.y,
+          rocketRenderPos.z,
+          1
+        );
+        const clipW = rocketClip[3];
+        if(isFinite(clipW) && Math.abs(clipW) > 1e-5){
+          const invW = 1 / clipW;
+          const ndcX = rocketClip[0] * invW;
+          const ndcY = rocketClip[1] * invW;
+          gyroCameraState.previewRocketX = clampLocal((ndcX * 0.5) + 0.5, -0.5, 1.5);
+          gyroCameraState.previewRocketY = clampLocal(0.5 - (ndcY * 0.5), -0.5, 1.5);
+          gyroCameraState.previewRocketValid = true;
+        }else{
+          gyroCameraState.previewRocketValid = false;
+        }
 
-      if(!inCameraPreview && !showWorldDecor){
-        const axisModel = mat4Identity();
-        const axisMvp = mat4Mul(viewProj, axisModel);
-        bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
-        gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(axisMvp));
-        gl.drawArrays(gl.LINES, gyroGl.sections.axisStart, gyroGl.sections.axisCount);
-      }
-
-      const trailWidth=pixels=>point=>getGyroSceneStrokeHalfWidth(point,view,gyroGl.canvas.clientHeight || gyroGl.height,pixels,gyroGl.orthographicSpan);
-      if(showWorldDecor && pathRender.trailWorldPoints && pathRender.trailWorldPoints.length >= 2){
-        const trailMvp = viewProj;
-        const trailPts = pathRender.trailWorldPoints;
-        const phaseColors=getGyroSceneTrailColors(trailPts,gyroPathState.renderScaleY,1),trailColor=(t,index,alpha)=>[...(phaseColors[index]||phaseColors.at(-1)),alpha];
-        const drawTrailPrimitive = (geom, mode, additive)=>{
-          const needMin = (mode === gl.TRIANGLES) ? 3 : 4;
-          if(!geom || geom.count < needMin) return;
-          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.trailPosBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geom.pos), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.trailColBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geom.col), gl.DYNAMIC_DRAW);
-          gl.blendFunc(gl.SRC_ALPHA, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
-          drawLineBatch(
-            gyroGl.line.trailPosBuf,
-            gyroGl.line.trailColBuf,
-            mode,
-            geom.count,
-            trailMvp
-          );
-        };
-        gl.disable(gl.DEPTH_TEST);
-        const glowGeom = buildGyroTrailRibbonGeometry(trailPts,eye,trailWidth(2.7),(t,i)=>trailColor(t,i,.04+.07*t));
-        const coreGeom = buildGyroTrailRibbonGeometry(trailPts,eye,trailWidth(1.3),(t,i)=>trailColor(t,i,.58+.22*t));
-        drawTrailPrimitive(glowGeom,gl.TRIANGLE_STRIP,false);
-        drawTrailPrimitive(coreGeom,gl.TRIANGLE_STRIP,false);
-        const arrowGeom=buildGyroTrailArrowGeometry(trailPts,eye,trailWidth(1.8));
-        drawTrailPrimitive(arrowGeom, gl.TRIANGLES, false);
+        gl.clearColor(renderStyle.clear[0], renderStyle.clear[1], renderStyle.clear[2], renderStyle.clear[3]);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      }
 
-      if(
-        showWorldDecor &&
-        secondStagePathRender &&
-        secondStagePathRender.trailWorldPoints &&
-        secondStagePathRender.trailWorldPoints.length >= 2
-      ){
-        const separationMs = Number(gyroStagePathStates[2].separationMs) || 0;
-        let trailPts = secondStagePathRender.trailWorldPoints;
-        if(separationMs > 0){
-          const firstAfterSeparation = trailPts.findIndex(
-            (point)=>Number(point.ms) >= separationMs
-          );
-          if(firstAfterSeparation > 0){
-            trailPts = trailPts.slice(firstAfterSeparation - 1);
-          }else if(firstAfterSeparation < 0){
+        if(showWorldDecor){
+          drawGyroSceneEnvironment(true, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
+          if(terrainVisible){
+            if(getGyroTerrainReveal()<1){
+              gl.depthMask(false);
+              drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
+              gl.depthMask(true);
+            }
+            drawGyroTerrain(viewProj,eye,renderStyle,gyroSceneView.metersPerUnit);
+            // While entering from home, the home floor itself becomes this grid.
+            if(gyroSceneView.grid && entryReveal>=1){
+              // The grid shares the level site plane; a depth test there would cut it into fragments.
+              gl.disable(gl.DEPTH_TEST);
+              drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view, getGyroTerrainReveal());
+              gl.enable(gl.DEPTH_TEST);
+            }
+            drawGyroLandingMarker(viewProj,view,eye,gyroSceneView.metersPerUnit,true,rocketRenderPos);
+            // The path direction is relative in live flight, so terrain must never hide the vehicle.
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+          }else{
+            drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
+            drawGyroLandingMarker(viewProj,view,eye,gyroSceneView.metersPerUnit,false,rocketRenderPos);
+          }
+        }
+
+        if(!inCameraPreview && !showWorldDecor){
+          const axisModel = mat4Identity();
+          const axisMvp = mat4Mul(viewProj, axisModel);
+          bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
+          gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(axisMvp));
+          gl.drawArrays(gl.LINES, gyroGl.sections.axisStart, gyroGl.sections.axisCount);
+        }
+
+        if(showWorldDecor) drawGyroTrail(pathRender.trailWorldPoints,1,view,viewProj,eye,gyroPathState.renderScaleY,recoveryFrame ? recoveryFrame.framing.extentM : 0);
+        if(showWorldDecor && secondStagePathRender){
+          const separationMs = Number(gyroStagePathStates[2].separationMs) || 0;
+          let trailPts = secondStagePathRender.trailWorldPoints || [];
+          if(separationMs > 0){
+            const firstAfterSeparation = trailPts.findIndex((point)=>Number(point.ms) >= separationMs);
             // Do not repaint the shared pre-separation ascent as a second,
             // independent trail while waiting for the first STAGE 2 sample.
-            trailPts = trailPts.slice(-1);
+            if(firstAfterSeparation !== 0) trailPts = trailPts.slice(firstAfterSeparation > 0 ? firstAfterSeparation - 1 : -1);
           }
+          drawGyroTrail(trailPts,2,view,viewProj,eye,gyroPathState.renderScaleY);
         }
-        const phaseColors=getGyroSceneTrailColors(trailPts,gyroPathState.renderScaleY,2),trailColor=(t,index,alpha)=>[...(phaseColors[index]||phaseColors.at(-1)||[.43,.66,.73]),alpha];
-        const drawSecondStageTrail = (geometry, mode, additive)=>{
-          const minimum = mode === gl.TRIANGLES ? 3 : 4;
-          if(!geometry || geometry.count < minimum) return;
-          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.trailPosBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geometry.pos), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.trailColBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geometry.col), gl.DYNAMIC_DRAW);
-          gl.blendFunc(gl.SRC_ALPHA, additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+
+        if(showWorldDecor && gyroSceneView.grid){
+          const {x, y, z} = rocketRenderPos;
+          const markerPos = [
+            x,y,z, x,0.018,z,
+            x-0.06,0.018,z, x+0.06,0.018,z,
+            x,0.018,z-0.06, x,0.018,z+0.06
+          ];
+          const markerCol = [];
+          for(let i=0;i<markerPos.length/3;i++) markerCol.push(0.38,0.65,0.74,0.28);
+          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingPosBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerPos), gl.DYNAMIC_DRAW);
+          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingColBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerCol), gl.DYNAMIC_DRAW);
           drawLineBatch(
-            gyroGl.line.trailPosBuf,
-            gyroGl.line.trailColBuf,
-            mode,
-            geometry.count,
+            gyroGl.line.headingPosBuf,
+            gyroGl.line.headingColBuf,
+            gl.LINES,
+            markerPos.length / 3,
             viewProj
           );
+        }
+
+        const drawStage = (stage, model, style)=>{
+          if(!stage || !stage.count) return;
+          drawSolidBatch(stage.posBuf, stage.normBuf, stage.colBuf, stage.count, model, view, style);
         };
-        gl.disable(gl.DEPTH_TEST);
-        drawSecondStageTrail(buildGyroTrailRibbonGeometry(trailPts,eye,trailWidth(2.7),(t,i)=>trailColor(t,i,.04+.07*t)),gl.TRIANGLE_STRIP,false);
-        drawSecondStageTrail(buildGyroTrailRibbonGeometry(trailPts,eye,trailWidth(1.3),(t,i)=>trailColor(t,i,.58+.22*t)),gl.TRIANGLE_STRIP,false);
-        gl.enable(gl.DEPTH_TEST);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      }
-
-      if(showWorldDecor && gyroSceneView.grid){
-        const {x, y, z} = rocketRenderPos;
-        const markerPos = [
-          x,y,z, x,0.018,z,
-          x-0.06,0.018,z, x+0.06,0.018,z,
-          x,0.018,z-0.06, x,0.018,z+0.06
-        ];
-        const markerCol = [];
-        for(let i=0;i<markerPos.length/3;i++) markerCol.push(0.38,0.65,0.74,0.28);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingPosBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerPos), gl.DYNAMIC_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingColBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerCol), gl.DYNAMIC_DRAW);
-        drawLineBatch(
-          gyroGl.line.headingPosBuf,
-          gyroGl.line.headingColBuf,
-          gl.LINES,
-          markerPos.length / 3,
-          viewProj
-        );
-      }
-
-      const drawStage = (stage, model, style)=>{
-        if(!stage || !stage.count) return;
-        drawSolidBatch(stage.posBuf, stage.normBuf, stage.colBuf, stage.count, model, view, style);
-      };
-      if(launchPadActive)drawGyroLaunchPad(view,renderStyle,rocketRenderPos,rocketRotation);
-      if(stages){
-        if(separation > 0.001){
-          const moveEase = 1 - Math.pow(1 - separation, 3);
-          drawStage(stages.stage1, rocketModel, renderStyle);
-          const secondStageModel = mat4Mul(
-            mat4Translate(
-              secondStageRenderPos.x,
-              secondStageRenderPos.y,
-              secondStageRenderPos.z
-            ),
-            mat4Mul(
-              secondStageRotation,
+        if(entryReveal<1){
+          drawWelcomeStudio(welcomeEntry.camera,viewProj,eye,welcomeEntry.from,gyroGl.canvas.getBoundingClientRect(),
+            getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),1-entryReveal,
+            terrainVisible && gyroSceneView.grid ? getGyroTerrainReveal() : 0);
+        }else if(launchPadActive)drawGyroLaunchPad(view,renderStyle,rocketRenderPos,rocketRotation,gyroSceneView.metersPerUnit,recoveryFrame);
+        if(recoveryFrame){
+          drawGyroRecovery(recoveryFrame,rocketDisplayScale,view,viewProj,eye,renderStyle);
+        }else if(stages){
+          if(separation > 0.001){
+            const moveEase = 1 - Math.pow(1 - separation, 3);
+            drawStage(stages.stage1, rocketModel, renderStyle);
+            const secondStageModel = mat4Mul(
+              mat4Translate(
+                secondStageRenderPos.x,
+                secondStageRenderPos.y,
+                secondStageRenderPos.z
+              ),
               mat4Mul(
-                mat4Translate(0, moveEase * 0.22, 0),
-                mat4Scale(
-                  rocketDisplayScale,
-                  rocketDisplayScale,
-                  rocketDisplayScale
+                secondStageRotation,
+                mat4Mul(
+                  mat4Translate(0, moveEase * 0.22, 0),
+                  mat4Scale(
+                    rocketDisplayScale,
+                    rocketDisplayScale,
+                    rocketDisplayScale
+                  )
                 )
               )
-            )
-          );
-          drawStage(stages.stage2, secondStageModel, renderStyle);
+            );
+            drawStage(stages.stage2, secondStageModel, renderStyle);
+          }else{
+            drawStage(stages.stage1, rocketModel, renderStyle);
+            drawStage(stages.stage2, rocketModel, renderStyle);
+          }
         }else{
-          drawStage(stages.stage1, rocketModel, renderStyle);
-          drawStage(stages.stage2, rocketModel, renderStyle);
+          drawSolidBatch(gyroGl.solid.rocketPosBuf, gyroGl.solid.rocketNormBuf, gyroGl.solid.rocketColBuf, gyroGl.solid.rocketCount, rocketModel, view, renderStyle);
         }
-      }else{
-        drawSolidBatch(gyroGl.solid.rocketPosBuf, gyroGl.solid.rocketNormBuf, gyroGl.solid.rocketColBuf, gyroGl.solid.rocketCount, rocketModel, view, renderStyle);
-      }
 
-      if(!inCameraPreview && !showWorldDecor){
-        bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
-        gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(mat4Mul(viewProj, rocketModel)));
-        gl.drawArrays(gl.LINES, gyroGl.sections.bodyStart, gyroGl.sections.bodyCount);
+        // Blend the pad in after the vehicle so an unrevealed pad cannot mask it.
+        if(entryReveal<1 && launchPadActive)drawGyroLaunchPad(view,{...renderStyle,opacity:entryReveal},rocketRenderPos,rocketRotation);
+
+        if(!inCameraPreview && !showWorldDecor){
+          bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
+          gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(mat4Mul(viewProj, rocketModel)));
+          gl.drawArrays(gl.LINES, gyroGl.sections.bodyStart, gyroGl.sections.bodyCount);
+        }
+      }finally{
+        gyroGl.proj=normalProjection;
       }
     }
 
@@ -5766,12 +4968,12 @@ function requestMobileMockup3dMesh(){
       if(isFinite(rateY)) liveGyroLastRateY = rateY;
       if(!gyroGl) return;
       if(liveGyroRenderRaf) return;
-      const draw=()=>{
+      const draw=time=>{
         liveGyroRenderRaf = 0;
         if(!gyroGl||document.hidden) return;
         const nowUi = Date.now();
         const displayPitchDeg = getGyroDisplayPitchDeg();
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
@@ -6049,6 +5251,7 @@ function requestMobileMockup3dMesh(){
         railExitMs:null,
         railExitSpeedMps:null,
         lastGeo:null,
+        groundTrack:[],
         physicsLastMs:0,
         posE:0,
         posN:0,
@@ -6064,7 +5267,9 @@ function requestMobileMockup3dMesh(){
         yawDeg:34,
         apogeeMs:null,
         drogueDeployed:false,
+        drogueDeployedMs:null,
         mainDeployed:false,
+        mainDeployedMs:null,
         landed:false,
         landedMs:null,
         gpsNextMs:0,
@@ -6130,7 +5335,20 @@ function requestMobileMockup3dMesh(){
     let lastMissionStandbyAckKey = "";
     let gpsFixAlarmState = null;
     const STATUS_MAP_DEFAULT = Object.freeze({lat:34.96601, lon:127.83238, zoom:12});
+    const SIM_LAUNCH_SITES = Object.freeze({
+      korea: Object.freeze({lat:STATUS_MAP_DEFAULT.lat, lon:STATUS_MAP_DEFAULT.lon, zoom:STATUS_MAP_DEFAULT.zoom, altM:55}),
+      // IREC launch area at Spaceport Midland, near Saragosa, Texas (ESRA spectator page: 31°02'59.3"N 103°32'50.3"W).
+      // Ground elevation comes from the same terrain tiles as the 3D ground.
+      irec: Object.freeze({lat:31.04981, lon:-103.54731, zoom:12, altM:894})
+    });
+    // Where the simulator launches: korea or irec.
+    const SIM_LAUNCH_SITE = SIM_LAUNCH_SITES.korea;
     const STATUS_MAP_KR_BOUNDS = Object.freeze({south:33.0, west:124.5, north:38.9, east:131.9});
+    // Places the map may show: Korea, and west Texas with southern New Mexico for IREC.
+    const STATUS_MAP_REGIONS = Object.freeze([
+      STATUS_MAP_KR_BOUNDS,
+      Object.freeze({south:29.0, west:-108.0, north:34.0, east:-100.5})
+    ]);
     const STATUS_MAP_TILE_SOURCES = Object.freeze([
       Object.freeze({
         id: "osm",
@@ -6740,10 +5958,17 @@ function requestMobileMockup3dMesh(){
         // Ignore splash preload errors and continue boot.
       }finally{
         if(preloadTimeout !== null) clearTimeout(preloadTimeout);
-        splash.classList.add("hide");
         app.classList.add("ready");
-        setTimeout(()=>{ try{ splash.remove(); }catch(e){} }, 350);
       }
+    }
+
+    async function finishSplashIntro(){
+      const splash = document.getElementById("splash");
+      if(!splash) return;
+      // Let initialization run behind the intro and reveal the finished home screen.
+      await window.__flashBoot?.introReady;
+      splash.classList.add("hide");
+      setTimeout(()=>splash.remove(), 350);
     }
 
     // =====================
@@ -7361,12 +6586,12 @@ function requestMobileMockup3dMesh(){
         return true;
       }
       if(!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"){
-        showToast("이 환경에서는 웹캠을 사용할 수 없습니다.", "warn");
+        showToast("카메라를 사용할 수 없습니다\n이 기기나 브라우저가 카메라를 지원하지 않습니다.", "warn");
         setWebcamStatus("웹캠 API를 사용할 수 없음", false);
         return false;
       }
       if(window.isSecureContext === false){
-        showToast("웹캠은 HTTPS, localhost, 앱 환경에서만 사용할 수 있습니다.", "warn");
+        showToast("이 주소에서는 카메라를 사용할 수 없습니다\nHTTPS 주소나 앱으로 접속하세요.", "warn");
         setWebcamStatus("보안 컨텍스트 필요", false);
         return false;
       }
@@ -7401,7 +6626,7 @@ function requestMobileMockup3dMesh(){
         selectedWebcamDeviceId = String((activeSettings && activeSettings.deviceId) || requestedDeviceId || "");
         setWebcamStatus("웹캠 연결됨", true);
         refreshWebcamDeviceOptions();
-        showToast("웹캠이 켜졌습니다.", "success");
+        showToast("카메라를 켰습니다", "success");
         return true;
       }catch(err){
         if(requestGeneration !== webcamRequestGeneration) return false;
@@ -7409,7 +6634,7 @@ function requestMobileMockup3dMesh(){
         const name = err && err.name ? String(err.name) : "";
         const denied = name === "NotAllowedError" || name === "SecurityError";
         setWebcamStatus(denied ? t("cameraPermissionTitle") : "웹캠 연결 실패", false, denied ? "permission" : "error");
-        showToast(denied ? "카메라 권한이 필요합니다." : "웹캠을 열 수 없습니다.", "warn");
+        showToast(denied ? "카메라 권한이 없습니다\n브라우저 설정에서 카메라 사용을 허용하세요." : "카메라를 켜지 못했습니다\n다른 프로그램이 카메라를 쓰고 있는지 확인하세요.", "warn");
         return false;
       }
     }
@@ -8038,7 +7263,6 @@ function requestMobileMockup3dMesh(){
 
     function setCameraStageSeparating(active){
       if(el.cameraHudAttitudeGroup) el.cameraHudAttitudeGroup.classList.toggle("is-stage-separating", !!active);
-      if(el.cameraHudFlightGauges) el.cameraHudFlightGauges.classList.toggle("is-stage-separating", !!active);
     }
 
     function getMissionAlarmEvents(data){
@@ -8212,7 +7436,7 @@ function requestMobileMockup3dMesh(){
         return;
       }
       if(cameraStageSeparationTriggerAt > Date.now() || cameraStageSeparationManualAt > 0){
-        showToast("단 분리 카운트다운 진행 중", "info", {key:"camera-stage-separation-preview"});
+        showToast("이미 단 분리 미리보기가 진행 중입니다", "info", {key:"camera-stage-separation-preview"});
         return;
       }
       if(cameraStageSeparationCountdownTimer){
@@ -8221,7 +7445,7 @@ function requestMobileMockup3dMesh(){
       }
       cameraStageSeparationCountdownUntil = Date.now() + 10000;
       cameraStageSeparationTriggerAt = cameraStageSeparationCountdownUntil + 5000;
-      showToast("단 분리 테스트 T-10 시작", "info", {key:"camera-stage-separation-preview"});
+      showToast("10초 뒤 단 분리를 미리 보여줍니다\n실제 기체는 움직이지 않습니다.", "info", {key:"camera-stage-separation-preview"});
 
       const tick = ()=>{
         if(!document.body.classList.contains("camera-view-active")){
@@ -8236,7 +7460,7 @@ function requestMobileMockup3dMesh(){
           cameraStageSeparationTriggerAt = 0;
           cameraStageSeparationCountdownTimer = 0;
           triggerCameraStageSeparationPreview();
-          showToast("단 분리 프리뷰", "info", {key:"camera-stage-separation-preview"});
+          showToast("단 분리 미리보기입니다", "info", {key:"camera-stage-separation-preview"});
           return;
         }
         if(remainMs > 0){
@@ -8244,15 +7468,11 @@ function requestMobileMockup3dMesh(){
           const instrumentsReady = remainMs <= 3000;
           if(el.cameraHudTimerTag) el.cameraHudTimerTag.textContent = "T-";
           if(el.cameraHudCountdown) el.cameraHudCountdown.textContent = "00:" + String(remainSec).padStart(2, "0");
-          if(el.cameraSequenceDock) el.cameraSequenceDock.classList.remove("is-tplus");
-          if(el.cameraHudFlightGauges) el.cameraHudFlightGauges.classList.toggle("hidden", !instrumentsReady);
           if(el.cameraHudAttitudeGroup) el.cameraHudAttitudeGroup.classList.toggle("hidden", !instrumentsReady);
         }else{
           const elapsedSec = Math.min(5, Math.floor((now - cameraStageSeparationCountdownUntil) / 1000));
           if(el.cameraHudTimerTag) el.cameraHudTimerTag.textContent = "T+";
           if(el.cameraHudCountdown) el.cameraHudCountdown.textContent = "00:" + String(elapsedSec).padStart(2, "0");
-          if(el.cameraSequenceDock) el.cameraSequenceDock.classList.add("is-tplus");
-          if(el.cameraHudFlightGauges) el.cameraHudFlightGauges.classList.remove("hidden");
           if(el.cameraHudAttitudeGroup) el.cameraHudAttitudeGroup.classList.remove("hidden");
         }
         cameraStageSeparationCountdownTimer = setTimeout(tick, 100);
@@ -8268,6 +7488,18 @@ function requestMobileMockup3dMesh(){
       cameraEventStateUntil = Date.now() + 2200;
     }
 
+    const CAMERA_STATUS_STATE_KEYS = Object.freeze({
+      "PRE FLIGHT":"statusBarPreFlight", STANDBY:"statusBarStandby", READY:"statusBarStandby",
+      COUNTDOWN:"statusBarCountdown", "POWERED FLIGHT":"statusBarPowered", COASTING:"statusBarCoasting",
+      DESCENT:"statusBarDescent", LANDED:"statusBarLanded", "SEQUENCE END":"statusBarSequenceEnd",
+      IGNITION:"statusBarIgnition", "NOT ARMED":"statusBarNoIgniter", LOCKOUT:"statusBarLockout",
+      PARACHUTE:"statusBarParachute", DISCONNECTED:"statusBarOffline"
+    });
+    function cameraStatusStateText(value){
+      const text = String(value || "--").replace(/_/g, " ").trim().toUpperCase();
+      return CAMERA_STATUS_STATE_KEYS[text] ? t(CAMERA_STATUS_STATE_KEYS[text]) : text;
+    }
+
     function syncCameraStageSystemStatus(stageId, fallbackData, fallbackConnected, fallbackStateText, fallbackStateTone){
       const id = Number(stageId) === 2 ? 2 : 1;
       const stageState = stageTelemetryModeActive ? stageTelemetryStore[id] : null;
@@ -8278,23 +7510,9 @@ function requestMobileMockup3dMesh(){
       const connected = available
         ? !!stageState.connected
         : (!stageTelemetryModeActive ? !!fallbackConnected : false);
-      const statusNode = el.cameraStageStatus;
-      const linkNode = el.cameraStageLink;
-      const stateNode = el.cameraStageState;
-      if(el.cameraStageName) el.cameraStageName.textContent = "STAGE " + id;
-      if(statusNode){
-        statusNode.dataset.stage = String(id);
-        statusNode.classList.toggle("is-online", connected);
-      }
-      if(linkNode) linkNode.textContent = connected ? "ONLINE" : (data ? "STALE" : "OFFLINE");
       const stageStateText = data
         ? String(data.stateText || data.flight_state_text || data.flightStateText || stageTelemetryPhaseLabel(data) || "--")
         : (!stageTelemetryModeActive ? (fallbackStateText || "--") : "--");
-      if(stateNode){
-        stateNode.textContent = stageStateText.replace(/_/g, " ").toUpperCase();
-        stateNode.classList.toggle("is-warn", (fallbackStateTone === "warn") || (!connected && !!data));
-        stateNode.classList.toggle("is-bad", (fallbackStateTone === "bad") || !data);
-      }
 
       const armRaw = data && (data.swOn ?? data.s ?? data.sw);
       const armText = armRaw == null ? "--" : (Number(armRaw) ? "ON" : "OFF");
@@ -8335,14 +7553,51 @@ function requestMobileMockup3dMesh(){
         }
       }
 
-      const setValue = (suffix, value)=>{
+      let batteryV = Number(data && (data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv ?? NaN));
+      let batteryPct = Number(data && (data.bp ?? data.batt_pct ?? data.battery_pct ?? NaN));
+      if(!stageTelemetryModeActive && connected){
+        if(!isFinite(batteryV) && lastBatteryV != null) batteryV = Number(lastBatteryV);
+        if(!isFinite(batteryPct) && lastBatteryPct != null) batteryPct = Number(lastBatteryPct);
+      }
+      const hasVolts = !!data && isFinite(batteryV) && batteryV > 0;
+      const hasPct = !!data && isFinite(batteryPct);
+      const pct = hasPct ? Math.round(Math.max(0, Math.min(100, batteryPct))) : 0;
+      const tempC = data && tempOk && isFinite(tempRaw) ? tempRaw : NaN;
+      const hasRate = connected && isFinite(linkRate);
+
+      const setValue = (suffix, value, tone = "")=>{
         const node = el["cameraStage" + suffix];
-        if(node) node.textContent = value;
+        if(!node) return;
+        if(node.textContent !== value) node.textContent = value;
+        const item = node.closest(".camera-status-item");
+        if(item && item.dataset.tone !== tone) item.dataset.tone = tone;
       };
-      setValue("Arm", armText);
-      setValue("Storage", isFinite(storagePercent) ? storagePercent.toFixed(1) + "%" : "--");
-      setValue("Temp", data && tempOk && isFinite(tempRaw) ? tempRaw.toFixed(1) + "°C" : "--");
-      setValue("Rate", connected && isFinite(linkRate) ? String(Math.max(0, Math.round(linkRate))) : "--");
+      const linkTone = connected ? "" : (data ? "warn" : "bad");
+      setValue("Link", t(connected ? "statusBarReceiving" : (data ? "statusBarStale" : "statusBarNoSignal")), linkTone);
+      setValue("Rate", hasRate ? Math.max(0, Math.round(linkRate)) + " Hz" : "-- Hz", linkTone);
+      const batteryTone = hasPct ? (pct < 20 ? "bad" : (pct < 40 ? "warn" : "")) : "";
+      setValue("BatteryPct", hasPct ? pct + "%" : "--%", batteryTone);
+      setValue("Battery", hasVolts ? batteryV.toFixed(2) + " V" : "-- V", batteryTone);
+      if(el.cameraStageBatteryFill) el.cameraStageBatteryFill.setAttribute("width", (13 * pct / 100).toFixed(1));
+      setValue("Arm", armText, armText === "ON" ? "warn" : "");
+      setValue("State", cameraStatusStateText(stageStateText), !data || fallbackStateTone === "bad" ? "bad" : (fallbackStateTone === "warn" || !connected ? "warn" : ""));
+      setValue("Temp", isFinite(tempC) ? tempC.toFixed(1) + "°C" : "--", tempC >= 75 ? "bad" : (tempC >= 60 ? "warn" : ""));
+      const known = value=>value == null ? null : !!Number(value);
+      const rssi = Number(data && (data.stage_rssi_dbm ?? data.fl_rssi_dbm ?? NaN));
+      const loss = Number(data && (data.stage_loss_permille ?? data.fl_loss_permille ?? NaN));
+      recordStatusTrend({
+        stage:id, connected:!!connected, rate:hasRate ? linkRate : NaN, volts:hasVolts ? batteryV : NaN,
+        pct:hasPct ? Math.max(0, Math.min(100, batteryPct)) : NaN, temp:tempC, storage:storagePercent,
+        arm:armRaw == null ? NaN : (Number(armRaw) ? 1 : 0), storageInfo,
+        flags:{
+          route:!connected ? "" : simEnabled ? "시뮬레이션" : stageTelemetryModeActive ? "A.I LINK" : serialConnected ? "USB" : (wsConnected || connOk) ? "Wi-Fi" : "",
+          rssi:rssi > -126 && rssi < 0 ? rssi : NaN, loss:loss >= 0 ? loss / 10 : NaN,
+          igniter:known(data && (data.ic ?? data.icOn)),
+          safety:data ? known(data.sm ?? (stageTelemetryModeActive ? null : safetyModeEnabled)) : null,
+          lockout:data ? known(data.lko ?? data.lockout ?? data.rf ?? (stageTelemetryModeActive ? null : lockoutLatched)) : null
+        }
+      });
+      setValue("Storage", isFinite(storagePercent) ? storagePercent.toFixed(1) + "%" : "--", storagePercent >= 90 ? "warn" : "");
     }
 
     function syncCameraSystemStatusBar(data, linkOk, stateText, stateTone){
@@ -8374,13 +7629,6 @@ function requestMobileMockup3dMesh(){
         ? !!(connOk || wsConnected || serialConnected)
         : !!data.connected;
       syncCameraSystemStatusBar(data, linkOk, cleanStateText, statusTone);
-      const cameraMissionName = (
-        (el.missionName && el.missionName.value) ||
-        selectedMotorName ||
-        DEFAULT_MISSION_NAME ||
-        "SEQUENCE"
-      ).trim() || "SEQUENCE";
-      setText(el.cameraSequenceMissionName, cameraMissionName);
       
       setText(null, cleanStateText);
       setText(null, cleanStateText);
@@ -8430,12 +7678,8 @@ function requestMobileMockup3dMesh(){
         testTminusInstrumentsReady || sequenceTplusActive || manualSeparationActive;
       setText(el.cameraHudTimerTag, separationCountdownActive ? "T-" : (sequenceTplusActive ? "T+" : (countdownMatch ? countdownMatch[1] : "T-")));
       setText(el.cameraHudCountdown, separationCountdownActive ? separationCountdownText : (separationTestTplusActive ? separationTplusText : compactCountdown));
-      if(el.cameraSequenceDock) el.cameraSequenceDock.classList.toggle("is-tplus", sequenceTplusActive);
       if(el.cameraHudAttitudeGroup){
         el.cameraHudAttitudeGroup.classList.toggle("hidden", !flightInstrumentsVisible);
-      }
-      if(el.cameraHudFlightGauges){
-        el.cameraHudFlightGauges.classList.toggle("hidden", !flightInstrumentsVisible);
       }
       const stage1Telemetry = data.stage1Telemetry || data;
       const altitudeValue = Number(stage1Telemetry.altitudeM);
@@ -8652,6 +7896,7 @@ function requestMobileMockup3dMesh(){
       if(el.missionProfileSelect) el.missionProfileSelect.value = selectedMission;
       const welcomeMissionName = document.getElementById("welcomeMissionName");
       if(welcomeMissionName) welcomeMissionName.textContent = BUILTIN_MISSION_PROFILES[selectedMission].name;
+      if(welcomeSimulationMode) syncWelcomePrimaryAction();
       syncAraeaSimulationAction();
       if(el.pioneerMissionSettings) el.pioneerMissionSettings.hidden = selectedMission !== "pioneer_i";
       if(el.remeetMissionSettings) el.remeetMissionSettings.hidden = selectedMission !== "remeet";
@@ -8891,11 +8136,14 @@ function requestMobileMockup3dMesh(){
         node.setAttribute("aria-hidden", "true");
       }
       if(visible){
-        if(!mountWelcomeConnectionSurface(node)) mountControlCenterSurface(node);
+        const docked = mountWelcomeConnectionSurface(node) || mountControlCenterSurface(node);
+        setSideModal(node, !docked);
       }else{
         releaseControlCenterSurface(node);
         releaseWelcomeConnectionSurface(node);
+        setSideModal(node, false);
       }
+      placeNotificationRail();
     }
     function isDesktopWelcomeLayout(){
       return !isMobileLayout();
@@ -8943,6 +8191,15 @@ function requestMobileMockup3dMesh(){
     }
     function syncWelcomePrimaryAction(busyLabel){
       if(!el.welcomeBoardSearchBtn || !el.welcomeBoardSearchLabel) return;
+      if(welcomeSimulationMode){
+        el.welcomeBoardSearchBtn.classList.toggle("is-ready",true);
+        el.welcomeBoardSearchBtn.setAttribute("data-welcome-action","simulation");
+        el.welcomeBoardSearchLabel.textContent="시작하기";
+        const mission=BUILTIN_MISSION_PROFILES[normalizeSelectedMission(uiSettings?.selectedMission)];
+        const device=welcomeSimulationMode==="daq"?"DAQ":"FC";
+        if(el.welcomeConnectDescription) el.welcomeConnectDescription.textContent=mission.name+" "+device+" (시뮬)에 연결되었습니다.";
+        return;
+      }
       const ready = isWelcomeConnectionReady();
       const fcReady = ready && isWelcomeAvionicsConnected();
       el.welcomeBoardSearchBtn.classList.toggle("is-ready", ready);
@@ -8970,13 +8227,13 @@ function requestMobileMockup3dMesh(){
     }
     function setWelcomeConnectStatus(stage, text){
       if(!el.welcomeConnectScreen) return;
-      const mode = String(stage || "idle");
+      const mode = welcomeSimulationMode ? "connected" : String(stage || "idle");
       el.welcomeConnectScreen.classList.toggle("is-connecting", mode === "connecting" || mode === "searching");
       el.welcomeConnectScreen.classList.toggle("is-connected", mode === "connected");
       const state = el.welcomeConnectScreen.querySelector("[data-welcome-state]");
-      if(state) state.textContent = mode === "connected" ? "ONLINE" : mode === "connecting" || mode === "searching" ? "SEARCHING" : "STANDBY";
+      if(state) state.textContent = welcomeSimulationMode ? "SIMULATION" : mode === "connected" ? "ONLINE" : mode === "connecting" || mode === "searching" ? "SEARCHING" : "STANDBY";
       if(el.welcomeConnectStatus){
-        el.welcomeConnectStatus.textContent = text || (
+        el.welcomeConnectStatus.textContent = welcomeSimulationMode ? "연결 완료" : text || (
           mode === "connected" ? "연결 완료" :
           mode === "connecting" ? "연결 확인중" :
           "지상국 연결 대기"
@@ -8992,6 +8249,8 @@ function requestMobileMockup3dMesh(){
         el.welcomeConnectScreen.setAttribute("aria-hidden", "false");
         document.body.classList.add("welcome-connect-active");
       }else{
+        if(welcomeSimulationMode) setWelcomeSimulationMode(null);
+        setWelcomeSimulationChoicesVisible(false,false);
         if(el.welcomeConnectScreen.dataset.welcomeView!=="flight" || welcomeMissionSettingsState || welcomeReplayPickerState) setWelcomeStartView("flight");
         for(const node of welcomeConnectionSurfaces.keys()) releaseWelcomeConnectionSurface(node);
         el.welcomeConnectScreen.classList.add("hidden");
@@ -9006,6 +8265,11 @@ function requestMobileMockup3dMesh(){
       if(simEnabled || replayUiActive || replaySourceActive){
         setWelcomeConnectVisible(false);
         if(isMobileLayout()) hideDisconnectOverlay();
+        return;
+      }
+      if(welcomeSimulationMode){
+        setWelcomeConnectVisible(true);
+        setWelcomeConnectStatus("connected","연결 완료");
         return;
       }
       if(isMobileLayout()){
@@ -9049,6 +8313,9 @@ function requestMobileMockup3dMesh(){
       welcomeBoardSearchBusy = !!busy;
       const missionButton=document.getElementById("welcomeMissionBtn");
       if(missionButton) missionButton.disabled=welcomeBoardSearchBusy;
+      const simulationButton=document.getElementById("welcomeSimConnectBtn");
+      if(simulationButton) simulationButton.disabled=welcomeBoardSearchBusy;
+      if(welcomeBoardSearchBusy) setWelcomeSimulationChoicesVisible(false,false);
       if(el.welcomeBoardSearchBtn){
         el.welcomeBoardSearchBtn.disabled = welcomeBoardSearchBusy;
         el.welcomeBoardSearchBtn.setAttribute("aria-busy", welcomeBoardSearchBusy ? "true" : "false");
@@ -9067,10 +8334,14 @@ function requestMobileMockup3dMesh(){
       requestAnimationFrame(()=>{
         try{ window.dispatchEvent(new Event("resize")); }catch(_e){}
       });
-      showToast("FLASH7 시작", "success", {key:"welcome-enter"});
+      showToast("FLASH7을 시작했습니다", "success", {key:"welcome-enter"});
       return true;
     }
     async function handleWelcomePrimaryAction(){
+      if(welcomeSimulationMode){
+        enterWelcomeSimulationWithPreview(welcomeSimulationMode);
+        return;
+      }
       if(isWelcomeConnectionReady()){
         if(isWelcomeAvionicsConnected()) enterWelcomeDashboard();
         else openWelcomeFcGuide();
@@ -9096,7 +8367,7 @@ function requestMobileMockup3dMesh(){
           markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", connectedBoardRoleLabel() + " 연결 완료");
           syncWelcomeConnectScreen(true);
-          showToast("FLASH7 보드 연결 감지됨", "success", {key:"welcome-board-search"});
+          showToast("보드를 찾았습니다", "success", {key:"welcome-board-search"});
           return;
         }
         await setConnectTransportMode("wifi", {toast:false});
@@ -9107,7 +8378,7 @@ function requestMobileMockup3dMesh(){
             markWelcomeConnectionReady();
             setWelcomeConnectStatus("connected", "Wi-Fi 연결 완료");
             syncWelcomeConnectScreen(true);
-            showToast("Wi-Fi 연결 감지됨", "success", {key:"welcome-board-search"});
+            showToast("Wi-Fi로 보드를 찾았습니다", "success", {key:"welcome-board-search"});
             return;
           }
         }catch(e){
@@ -9121,7 +8392,7 @@ function requestMobileMockup3dMesh(){
         if(!grantedPorts.length){
           openSerialConnectWizard({requireGround:false});
           setWelcomeConnectStatus("idle", "USB 보드를 선택하세요");
-          showToast("USB 보드를 선택한 뒤 연결을 눌러주세요.", "notice", {key:"welcome-usb-permission"});
+          showToast("연결할 보드를 고르세요\n목록에서 보드를 선택하고 연결을 누르세요.", "notice", {key:"welcome-usb-permission"});
           return;
         }
         for(const port of grantedPorts){
@@ -9140,12 +8411,12 @@ function requestMobileMockup3dMesh(){
           markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", "USB 연결 완료");
           syncWelcomeConnectScreen(true);
-          showToast("USB 시리얼 연결 완료", "success", {key:"welcome-board-search"});
+          showToast("USB로 보드와 연결됐습니다", "success", {key:"welcome-board-search"});
           return;
         }
         openSerialConnectWizard({requireGround:false});
         setWelcomeConnectStatus("idle", "보드를 찾지 못했습니다");
-        showToast("허용된 USB 장치에서 FLASH7 보드를 찾지 못했습니다. 보드를 직접 선택하세요.", "error", {key:"welcome-board-search"});
+        showToast("보드를 찾지 못했습니다\nUSB 케이블을 확인하고 보드를 직접 고르세요.", "error", {key:"welcome-board-search"});
       }finally{
         setWelcomeBoardSearchBusy(false);
       }
@@ -9166,12 +8437,13 @@ function requestMobileMockup3dMesh(){
         resetDaqMockState();
         appendDaqMockLog("DAQ console selected · P&ID mock online", "INFO");
       }
-      showToast(next === "daq" ? "DAQ 시뮬레이션으로 전환했습니다." : "FLIGHT 시뮬레이션으로 전환했습니다.", "info", {key:"simulation-display-mode"});
+      showToast(next === "daq" ? "DAQ 시뮬레이션으로 바꿨습니다" : "비행 시뮬레이션으로 바꿨습니다", "info", {key:"simulation-display-mode"});
     }
     function startWelcomeSimulation(mode){
       const requested = String(mode || (getDisplayOperationModeValue() === "daq" ? "daq" : "flight")).toLowerCase();
       if(requested !== "flight" && requested !== "daq") return;
-      setWelcomeSimulationChoicesVisible(false);
+      setWelcomeSimulationMode(null);
+      setWelcomeStartView("flight");
       welcomeConnectAttempted = true;
       markWelcomeConnectionReady();
       if(uiSettings){
@@ -9189,14 +8461,9 @@ function requestMobileMockup3dMesh(){
         window.__flashSetActiveView("Dashboard");
       }
       if(requested === "daq"){
-        const toastContainer = document.getElementById("toastContainer");
-        if(toastContainer){
-          Array.from(toastContainer.children).forEach((toast)=>{
-            if(!toast.dataset || toast.dataset.sticky !== "1") dismissToast(toast);
-          });
-        }
+        dismissTransientNotices();
       }else{
-        showToast("FLIGHT 시뮬레이션이 시작되었습니다.", "info", {key:"sim-toggle"});
+        showToast("비행 시뮬레이션을 시작했습니다\n화면의 값은 실제 기체 데이터가 아닙니다.", "info", {key:"sim-toggle"});
       }
     }
     function startWelcomeReplay(){
@@ -9962,7 +9229,7 @@ function requestMobileMockup3dMesh(){
       const ok = await probeWifiBoardReachable();
       if(ok){
         setWifiConnectWizardStage("success");
-        showToast(t("connectWifiSuccessText"), "success", {key:"wifi-connect-success"});
+        showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
         if(welcomeConnectAttempted){
           markWelcomeConnectionReady();
           syncWelcomeConnectScreen(true);
@@ -10125,13 +9392,13 @@ function requestMobileMockup3dMesh(){
       if(simEnabled){
         setSimEnabled(false);
         syncMobileBoardHeader();
-        showToast("시뮬레이션 연결 해제", "info", {key:"mobile-disconnect"});
+        showToast("시뮬레이션을 껐습니다", "info", {key:"mobile-disconnect"});
         return;
       }
       if(serialConnected || serialEnabled){
         await serialDisconnect({silent:true});
         syncMobileBoardHeader();
-        showToast("시리얼 연결 해제", "info", {key:"mobile-disconnect"});
+        showToast("USB 연결을 끊었습니다", "info", {key:"mobile-disconnect"});
         return;
       }
       if(wsRetryTimer){
@@ -10145,7 +9412,7 @@ function requestMobileMockup3dMesh(){
       updateConnectionUI(false);
       
       syncMobileBoardHeader();
-      showToast("연결 해제", "info", {key:"mobile-disconnect"});
+      showToast("보드 연결을 끊었습니다", "info", {key:"mobile-disconnect"});
     }
     async function startConnectMethod(mode){
       welcomeDiscoveryEpoch++;
@@ -10164,7 +9431,7 @@ function requestMobileMockup3dMesh(){
       await startSerialConnectFromWizard();
     }
     async function runAutoWifiConnect(reason){
-      if(simEnabled || replayUiActive || replaySourceActive) return;
+      if(simEnabled || replayUiActive || replaySourceActive || welcomeSimulationMode) return;
       // The discovery loop belongs to the welcome screen only. Once the
       // operator enters the dashboard, each transport's own reconnect logic
       // must retain ownership instead of an 1.8 s loop switching Wi-Fi/USB.
@@ -10176,7 +9443,7 @@ function requestMobileMockup3dMesh(){
       const epoch = welcomeDiscoveryEpoch;
       const isCurrent = ()=>epoch === welcomeDiscoveryEpoch &&
         !welcomeDashboardEntered && !welcomeBoardSearchBusy &&
-        !simEnabled && !replayUiActive && !replaySourceActive;
+        !simEnabled && !replayUiActive && !replaySourceActive && !welcomeSimulationMode;
       autoWifiConnectBusy = true;
       try{
         if(serialEnabled){
@@ -10290,8 +9557,8 @@ function requestMobileMockup3dMesh(){
         ? pending.previous
         : pending.lastObserved;
       applyBoardControlUiValue(kind, fallback);
-      const label = kind === "safety" ? "안전 모드" : "ARM";
-      showToast(label + " 적용 실패: " + (reason || "보드 응답 시간 초과"), "error", {
+      const label = kind === "safety" ? "안전 모드" : "ARM 잠금";
+      showToast(label + " 설정을 바꾸지 못했습니다\n" + noticeReason(reason), "error", {
         key:"board-control-" + kind,
         duration:4200
       });
@@ -10304,8 +9571,8 @@ function requestMobileMockup3dMesh(){
       const enabled = !!value;
       pending.lastObserved = enabled;
       applyBoardControlUiValue(kind, enabled);
-      const label = kind === "safety" ? "안전 모드" : "ARM ON LOCK";
-      showToast(label + (enabled ? " 켜짐" : " 꺼짐"), enabled ? "info" : "warn", {
+      const label = kind === "safety" ? "안전 모드를" : "ARM 잠금을";
+      showToast(label + (enabled ? " 켰습니다" : " 껐습니다"), enabled ? "info" : "warn", {
         key:"board-control-" + kind,
         duration:2200
       });
@@ -10397,6 +9664,8 @@ function requestMobileMockup3dMesh(){
       if(!simEnabled) stopCountdownAudio();
       document.documentElement.classList.toggle("sim-active", simEnabled);
       resetParachuteDeployState();
+      // Never leave the simulated launch site on the map as if it were a real fix.
+      resetStatusMapToHome();
       if(simEnabled){
         setCameraSimSource(true);
         resetSimState();
@@ -10453,10 +9722,12 @@ function requestMobileMockup3dMesh(){
         const remain = Math.max(0, total - (now - simState.countdownStartMs));
         simState.cdMs = remain;
         if(remain <= 0){
+          // T-0 is where the countdown really ended, however late this tick runs.
+          const liftoffMs = Math.min(now, simState.countdownStartMs + total);
           simState.st = 2;
-          simState.ignStartMs = now;
+          simState.ignStartMs = liftoffMs;
           if(simState.flightStartMs == null){
-            simState.flightStartMs = now;
+            simState.flightStartMs = liftoffMs;
             simState.physicsLastMs = 0;
             resetGyroPathTracking();
           }
@@ -10480,9 +9751,9 @@ function requestMobileMockup3dMesh(){
       }
 
       const tSec = now / 1000;
-      const baseLat = STATUS_MAP_DEFAULT.lat;
-      const baseLon = STATUS_MAP_DEFAULT.lon;
-      const baseAlt = 55;
+      const baseLat = SIM_LAUNCH_SITE.lat;
+      const baseLon = SIM_LAUNCH_SITE.lon;
+      const baseAlt = SIM_LAUNCH_SITE.altM;
       const metersPerLon = 111320 * Math.cos(baseLat * DEG_TO_RAD);
       const burnSec = parachuteMode
         ? 0
@@ -10491,7 +9762,7 @@ function requestMobileMockup3dMesh(){
       let hasFlight = (simState.flightStartMs != null);
       const padHeadingDeg = 34;
       const padPitchDeg = araeaFlight ? GYRO_LAUNCH_RAIL.pitchDeg : 88.6;
-      const mainDeployAltM = 120;
+      const mainDeployAltM = araeaFlight ? 500 : 120;
       const simTargetApogeeM = 500;
       const coastGravityMps2 = 9.7;
       const burnSecSq = Math.max(0.6, burnSec * burnSec);
@@ -10524,7 +9795,7 @@ function requestMobileMockup3dMesh(){
 
       if(hasFlight){
         if(simState.physicsLastMs <= 0){
-          simState.physicsLastMs = now;
+          simState.physicsLastMs = Math.min(now, simState.flightStartMs);
           simState.posE = 0;
           simState.posN = 0;
           simState.altM = parachuteMode ? parachuteDropAltM : Math.max(0, simState.altM || 0);
@@ -10537,6 +9808,7 @@ function requestMobileMockup3dMesh(){
           simState.apogeeMs = parachuteMode ? now : null;
           simState.drogueDeployed = !!parachuteMode;
           simState.mainDeployed = !!parachuteMode;
+          simState.drogueDeployedMs = simState.mainDeployedMs = parachuteMode ? now : null;
           simState.landed = false;
           simState.landedMs = null;
           simState.gpsNextMs = 0;
@@ -10557,8 +9829,10 @@ function requestMobileMockup3dMesh(){
         }
         const prevPhysicsMs = simState.physicsLastMs || now;
         const rawDtSec = (now - prevPhysicsMs) / 1000;
-        const dtSec = clampLocal(isFinite(rawDtSec) ? rawDtSec : 0.02, 0.005, 0.12);
-        const steps = clampLocal(Math.ceil(dtSec / 0.02), 1, 6);
+        // Browsers slow the timers of a background tab to one tick per second or per minute. Integrate the whole
+        // gap in the same 20 ms steps, or the vehicle would hang in the air while T+ keeps counting.
+        const dtSec = clampLocal(isFinite(rawDtSec) ? rawDtSec : 0.02, 0.005, 600);
+        const steps = Math.max(1, Math.ceil(dtSec / 0.02));
         const stepDt = dtSec / steps;
         const rollStart = simState.rollDeg;
         const pitchStart = simState.pitchDeg;
@@ -10575,9 +9849,11 @@ function requestMobileMockup3dMesh(){
           }
           if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= 900){
             simState.drogueDeployed = true;
+            simState.drogueDeployedMs = stepMs;
           }
           if(simState.drogueDeployed && !simState.mainDeployed && simState.altM <= mainDeployAltM){
             simState.mainDeployed = true;
+            simState.mainDeployedMs = stepMs;
           }
 
           const headingTarget = padHeadingDeg;
@@ -10745,6 +10021,11 @@ function requestMobileMockup3dMesh(){
             simState.rollDeg = normalizeAngleDeg(simState.rollDeg + (rollRateDps * stepDt));
           }
           if(araeaFlight)constrainAraeaLaunchRail(simState,stepMs,stepDt,previousAltitude,previousVerticalVelocity);
+          const track = simState.groundTrack;
+          if(!track.length || stepMs - track[track.length - 1].ms >= 40){
+            track.push({ms:stepMs, east:simState.posE, north:simState.posN});
+            if(track.length > 12000) track.shift();
+          }
         }
         simState.physicsLastMs = now;
 
@@ -10883,7 +10164,7 @@ function requestMobileMockup3dMesh(){
         if(!simState.stageSeparationAnnounced){
           simState.stageSeparationAnnounced = true;
           latchCameraEventState("단분리 · T+2.0 S");
-          showToast("T+2.0초 단분리", "info", {key:"sim-stage-separation"});
+          showToast("단이 분리됐습니다\n시뮬레이션 이륙 2초 후입니다.", "info", {key:"sim-stage-separation"});
         }
       }else if(!cameraStageSeparationManualAt){
         cameraStageSeparationProgress = 0;
@@ -11148,7 +10429,7 @@ function setDaqValveLock(locked){
 function requestDaqMockValve(index,opening,silent){
   if(!simEnabled || getDisplayOperationModeValue() !== "daq") return false;
   if(daqMockState.valveLocked || daqMockState.running){
-    showToast(daqMockState.running ? "자동 시퀀스 실행 중에는 수동 제어할 수 없습니다." : "LOCK을 해제해야 밸브를 제어할 수 있습니다.","error",{key:"daq-valve-locked"});
+    showToast(daqMockState.running ? "지금은 밸브를 직접 움직일 수 없습니다\n자동 시퀀스가 끝난 뒤 다시 시도하세요." : "밸브가 잠겨 있습니다\n잠금(LOCK)을 풀고 다시 시도하세요.","error",{key:"daq-valve-locked"});
     return false;
   }
   return setDaqMockValve(index,opening,!!silent);
@@ -11356,7 +10637,24 @@ function updateDaqMockUi(force){
              lon >= STATUS_MAP_KR_BOUNDS.west &&
              lon <= STATUS_MAP_KR_BOUNDS.east;
     }
-    function clampStatusMapToKorea(lat, lon){
+    function getStatusMapRegion(lat, lon){
+      return STATUS_MAP_REGIONS.find(area=>lat >= area.south && lat <= area.north && lon >= area.west && lon <= area.east) || STATUS_MAP_KR_BOUNDS;
+    }
+    function getStatusMapRegionBounds(){
+      const area = getStatusMapRegion(statusMapState.lat, statusMapState.lon);
+      return [[area.south, area.west], [area.north, area.east]];
+    }
+    // Where the map rests without a live fix: the simulated launch site, or home.
+    function getStatusMapHome(){
+      return isSimulatedLaunchSite() ? SIM_LAUNCH_SITE : STATUS_MAP_DEFAULT;
+    }
+    function resetStatusMapToHome(){
+      const home = getStatusMapHome();
+      statusMapState.hasLiveFix = false;
+      statusMapSetMarker(home.lat, home.lon, {recenter:true, zoom:home.zoom});
+    }
+    function clampStatusMapPosition(lat, lon){
+      if(getStatusMapRegion(lat, lon) !== STATUS_MAP_KR_BOUNDS) return {lat, lon};
       return {
         lat: Math.max(STATUS_MAP_KR_BOUNDS.south, Math.min(STATUS_MAP_KR_BOUNDS.north, lat)),
         lon: Math.max(STATUS_MAP_KR_BOUNDS.west, Math.min(STATUS_MAP_KR_BOUNDS.east, lon))
@@ -11369,13 +10667,14 @@ function updateDaqMockUi(force){
       }
     }
     function getStatusMapOfflineMarkerPosition(){
-      const lonRange = STATUS_MAP_KR_BOUNDS.east - STATUS_MAP_KR_BOUNDS.west;
-      const latRange = STATUS_MAP_KR_BOUNDS.north - STATUS_MAP_KR_BOUNDS.south;
+      const area = getStatusMapRegion(statusMapState.lat, statusMapState.lon);
+      const lonRange = area.east - area.west;
+      const latRange = area.north - area.south;
       if(!(lonRange > 0) || !(latRange > 0)){
         return {left: 50, top: 50};
       }
-      const lonNorm = (statusMapState.lon - STATUS_MAP_KR_BOUNDS.west) / lonRange;
-      const latNorm = (STATUS_MAP_KR_BOUNDS.north - statusMapState.lat) / latRange;
+      const lonNorm = (statusMapState.lon - area.west) / lonRange;
+      const latNorm = (area.north - statusMapState.lat) / latRange;
       return {
         left: Math.max(8, Math.min(92, lonNorm * 100)),
         top: Math.max(8, Math.min(92, latNorm * 100))
@@ -11411,6 +10710,8 @@ function updateDaqMockUi(force){
       if(!layer) return;
       const marker = layer.querySelector(".status-map-offline-marker");
       if(!marker) return;
+      const inKorea = getStatusMapRegion(statusMapState.lat, statusMapState.lon) === STATUS_MAP_KR_BOUNDS;
+      layer.querySelectorAll(".status-map-offline-kr,.status-map-offline-jeju").forEach(shape=>{ shape.hidden = !inKorea; });
       const pos = getStatusMapOfflineMarkerPosition();
       marker.style.left = pos.left.toFixed(2) + "%";
       marker.style.top = pos.top.toFixed(2) + "%";
@@ -11457,7 +10758,7 @@ function updateDaqMockUi(force){
       if(idx < 0 || idx >= STATUS_MAP_TILE_SOURCES.length) return null;
       return STATUS_MAP_TILE_SOURCES[idx];
     }
-    function attachStatusMapTileLayer(map, koreaBounds, sourceIndex){
+    function attachStatusMapTileLayer(map, sourceIndex){
       if(!map || typeof window.L === "undefined") return false;
       const source = getStatusMapTileSource(sourceIndex);
       if(!source) return false;
@@ -11480,7 +10781,7 @@ function updateDaqMockUi(force){
       statusMapState.tileCycleErrorCount = 0;
       statusMapState.tileSourceIndex = sourceIndex;
       const layerOptions = {
-        bounds: koreaBounds,
+        bounds: window.L.latLngBounds(getStatusMapRegionBounds()),
         noWrap: true,
         minZoom: 6,
         maxZoom: 19,
@@ -11498,7 +10799,7 @@ function updateDaqMockUi(force){
         const nextSource = getStatusMapTileSource(nextIndex);
         if(!nextSource) return false;
         console.warn("[MAP] tile source fallback -> " + nextSource.id);
-        return attachStatusMapTileLayer(map, koreaBounds, nextIndex);
+        return attachStatusMapTileLayer(map, nextIndex);
       };
       tileLayer.on("loading", ()=>{
         statusMapState.tileCycleLoadCount = 0;
@@ -11841,8 +11142,7 @@ function updateDaqMockUi(force){
       if(el.statusMapRecenterBtn){
         el.statusMapRecenterBtn.addEventListener("click",(ev)=>{
           ev.preventDefault();
-          statusMapState.hasLiveFix = false;
-          statusMapSetMarker(STATUS_MAP_DEFAULT.lat, STATUS_MAP_DEFAULT.lon, {recenter:true, zoom:STATUS_MAP_DEFAULT.zoom});
+          resetStatusMapToHome();
         });
       }
       if(el.statusMapCopyBtn){
@@ -12147,7 +11447,7 @@ function updateDaqMockUi(force){
       lastConfirmedOperationMode = null;
       markOperationModeConfirmPending(next);
       applySettingsToUI();
-      showToast("보드 모드 적용 중: " + getOperationModeToastLabel(next), "info", {
+      showToast(getOperationModeToastLabel(next) + " 모드로 바꾸는 중입니다", "info", {
         key:"operation-mode-change",
         duration:3000
       });
@@ -12165,8 +11465,8 @@ function updateDaqMockUi(force){
           uiSettings.opMode = before;
           
           saveSettings();
-          showToast("보드 모드 변경 실패 · 기존 모드를 유지합니다. (" +
-            String((result && result.reason) || "NO_CONFIRM") + ")", "error", {
+          showToast("보드 모드를 바꾸지 못했습니다\n기존 모드를 유지합니다. " +
+            noticeReason(result && result.reason), "error", {
             key:"operation-mode-change",
             duration:5200
           });
@@ -12182,7 +11482,7 @@ function updateDaqMockUi(force){
         
         resetQuickFlightMetricsState();
         saveSettings();
-        showToast("보드 모드 적용 완료: " + getOperationModeToastLabel(next), "success", {
+        showToast(getOperationModeToastLabel(next) + " 모드로 바꿨습니다", "success", {
           key:"operation-mode-change",
           duration:3600
         });
@@ -12254,7 +11554,7 @@ function updateDaqMockUi(force){
           "보드 물리 버튼을 6회 누른 뒤 길게 누르면 변경 창이 열립니다.";
       }
       showToast(
-        "보드 역할 변경: 물리 버튼 6회 입력 후 길게 누르세요.",
+        "보드 역할이 잠겨 있습니다\n보드의 버튼을 6번 누른 뒤 길게 누르세요.",
         "info",
         {key:"flash-link-role-hardware-unlock", duration:4200}
       );
@@ -12440,7 +11740,7 @@ function updateDaqMockUi(force){
       if(flashLinkIdentityResetBusy) return false;
       flashLinkIdentityResetBusy = true;
       syncFlashLinkIdentityResetBusy();
-      showToast("기기 S/N과 바인드 정보를 초기화하는 중입니다.", "info", {
+      showToast("기기 번호와 연결 정보를 지우는 중입니다", "info", {
         key:"flash-link-identity-reset",
         duration:3200
       });
@@ -12448,7 +11748,7 @@ function updateDaqMockUi(force){
         const result = await requestFlashLinkIdentityReset();
         if(!result.ok){
           showToast(
-            "S/N 초기화 실패 · " + String(result.reason || "NO_RESPONSE"),
+            "기기 번호를 지우지 못했습니다\n" + noticeReason(result.reason),
             "error",
             {key:"flash-link-identity-reset", duration:5200}
           );
@@ -12459,7 +11759,7 @@ function updateDaqMockUi(force){
         setOverlayVisible(el.flashLinkRoleConfigOverlay, false);
         flashLinkRoleConfigDraft = null;
         showToast(
-          "초기화 완료 · 재부팅 후 새 S/N이 생성됩니다.",
+          "기기 번호와 연결 정보를 지웠습니다\n보드가 다시 켜지면 새 번호가 만들어집니다.",
           "success",
           {key:"flash-link-identity-reset", duration:5200}
         );
@@ -12571,7 +11871,7 @@ function updateDaqMockUi(force){
       }
       if(el.flashLinkStage2MismatchCancel) el.flashLinkStage2MismatchCancel.disabled = true;
       syncFlashLinkRoleConfigModal();
-      showToast("보드 운용 모드 적용 중…", "info", {key:"flash-link-role-config", duration:3200});
+      showToast("보드 역할을 바꾸는 중입니다", "info", {key:"flash-link-role-config", duration:3200});
       let result = null;
       let confirmed = false;
       try{
@@ -12582,8 +11882,8 @@ function updateDaqMockUi(force){
         }
         if(!confirmed){
           showToast(
-            "보드 운용 모드 변경 실패 · 기존 설정을 유지합니다. (" +
-              String((result && result.reason) || "NO_CONFIRM") + ")",
+            "보드 역할을 바꾸지 못했습니다\n기존 설정을 유지합니다. " +
+              noticeReason(result && result.reason),
             "error",
             {key:"flash-link-role-config", duration:5200}
           );
@@ -12606,8 +11906,8 @@ function updateDaqMockUi(force){
         }
         showToast(
           next.role === "ground"
-            ? ("지상국 · " + (next.stage2Mode ? "2단 운용 적용 완료" : "1단 전용 적용 완료"))
-            : ("에비오닉스 · STAGE " + next.nodeId + " 적용 완료"),
+            ? ("지상국으로 설정했습니다\n" + (next.stage2Mode ? "1단과 2단을 함께 운용합니다." : "1단만 운용합니다."))
+            : (next.nodeId + "단 기체 보드로 설정했습니다"),
           "success",
           {key:"flash-link-role-config", duration:3800}
         );
@@ -12802,12 +12102,12 @@ function updateDaqMockUi(force){
         );
         if(!payload) throw new Error("INVALID_DEVICE_LIST");
         renderFlashLinkDevices(payload);
-        if(showFeedback) showToast("주변 A.I LINK 기기 목록을 갱신했습니다.", "success");
+        if(showFeedback) showToast("주변 기기 목록을 새로 불러왔습니다", "success");
         return true;
       }catch(err){
         if(showFeedback){
-          showToast("주변 기기를 찾지 못했습니다. (" +
-            String((err && err.message) || "NO_RESPONSE") + ")", "error");
+          showToast("주변 기기를 찾지 못했습니다\n" +
+            noticeReason(err && err.message), "error");
         }
         return false;
       }finally{
@@ -12842,14 +12142,14 @@ function updateDaqMockUi(force){
           if(!response.ok) throw new Error(text || ("HTTP " + response.status));
         }
         showToast(
-          "STAGE " + nodeId + (action === "bind" ? " 기기를 등록했습니다." : " 바인드를 삭제했습니다."),
+          nodeId + "단" + (action === "bind" ? " 기기를 등록했습니다" : " 기기 등록을 지웠습니다"),
           "success"
         );
         flashLinkDeviceRequestBusy = false;
         return await refreshFlashLinkDevices(false);
       }catch(err){
-        showToast("기기 바인드 변경 실패 · " +
-          String((err && err.message) || "NO_RESPONSE"), "error");
+        showToast("기기 등록을 바꾸지 못했습니다\n" +
+          noticeReason(err && err.message), "error");
         return false;
       }finally{
         flashLinkDeviceRequestBusy = false;
@@ -13260,7 +12560,7 @@ function updateDaqMockUi(force){
       flashLinkReportState.samples = [];
       updateFlashLinkReportUi();
       hideFlashLinkReportOverlay();
-      showToast(currentLang === "ko" ? "통신 보고서 측정 취소됨" : "Communication report capture canceled.", "notice", {key:"flash-link-report"});
+      showToast(currentLang === "ko" ? "통신 측정을 취소했습니다" : "Communication report capture canceled.", "notice", {key:"flash-link-report"});
     }
     function startFlashLinkReportCountdown(){
       clearFlashLinkReportTimer();
@@ -13318,7 +12618,7 @@ function updateDaqMockUi(force){
         updateFlashLinkReportUi();
       }, 180);
       addLogLine("ALTIS INTELLIGENT LINK1 communication report capture started.", "INFO");
-      showToast(currentLang === "ko" ? "통신 보고서 측정 시작. 60초 동안 기기를 움직이지 마세요." : "Communication report capture started. Keep both devices still for 60 seconds.", "info", {key:"flash-link-report"});
+      showToast(currentLang === "ko" ? "60초 동안 통신 상태를 측정합니다\n두 기기를 움직이지 마세요." : "Measuring the link for 60 seconds\nKeep both devices still.", "info", {key:"flash-link-report"});
       updateFlashLinkReportUi();
     }
     function finishFlashLinkReportCapture(){
@@ -13331,7 +12631,7 @@ function updateDaqMockUi(force){
           exportFlashLinkCommunicationReport(flashLinkReportState.samples.slice());
         }catch(err){
           reportSilentException("flash-link-report-export", err);
-          showToast(currentLang === "ko" ? "통신 보고서 생성 실패" : "Communication report export failed. Check the console log.", "error", {key:"flash-link-report"});
+          showToast(currentLang === "ko" ? "통신 보고서를 만들지 못했습니다\n다시 측정하세요." : "Could not create the link report\nMeasure again.", "error", {key:"flash-link-report"});
         }finally{
           flashLinkReportState.phase = "idle";
           flashLinkReportState.startedAtMs = 0;
@@ -13596,7 +12896,7 @@ function updateDaqMockUi(force){
       );
       flashLinkReportState.lastExportName = filename;
       addLogLine("ALTIS INTELLIGENT LINK1 communication report XLSX export: " + filename, "INFO");
-      showToast(currentLang === "ko" ? "통신 보고서 내보내기 완료" : "Communication report exported as XLSX.", "success", {key:"flash-link-report"});
+      showToast(currentLang === "ko" ? "통신 보고서를 엑셀 파일로 저장했습니다" : "Communication report exported as XLSX.", "success", {key:"flash-link-report"});
     }
     function setDashboardCommunicationNodeState(name, state, statusText, current){
       if(!el.dashboardCommunicationCard) return;
@@ -14000,7 +13300,7 @@ function updateDaqMockUi(force){
               userWaitingLocal = false;
               missionStandbyUiActive = false;
               updateMissionStandbyButtonUi();
-              showToast("미션 대기 거부: " + (resultKo[result] || ("ERR " + result)), "error", {
+              showToast("기체가 미션 대기를 거부했습니다\n" + (["", "안전 모드가 켜져 있습니다.", "지금은 처리할 수 없습니다. 잠시 후 다시 시도하세요.", "보낸 설정이 올바르지 않습니다.", "이 펌웨어는 미션 대기를 지원하지 않습니다.", "ARM 상태가 안전하지 않습니다.", "이 보드에는 권한이 없습니다."][result] || ("알 수 없는 이유입니다. (" + result + ")")), "error", {
                 key:"mission-standby-remote-rejected",
                 duration:4500
               });
@@ -14065,23 +13365,24 @@ function updateDaqMockUi(force){
       const latNum = Number(lat);
       const lonNum = Number(lon);
       if(!isFinite(latNum) || !isFinite(lonNum)) return;
-      const clamped = clampStatusMapToKorea(latNum, lonNum);
+      const clamped = clampStatusMapPosition(latNum, lonNum);
+      const map = statusMapState.map;
+      const regionChanged = getStatusMapRegion(clamped.lat, clamped.lon) !== getStatusMapRegion(statusMapState.lat, statusMapState.lon);
       statusMapState.lat = clamped.lat;
       statusMapState.lon = clamped.lon;
-      if(gyroPathState.originLat == null &&
-         (!latestTelemetryGeo ||
-          !isFinite(Number(latestTelemetryGeo.lat)) ||
-          !isFinite(Number(latestTelemetryGeo.lon)))){
-        ensureGyroTerrainForGeo(clamped);
-      }
       if(statusMapState.marker){
         statusMapState.marker.setLatLng([clamped.lat, clamped.lon]);
       }
       updateStatusMapOfflineMarker();
-      if(opt && opt.recenter && statusMapState.map){
-        const zoomVal = isFinite(Number(opt.zoom)) ? Number(opt.zoom) : statusMapState.map.getZoom();
-        statusMapState.map.setView([clamped.lat, clamped.lon], zoomVal, {animate:false});
+      if(map && regionChanged){
+        map.setMaxBounds(null);
+        if(statusMapState.tileLayer) statusMapState.tileLayer.options.bounds = window.L.latLngBounds(getStatusMapRegionBounds());
       }
+      if(map && (regionChanged || (opt && opt.recenter))){
+        const zoomVal = opt && isFinite(Number(opt.zoom)) ? Number(opt.zoom) : map.getZoom();
+        map.setView([clamped.lat, clamped.lon], zoomVal, {animate:false});
+      }
+      if(map && regionChanged) map.setMaxBounds(getStatusMapRegionBounds());
       updateStatusMapHud();
     }
     async function copyTextSafe(text){
@@ -14788,16 +14089,12 @@ function updateDaqMockUi(force){
       if(!expanded && tileCount > 0) return;
       if(expanded && tileCount > 0) return;
       try{
-        const koreaBounds = window.L.latLngBounds(
-          [STATUS_MAP_KR_BOUNDS.south, STATUS_MAP_KR_BOUNDS.west],
-          [STATUS_MAP_KR_BOUNDS.north, STATUS_MAP_KR_BOUNDS.east]
-        );
         const sourceIndex = statusMapState.tileSourceIndex >= 0 ? statusMapState.tileSourceIndex : 0;
-        attachStatusMapTileLayer(statusMapState.map, koreaBounds, sourceIndex);
+        attachStatusMapTileLayer(statusMapState.map, sourceIndex);
         if(statusMapState.hasLiveFix){
           statusMapSetMarker(statusMapState.lat, statusMapState.lon, {recenter:true});
         }else{
-          statusMapSetMarker(STATUS_MAP_DEFAULT.lat, STATUS_MAP_DEFAULT.lon, {recenter:true, zoom:STATUS_MAP_DEFAULT.zoom});
+          resetStatusMapToHome();
         }
         requestAnimationFrame(()=>{
           refreshStatusMapSize();
@@ -14855,14 +14152,10 @@ function updateDaqMockUi(force){
       clearStatusMapTileProbeTimer();
       setStatusMapTileOffline(false);
       el.statusMap.innerHTML = "";
-      const koreaBounds = [
-        [STATUS_MAP_KR_BOUNDS.south, STATUS_MAP_KR_BOUNDS.west],
-        [STATUS_MAP_KR_BOUNDS.north, STATUS_MAP_KR_BOUNDS.east]
-      ];
       const map = window.L.map(el.statusMap, {
         zoomControl:false,
         attributionControl:true,
-        maxBounds:koreaBounds,
+        maxBounds:getStatusMapRegionBounds(),
         maxBoundsViscosity:1.0,
         minZoom:6,
         maxZoom:19,
@@ -14876,7 +14169,7 @@ function updateDaqMockUi(force){
         statusMapState.zoom
       );
       if(map.attributionControl) map.attributionControl.setPrefix(false);
-      if(!attachStatusMapTileLayer(map, koreaBounds, 0)){
+      if(!attachStatusMapTileLayer(map, 0)){
         setStatusMapTileOffline(true);
       }
       const rocketIcon = window.L.divIcon({
@@ -15129,7 +14422,7 @@ function updateDaqMockUi(force){
           updateServoInfoUI(null);
           if(!servoInfoWarned){
             servoInfoWarned = true;
-            showToast("서보 응답 없음. 펌웨어와 업로드 상태를 확인하세요.", "warn", {
+            showToast("서보 정보를 받지 못했습니다\n보드 연결과 펌웨어를 확인하세요.", "warn", {
               key:"servo-api-offline",
               duration:2800
             });
@@ -15254,7 +14547,7 @@ function updateDaqMockUi(force){
       if(!result.ok){
         if(showFeedback){
           const reason = String(result.reason || "UNKNOWN");
-          showToast("PWM" + channel + " 전송 실패: " + reason, "error", {
+          showToast("서보 CH" + channel + "을 움직이지 못했습니다\n" + noticeReason(reason), "error", {
             key:"servo-set-fail-" + channel,
             duration:3200
           });
@@ -15270,7 +14563,7 @@ function updateDaqMockUi(force){
       }
       if(showFeedback){
         const stage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
-        showToast("STAGE " + stage + " · PWM" + channel + " 각도 " + appliedDeg + "° 적용", "info", {
+        showToast(stage + "단 서보 CH" + channel + "을 " + appliedDeg + "°로 움직였습니다", "info", {
           key:"servo-set-" + channel,
           duration:1800
         });
@@ -15354,10 +14647,7 @@ function updateDaqMockUi(force){
           '</div>' +
         '</div>';
       document.body.appendChild(overlay);
-      const close = ()=>{
-        overlay.classList.add("hidden");
-        overlay.style.display = "none";
-      };
+      const close = ()=>setOverlayVisible(overlay, false);
       const closeBtn = overlay.querySelector("#sequenceInfoCloseBtn");
       if(closeBtn) closeBtn.addEventListener("click", close);
       overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) close(); });
@@ -15387,8 +14677,7 @@ function updateDaqMockUi(force){
           '</div>';
         }).join("");
       }
-      overlay.classList.remove("hidden");
-      overlay.style.display = "flex";
+      setOverlayVisible(overlay, true);
     }
 
     function syncMobileSequenceStatus(){
@@ -15462,6 +14751,7 @@ function updateDaqMockUi(force){
       if(!force && flashLinkGroundBlanked) return;
       flashLinkGroundBlanked = true;
       lastThrustKgf = null;
+      lastBatteryV = null;
       lastBatteryPct = null;
       lastChipTempC = null;
       lastPerfLoadPct = null;
@@ -15750,12 +15040,6 @@ function updateDaqMockUi(force){
       return raw;
     }
 
-    function normalizeToastTitleType(type){
-      const raw = String(type || "info").toLowerCase();
-      if(raw === "warn") return "warning";
-      return raw;
-    }
-
     function alarmHistoryIsOpen(){
       return !!(el.alarmHistoryPanel && !el.alarmHistoryPanel.classList.contains("hidden"));
     }
@@ -15784,13 +15068,15 @@ function updateDaqMockUi(force){
           ));
           button.disabled = disabled;
           button.classList.toggle("is-active", active);
+          if("rowToggle" in button.dataset) button.setAttribute("aria-pressed", String(active));
         });
       }
     }
 
     function setAlarmControlMoreOpen(open){
       if(!el.alarmControlMorePanel) return;
-      const next = !!open;
+      // The desktop drawer lists every control; only the compact panel folds them.
+      const next = !!open || isDesktopLayout();
       el.alarmControlMorePanel.classList.toggle("hidden", !next);
       el.alarmControlMorePanel.setAttribute("aria-hidden", next ? "false" : "true");
       const trigger = el.controlCenterPanel && el.controlCenterPanel.querySelector('[data-control-center-action="more"]');
@@ -15806,6 +15092,7 @@ function updateDaqMockUi(force){
     function renderAlarmHistory(){
       if(!el.alarmHistoryList) return;
       if(el.alarmHistoryCount) el.alarmHistoryCount.textContent = String(alarmHistory.length);
+      if(el.alarmHistoryClear) el.alarmHistoryClear.disabled = !alarmHistory.length;
       [el.alarmHistoryToggle, el.cameraNotificationsBtn, el.daqNotificationsBtn].forEach(button=>{
         if(button) button.classList.toggle("has-unread", alarmHistoryUnreadCount > 0);
       });
@@ -15813,13 +15100,15 @@ function updateDaqMockUi(force){
       if(!alarmHistory.length){
         const empty = document.createElement("div");
         empty.className = "alarm-history-empty";
-        empty.textContent = "알람 기록이 없습니다.";
+        empty.textContent = "지난 알림이 없습니다.";
         el.alarmHistoryList.appendChild(empty);
         return;
       }
       for(const entry of alarmHistory){
         const item = document.createElement("article");
-        item.className = "alarm-history-item tone-" + normalizeToastType(entry.type);
+        const tone = normalizeToastType(entry.type);
+        item.className = "alarm-history-item tone-" + tone;
+        item.appendChild(createNoticeIcon("alarm-history-icon", tone));
 
         const meta = document.createElement("div");
         meta.className = "alarm-history-item-meta";
@@ -15831,17 +15120,19 @@ function updateDaqMockUi(force){
         meta.appendChild(title);
         meta.appendChild(time);
 
-        const message = document.createElement("p");
-        message.textContent = entry.message;
         item.appendChild(meta);
-        item.appendChild(message);
+        if(entry.message){
+          const message = document.createElement("p");
+          message.textContent = entry.message;
+          item.appendChild(message);
+        }
         el.alarmHistoryList.appendChild(item);
       }
     }
 
     function recordAlarmHistory(message, type, title, key){
       const text = String(message || "").trim();
-      if(!text) return;
+      if(!text && !title) return;
       const token = key ? String(key) : "";
       const now = Date.now();
       const existingIndex = token
@@ -15888,8 +15179,9 @@ function updateDaqMockUi(force){
         button.setAttribute("aria-expanded", String(next));
         button.setAttribute("aria-label", next ? "Close control" : "Open control");
       });
-      if(next) syncAlarmControlButtons();
-      else{
+      if(next){
+        setAlarmControlMoreOpen(false);
+      }else{
         setAlarmControlMoreOpen(false);
         el.controlCenterPanel.querySelectorAll(".control-center-scene").forEach(scene=>{ scene.open = false; });
       }
@@ -15916,279 +15208,6 @@ function updateDaqMockUi(force){
       }
     }
 
-    function dismissToast(toast){
-      if(!toast || toast._dismissed) return;
-      toast._dismissed = true;
-      if(toast._timer){ clearTimeout(toast._timer); toast._timer = null; }
-      if(toast._expandTimer){ clearTimeout(toast._expandTimer); toast._expandTimer = null; }
-      toast.classList.remove("toast-show");
-      toast.classList.add("toast-hide");
-      setTimeout(()=>{ if(toast && toast.parentNode) toast.parentNode.removeChild(toast); }, 220);
-    }
-
-    function dismissCriticalAlert(alert){
-      if(!alert || alert._dismissed) return;
-      alert._dismissed = true;
-      if(alert._dismissTimer){
-        clearTimeout(alert._dismissTimer);
-        alert._dismissTimer = null;
-      }
-      alert.classList.remove("is-visible");
-      alert.classList.add("is-leaving");
-      alert._dismissTimer = setTimeout(()=>{
-        if(alert && alert.parentNode) alert.parentNode.removeChild(alert);
-        if(alert) alert._dismissTimer = null;
-      }, 220);
-    }
-
-    function dismissToastByKey(key){
-      if(!key) return;
-      const token = String(key);
-      if(el.toastContainer){
-        for(const node of Array.from(el.toastContainer.children)){
-          if(node && node.dataset && node.dataset.key === token){
-            dismissToast(node);
-          }
-        }
-      }
-      if(el.criticalAlertStack){
-        for(const node of Array.from(el.criticalAlertStack.children)){
-          if(node && node.dataset && node.dataset.key === token){
-            dismissCriticalAlert(node);
-          }
-        }
-      }
-    }
-
-    function ensureCriticalAlertStack(){
-      let stack = el.criticalAlertStack || document.getElementById("criticalAlertStack");
-      if(!stack && document.body){
-        stack = document.createElement("aside");
-        stack.id = "criticalAlertStack";
-        stack.className = "critical-alert-stack";
-        stack.setAttribute("aria-label", "Critical alerts");
-        stack.setAttribute("aria-live", "assertive");
-        document.body.appendChild(stack);
-      }
-      if(stack) el.criticalAlertStack = stack;
-      return stack;
-    }
-
-    function showCriticalAlert(message, opts, titleText){
-      const alertStack = ensureCriticalAlertStack();
-      if(!alertStack) return false;
-      const text = String(message || "");
-      const key = (opts && opts.key) ? String(opts.key) : ("critical:" + text);
-      let alert = null;
-      for(const node of alertStack.children){
-        if(node && node.dataset && node.dataset.key === key){
-          alert = node;
-          break;
-        }
-      }
-
-      if(alert){
-        const title = alert.querySelector(".critical-alert-title");
-        const body = alert.querySelector(".critical-alert-text");
-        const repeat = alert.querySelector(".critical-alert-repeat");
-        const nextCount = Math.max(1, Number(alert.dataset.count) || 1) + 1;
-        alert.dataset.count = String(nextCount);
-        if(alert._dismissTimer){
-          clearTimeout(alert._dismissTimer);
-          alert._dismissTimer = null;
-        }
-        if(title) title.textContent = String(titleText || t("toastTitleCritical"));
-        if(body) body.textContent = text;
-        if(repeat){
-          repeat.textContent = "×" + nextCount;
-          repeat.hidden = false;
-        }
-        alert.classList.remove("is-leaving");
-        alert._dismissed = false;
-        void alert.offsetWidth;
-        alert.classList.add("is-visible", "is-updated");
-        setTimeout(()=>{ if(alert) alert.classList.remove("is-updated"); }, 360);
-        return true;
-      }
-
-      alert = document.createElement("article");
-      alert.className = "critical-alert";
-      alert.dataset.key = key;
-      alert.dataset.count = "1";
-      alert.setAttribute("role", "alert");
-
-      const body = document.createElement("div");
-      body.className = "critical-alert-body";
-
-      const meta = document.createElement("div");
-      meta.className = "critical-alert-meta";
-      const label = document.createElement("span");
-      label.className = "critical-alert-label";
-      label.textContent = "CRITICAL";
-      const title = document.createElement("div");
-      title.className = "critical-alert-title";
-      title.textContent = String(titleText || t("toastTitleCritical"));
-      const repeat = document.createElement("span");
-      repeat.className = "critical-alert-repeat";
-      repeat.hidden = true;
-      meta.appendChild(label);
-      meta.appendChild(title);
-      meta.appendChild(repeat);
-
-      const textNode = document.createElement("div");
-      textNode.className = "critical-alert-text";
-      textNode.textContent = text;
-
-      body.appendChild(meta);
-      body.appendChild(textNode);
-
-      alert.appendChild(body);
-      alertStack.appendChild(alert);
-      requestAnimationFrame(()=>alert.classList.add("is-visible"));
-      return true;
-    }
-
-    function getToastTitle(type, message){
-      const msg = String(message || "");
-      const lower = msg.toLowerCase();
-      const rules = [
-        {re:/lockout|락아웃/i, title:"LOCKOUT 경고"},
-        {re:/abort|중단/i, title:"시퀀스 중단"},
-        {re:/점화|ignition|ignite|thrust/i, title:"점화 상태"},
-        {re:/카운트다운|countdown/i, title:"카운트다운"},
-        {re:/시퀀스|sequence/i, title:"시퀀스 상태"},
-        {re:/메타데이터|미지정/i, title:"메타데이터 없음"},
-        {re:/미션|mission/i, title:"미션 설정"},
-        {re:/점검|inspection/i, title:"설비 점검"},
-        {re:/시리얼|serial/i, title:"시리얼 상태"},
-        {re:/연결|connect|disconnected|connected|link/i, title:"연결 상태"},
-        {re:/로드셀|loadcell/i, title:"로드셀"},
-        {re:/복사|copy|clipboard/i, title:"복사 결과"},
-        {re:/저장|save|saved/i, title:"저장"},
-        {re:/설정|setting|변경|changed/i, title:"설정 변경"},
-        {re:/안전|safety/i, title:"안전 모드"},
-        {re:/스위치|switch/i, title:"스위치 상태"},
-        {re:/이그나이터|igniter/i, title:"이그나이터 상태"},
-        {re:/배터리|battery/i, title:"배터리 상태"},
-        {re:/대시보드|dashboard/i, title:"대시보드"},
-        {re:/강제|force/i, title:"강제 점화"}
-      ];
-      for(const rule of rules){
-        if(rule.re.test(msg) || rule.re.test(lower)){
-          return rule.title;
-        }
-      }
-      if(type==="notice") return t("toastTitleNotice");
-      if(type==="success") return t("toastTitleSuccess");
-      if(type==="warning" || type==="warn") return t("toastTitleWarn");
-      if(type==="critical") return t("toastTitleCritical");
-      if(type==="error") return t("toastTitleError");
-      if(type==="ignite") return t("toastTitleIgnite");
-      return t("toastTitleInfo");
-    }
-
-    function showToast(message, type, opts){
-      if(!el.toastContainer) el.toastContainer = document.getElementById("toastContainer");
-      const rawType = type || "info";
-      const rawTypeName = String(rawType).toLowerCase();
-      const isCritical = rawTypeName === "critical" || !!(opts && opts.critical);
-      const toastType = normalizeToastType(rawType);
-      const titleType = isCritical ? "critical" : normalizeToastTitleType(rawType);
-      const duration = (opts && opts.duration) ? opts.duration : 3000;
-      const key = (opts && opts.key) ? String(opts.key) : null;
-      const titleText = (opts && opts.title) ? String(opts.title) : getToastTitle(titleType, message);
-      const sticky = !!(opts && opts.sticky);
-      recordAlarmHistory(message, rawType, titleText, key);
-
-      if(isCritical && showCriticalAlert(message, opts, titleText)) return;
-      if(!el.toastContainer) return;
-
-      const keepExisting = opts && opts.keep;
-      if(!keepExisting){
-        for(const node of Array.from(el.toastContainer.children)){
-          if(node && node.dataset && node.dataset.sticky === "1") continue;
-          dismissToast(node);
-        }
-      }
-
-      let existingToast = null;
-      if(key){
-        for(const node of el.toastContainer.children){
-          if(node && node.dataset && node.dataset.key === key){
-            existingToast = node;
-            break;
-          }
-        }
-      }
-
-      if(existingToast){
-        existingToast.className = "toast toast-" + toastType;
-        const titleDiv = existingToast.querySelector(".toast-title");
-        if(titleDiv) titleDiv.textContent = titleText;
-        const textDiv = existingToast.querySelector(".toast-text");
-        if(textDiv) textDiv.textContent = message;
-        existingToast.dataset.full = message;
-        existingToast.classList.remove("toast-expanded");
-        if(existingToast._timer){ clearTimeout(existingToast._timer); }
-        if(existingToast._expandTimer){ clearTimeout(existingToast._expandTimer); }
-        existingToast.classList.remove("toast-hide");
-        if(sticky) existingToast.dataset.sticky = "1";
-        else if(existingToast.dataset && existingToast.dataset.sticky) delete existingToast.dataset.sticky;
-        requestAnimationFrame(()=>existingToast.classList.add("toast-show"));
-        existingToast._timer = setTimeout(()=>dismissToast(existingToast), duration);
-        return;
-      }
-
-      const toast = document.createElement("div");
-      toast.className = "toast toast-" + toastType;
-      toast.setAttribute("role","status");
-      toast.setAttribute("aria-live","polite");
-      if(key) toast.dataset.key = key;
-      if(sticky) toast.dataset.sticky = "1";
-
-      const bodyDiv = document.createElement("div");
-      bodyDiv.className = "toast-body";
-
-      const titleDiv = document.createElement("div");
-      titleDiv.className = "toast-title";
-      titleDiv.textContent = titleText;
-
-      const textDiv = document.createElement("div");
-      textDiv.className = "toast-text";
-      textDiv.textContent = message;
-
-      toast.dataset.full = message;
-      bodyDiv.appendChild(titleDiv);
-      bodyDiv.appendChild(textDiv);
-
-      toast.appendChild(bodyDiv);
-
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "toast-close";
-      closeBtn.setAttribute("aria-label","Dismiss");
-      closeBtn.textContent = "×";
-      closeBtn.addEventListener("click",(ev)=>{
-        ev.stopPropagation();
-        dismissToast(toast);
-      });
-      toast.appendChild(closeBtn);
-
-      toast.addEventListener("click", ()=>{
-        if(!toast.classList.contains("toast-expanded")){
-          toast.classList.add("toast-expanded");
-          textDiv.textContent = toast.dataset.full || message;
-          if(toast._timer){ clearTimeout(toast._timer); toast._timer = null; }
-          if(toast._expandTimer){ clearTimeout(toast._expandTimer); toast._expandTimer = null; }
-          return;
-        }
-        dismissToast(toast);
-      });
-      el.toastContainer.appendChild(toast);
-      requestAnimationFrame(()=>toast.classList.add("toast-show"));
-      toast._timer = setTimeout(()=>dismissToast(toast), duration);
-    }
-
     function addDebugLog(message){
       addLogLine(String(message || ""), "DBG");
     }
@@ -16210,13 +15229,6 @@ function updateDaqMockUi(force){
       if(level === ALERT_LEVEL.WARNING) return "warning";
       if(level === ALERT_LEVEL.NOTICE) return "notice";
       return "info";
-    }
-
-    function alarmLevelTitle(level){
-      if(level === ALERT_LEVEL.CRITICAL) return t("toastTitleCritical");
-      if(level === ALERT_LEVEL.WARNING) return t("toastTitleWarn");
-      if(level === ALERT_LEVEL.NOTICE) return t("toastTitleNotice");
-      return t("toastTitleInfo");
     }
 
     function alarmLogTag(level){
@@ -16243,16 +15255,14 @@ function updateDaqMockUi(force){
         : (def.textKey ? t(def.textKey, params || {}) : String(code));
 
       runtime.lastNotifyMs = now;
-      addLogLine("[ALARM][" + code + "] " + message, alarmLogTag(def.level));
+      addLogLine("[ALARM][" + code + "] " + message.replace("\n", " · "), alarmLogTag(def.level));
 
       if(opts && opts.toast === false) return;
 
       showToast(message, alarmLevelToToastType(def.level), {
         key: "alarm-" + code,
-        keep: !!def.sticky,
         sticky: !!def.sticky,
-        duration: (opts && opts.duration) ? opts.duration : (def.level === ALERT_LEVEL.CRITICAL ? 12000 : 7000),
-        title: alarmLevelTitle(def.level)
+        duration: (opts && opts.duration) ? opts.duration : (def.level === ALERT_LEVEL.CRITICAL ? 12000 : 7000)
       });
     }
 
@@ -16471,7 +15481,7 @@ function updateDaqMockUi(force){
     }
     function showTabletPanelBlockedToast(mode){
       const label = mode === "launcher" ? "발사대" : "리플레이";
-      showToast("시퀀스 진행 중에는 " + label + "를 열 수 없습니다.", "notice", {key:"tablet-panel-lock-" + mode});
+      showToast(label + "를 열 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"tablet-panel-lock-" + mode});
     }
     function canOperateLauncher(){
       const relayOn = latestTelemetry && latestTelemetry.rly === 1;
@@ -16611,7 +15621,6 @@ function updateDaqMockUi(force){
       const layers = [
         el.cameraGyroPlusStage,
         el.webcamPanel,
-        el.cameraSequenceDock,
         el.cameraControlMenuLayer,
         el.cameraHud
       ];
@@ -16634,11 +15643,6 @@ function updateDaqMockUi(force){
         gyroCameraState.pitchDeg = GYRO_CAMERA_DEFAULT.pitchDeg;
       }
 
-      if(gyroTerrainState.status === "ready" && gyroTerrainState.mesh &&
-         gyroGl && gyroGl.terrain && gyroGl.terrain.count <= 0){
-        applyGyroTerrainMeshToGl(gyroTerrainState.mesh);
-      }
-      ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
       [0, 80, 240, 700].forEach((delay)=>{
         setTimeout(()=>{
           if(!document.body.classList.contains("camera-gyro-plus-layout")) return;
@@ -16649,6 +15653,7 @@ function updateDaqMockUi(force){
     }
     function syncCameraGyroPreviewMount(){
       if(!el.gyro3dViewport || !el.cameraGyroPreviewMount) return;
+      if(el.gyro3dViewport.classList.contains("is-welcome-preview-mounted")) return;
       if(isStatusMapViewportExpanded() && gyroViewportPortalState.mountedToBody) return;
       normalizeCameraLayerDom();
       const gyroPlusLayout = document.body.classList.contains("camera-gyro-plus-layout");
@@ -17352,7 +16357,7 @@ function updateDaqMockUi(force){
         ser:"/set?safe=1&arm_lock=1&inspection=0"
       }, true);
       if(!result || !result.ok){
-        showToast("안전 명령 응답을 확인하지 못했습니다. 기체에 접근하지 말고 전원을 차단하세요.", "error", {
+        showToast("기체가 안전 상태인지 확인하지 못했습니다\n절대 접근하지 말고 전원을 차단하세요.", "error", {
           key:"mission-standby-safety-failed",
           duration:7000
         });
@@ -17472,7 +16477,7 @@ function updateDaqMockUi(force){
           await enforceMissionStandbySafety([]);
           return;
         }
-        showToast("미션 대기 진입 실패: " + (reason || "보드 응답 없음"), "error", {
+        showToast("미션 대기를 시작하지 못했습니다\n" + noticeReason(reason), "error", {
           key:"mission-standby-failed",
           duration:4500
         });
@@ -17483,7 +16488,7 @@ function updateDaqMockUi(force){
       updateMissionStandbyButtonUi();
       setButtonsFromState(currentSt, lockoutLatched, true);
       addLogLine("미션 대기 · 1단 ARM 해제 시 즉시 T+ 및 미션 제어권 획득", "MISSION");
-      showToast("미션 대기 중 · 1단 ARM 해제를 감시합니다.", "success", {
+      showToast("미션 대기를 시작했습니다\n1단 ARM이 풀리면 이륙으로 판단합니다. 접근하지 마세요.", "success", {
         key:"mission-standby-active",
         duration:4200
       });
@@ -17505,20 +16510,20 @@ function updateDaqMockUi(force){
       }
       if(lockoutLatched || safetyModeEnabled || !isControlUnlocked()){
         showToast(!isControlUnlocked()
-          ? "설비 점검을 완료한 뒤 미션 대기를 시작하세요."
-          : "안전 모드 또는 제어 제한을 해제한 뒤 다시 시도하세요.", "notice", {
+          ? "먼저 설비 점검을 해야 합니다\n점검을 통과하면 미션 대기를 시작할 수 있습니다."
+          : "지금은 미션 대기를 시작할 수 없습니다\n안전 모드나 제어 잠금을 풀고 다시 시도하세요.", "notice", {
           key:"mission-standby-blocked"
         });
         return;
       }
       if(!(connOk || serialConnected || simEnabled)){
-        showToast("에비오닉스 연결 후 미션 대기를 시작하세요.", "notice", {key:"mission-standby-link"});
+        showToast("기체 보드가 연결되지 않았습니다\n연결한 뒤 미션 대기를 시작하세요.", "notice", {key:"mission-standby-link"});
         return;
       }
       hideMobileControlsPanel();
       const settingsReady = await refreshMissionTimingFromBoard();
       if(!settingsReady){
-        showToast("보드에 저장된 미션 타이머를 확인할 수 없어 미션 대기를 중단했습니다.", "error", {
+        showToast("미션 대기를 시작하지 않았습니다\n보드에 저장된 미션 시간을 확인하지 못했습니다. 연결을 확인하세요.", "error", {
           key:"mission-settings-unavailable",
           duration:5200
         });
@@ -17547,7 +16552,7 @@ function updateDaqMockUi(force){
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
           addLogLine("강제 미션 CH2 시점 도달 · T+3.000 s", "MISSION");
-          showToast("T+3.0초 · 펌웨어 CH2 서보 구동 시점", "info", {key:"virtual-mission-ch2"});
+          showToast("이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
       }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
         statusText = "강제 CH1 · 단분리 시퀀스";
@@ -17555,7 +16560,7 @@ function updateDaqMockUi(force){
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
           addLogLine("강제 미션 CH1 시점 도달 · T+2.000 s", "MISSION");
-          showToast("T+2.0초 · 펌웨어 CH1 서보 구동 시점", "info", {key:"virtual-mission-ch1"});
+          showToast("이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
 
@@ -17617,16 +16622,16 @@ function updateDaqMockUi(force){
       }
       if(completed){
         addLogLine("시간 기반 강제 미션 타임라인 완료", "MISSION");
-        showToast("강제 미션 타임라인이 완료되었습니다.", "success", {key:"virtual-mission-complete"});
+        showToast("강제 미션이 끝났습니다", "success", {key:"virtual-mission-complete"});
       }else if(reason === "failed"){
         addLogLine("강제 미션 명령 전송 실패", "ERR");
-        showToast("강제 미션 명령을 전달하지 못했습니다.", "error", {key:"forced-mission-failed"});
+        showToast("강제 미션을 시작하지 못했습니다\n보드 연결을 확인하고 다시 시도하세요.", "error", {key:"forced-mission-failed"});
       }else if(reason === "board"){
         addLogLine("실제 보드 시퀀스 감지 · 가상 미션 자동 종료", "VIRTUAL");
-        showToast("실제 보드 시퀀스를 감지해 가상 미션을 종료했습니다.", "notice", {key:"virtual-mission-board"});
+        showToast("가상 미션을 멈췄습니다\n보드에서 실제 시퀀스가 시작됐습니다. 접근하지 마세요.", "notice", {key:"virtual-mission-board"});
       }else{
         addLogLine("강제 미션 사용자 중단 · 대기 중인 서보 동작 취소", "MISSION");
-        showToast("강제 미션을 중단했습니다.", "notice", {key:"virtual-mission-stop"});
+        showToast("강제 미션을 멈췄습니다", "notice", {key:"virtual-mission-stop"});
       }
     }
 
@@ -17651,8 +16656,8 @@ function updateDaqMockUi(force){
       hideMobileControlsPanel();
       if(!canStartForcedTimedMission()){
         const message = safetyModeEnabled
-          ? "안전 모드에서는 강제 미션을 실행할 수 없습니다."
-          : "다른 시퀀스가 진행 중이거나 현재 제어가 잠겨 있습니다.";
+          ? "안전 모드에서는 강제 미션을 할 수 없습니다\n안전 모드를 끈 뒤 다시 시도하세요."
+          : "지금은 강제 미션을 할 수 없습니다\n다른 시퀀스가 진행 중이거나 제어가 잠겨 있습니다.";
         showToast(message, lockoutLatched ? "error" : "notice", {key:"forced-mission-blocked"});
         return;
       }
@@ -17661,7 +16666,7 @@ function updateDaqMockUi(force){
         return;
       }
       if(!(connOk || serialConnected || simEnabled)){
-        showToast("에비오닉스 연결 후 강제 미션을 실행하세요.", "notice", {key:"forced-mission-link"});
+        showToast("기체 보드가 연결되지 않았습니다\n연결한 뒤 강제 미션을 시작하세요.", "notice", {key:"forced-mission-link"});
         return;
       }
       updateMissionStandbyReviewValues();
@@ -17675,7 +16680,7 @@ function updateDaqMockUi(force){
       }
       if(!canStartForcedTimedMission()){
         hideMissionForceConfirm();
-        showToast("현재 상태가 변경되어 강제 미션을 시작하지 않았습니다.", "notice", {key:"forced-mission-state-changed"});
+        showToast("강제 미션을 시작하지 않았습니다\n확인하는 사이에 기체 상태가 바뀌었습니다. 다시 확인하세요.", "notice", {key:"forced-mission-state-changed"});
         return;
       }
       hideMissionForceConfirm();
@@ -17683,7 +16688,7 @@ function updateDaqMockUi(force){
         !isControlUnlocked() ||
         !(connOk || serialConnected || simEnabled)
       ){
-        showToast("설비 점검과 에비오닉스 연결 상태를 다시 확인하세요.", "notice", {key:"forced-mission-preflight"});
+        showToast("강제 미션을 시작할 수 없습니다\n설비 점검과 기체 보드 연결을 다시 확인하세요.", "notice", {key:"forced-mission-preflight"});
         return;
       }
       virtualMissionActive = true;
@@ -17691,7 +16696,7 @@ function updateDaqMockUi(force){
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
       addLogLine("펌웨어 시간 기반 강제 미션 요청 · 파이로 출력 없음", "MISSION");
-      showToast("강제 미션 요청 · T+2초/3초에 실제 서보가 동작합니다.", "warn", {key:"forced-mission-start"});
+      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 서보가 움직입니다. 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);
@@ -18014,9 +17019,302 @@ function prepareLinkQualityCanvas(canvas){
       return !isMobileLayout() && TABLET_CONTROLS_MEDIA.matches && isTouchCapableDevice();
     }
 
+/* Shared look of desktop modals: one place and one shape, the split-screen card's. Styles: ui/desktop/side-modals.css. */
+// Full-page tools and progress veils keep their own layout; every other modal becomes a left card.
+const FULL_PAGE_OVERLAYS=new Set(["missionOverlay","replayDataPickerOverlay","replaySeekOverlay","intelligentMobileReturn"]);
+const SIDE_MODAL_ICON_PATHS=Object.freeze({
+  power:"M12 3v8M7 6.2a8 8 0 1 0 10 0",
+  servo:"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 12l3.8-3.8M12 3.5V6",
+  flame:"M12 3c.6 3.4 5.5 5.6 5.5 10.8a5.5 5.5 0 0 1-11 0c0-2.2 1-3.7 2.2-4.9.3 1.5 1 2.3 1.9 2.7C10.3 8.5 10.5 5.5 12 3z",
+  storage:"M6 3h8.5L19 7.5V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1zM9 7v3M12.5 7v3",
+  download:"M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14",
+  trash:"M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13",
+  target:"M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 3v4M12 17v4M3 12h4M17 12h4",
+  temp:"M9 13.8V5.5a3 3 0 0 1 6 0v8.3a4.5 4.5 0 1 1-6 0zM12 9v8",
+  chart:"M4 4.5V19.5H20M8 15l3.5-4 3 2.5L19 8",
+  pin:"M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11zM12 7.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z",
+  chip:"M7 7h10v10H7zM10 4v3M14 4v3M10 17v3M14 17v3M4 10h3M4 14h3M17 10h3M17 14h3",
+  link:"M2.5 9.2a13.5 13.5 0 0 1 19 0M5.8 12.7a8.8 8.8 0 0 1 12.4 0M9 16.1a4.2 4.2 0 0 1 6 0M12 19.5v.1",
+  usb:"M12 20.5V4.5M9.5 7L12 4.2 14.5 7M12 16l4.5-3v-3M12 14l-4.5-2.5V9",
+  sliders:"M4 7h8M18 7h2M15 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 17h2M12 17h8M9 14a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  report:"M6.5 3.5H14l4 4v13H6.5zM14 3.5v4h4M9.5 12h5M9.5 16h5",
+  warn:"M12 4 2.8 19.5h18.4zM12 10v4.5M12 17v.1",
+  lock:"M5 10.5h14V21H5zM8 10.5V7.3a4 4 0 0 1 8 0v3.2",
+  flag:"M6 21V4h12l-2.5 4L18 12H6",
+  launcher:"M5 20.5h14M12 20.5V5M8 9l4-4.5L16 9",
+  list:"M4 6.5 5.5 8 8 5M4 12.5 5.5 14 8 11M11.5 7H20M11.5 13H20M11.5 19H20M4.5 19H7",
+  screen:"M3.5 5h17v11.5h-17zM9 20h6",
+  scale:"M12 4v16M7 20h10M5 8h14M5 8l-2.5 5.5h5zM19 8l-2.5 5.5h5z",
+  battery:"M4.5 7.5h12a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5h-12A2.5 2.5 0 0 1 2 14v-4a2.5 2.5 0 0 1 2.5-2.5zM22 10.5v3M6 11v2",
+  info:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.8v.1"
+});
+const SIDE_MODAL_ICONS=Object.freeze({
+  rebootConfirmOverlay:"power",hardwareServoOverlay:"servo",pyroControlOverlay:"flame",pyroConfirmOverlay:"flame",confirmOverlay:"flame",forceOverlay:"flame",
+  dataListOverlay:"storage",dataResetConfirmOverlay:"trash",dataDownloadConfirmOverlay:"download",storageDownloadProgressOverlay:"download",
+  gyroZeroOverlay:"target",intelligentCalibrationOverlay:"target",loadcellOverlay:"scale",chipTempOverlay:"temp",perfOverlay:"chart",gpsHelpOverlay:"pin",
+  firmwareUpdateOverlay:"chip",flashLinkIdentityResetOverlay:"chip",flashLinkRoleConfigOverlay:"link",flashLinkStage2MismatchOverlay:"link",
+  connectMethodOverlay:"link",wifiConnectOverlay:"link",wsAlertOverlay:"link",connectionGuideOverlay:"link",disconnectOverlay:"link",serialConnectOverlay:"usb",
+  settingsOverlay:"sliders",flashLinkReportOverlay:"report",exportLeaveOverlay:"report",replayLegacyProtocolOverlay:"report",noMotorOverlay:"report",
+  missionForceOverlay:"flag",missionStandbyReviewOverlay:"flag",missionRequiredOverlay:"flag",lockoutOverlay:"lock",daqValveUnlockOverlay:"lock",
+  missionArmRiskOverlay:"warn",brownoutWarningOverlay:"warn",stage2EarlyApogeeOverlay:"warn",flightLoggingGuardOverlay:"warn",inspectionWarnOverlay:"warn",
+  launcherOverlay:"launcher",launcherAutoOverlay:"launcher",inspectionOverlay:"list",sequenceInfoOverlay:"list",mobileChartPickerOverlay:"chart",
+  replayLinkStatusOverlay:"chart",replayHudLiveOverlay:"screen",agentHelpOverlay:"info",agentIssueOverlay:"info"
+});
+// The icon sits to the left of the title, like the split-screen card's.
+function setSideModalIcon(card,id){
+  if(!card) return;
+  let icon=card.querySelector(":scope > .side-modal-icon");
+  if(!icon){
+    icon=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("class","side-modal-icon");icon.setAttribute("aria-hidden","true");
+    icon.append(document.createElementNS("http://www.w3.org/2000/svg","path"));card.append(icon);
+  }
+  icon.firstElementChild.setAttribute("d",SIDE_MODAL_ICON_PATHS[SIDE_MODAL_ICONS[id] || id] || SIDE_MODAL_ICON_PATHS.info);
+}
+function setSideModal(node,on){
+  const side=on && !FULL_PAGE_OVERLAYS.has(node.id);
+  node.classList.toggle("side-modal",side);
+  if(side) setSideModalIcon(node.firstElementChild,node.id);
+}
+
+/* Details behind the status bar of the 3D view: signal, battery, board temperature, storage and ARM. Each opens in
+ * the split-screen card's place with its current value, the last minutes as a chart and what the numbers mean.
+ * The card has no backdrop, so ABORT and the 3D view stay usable. Values the board does not send are never invented. */
+const STATUS_TREND=Object.freeze({everyMs:500,keepMs:300000,minWindowMs:60000,gapMs:2500});
+const statusTrend={source:"",samples:[],connectedAt:0,storage:null,flags:{}};
+const statusDetail={kind:"",timer:0,hover:null};
+const STATUS_DETAILS=Object.freeze({
+  link:{title:"수신 상태",icon:"link",key:"rate",chart:"초당 수신 횟수",unit:" Hz",digits:0,from:0,span:10},
+  battery:{title:"배터리",icon:"battery",key:"volts",chart:"전압",unit:" V",digits:2,span:.2},
+  temp:{title:"보드 온도",icon:"temp",key:"temp",chart:"온도",unit:"°C",digits:1,span:10,limits:[[60,"주의"],[75,"위험"]]},
+  storage:{title:"저장공간",icon:"storage",key:"storage",unit:"%",digits:1},
+  arm:{title:"ARM",icon:"lock",key:"arm",chart:"켜짐 기록"}
+});
+
+function getStatusSource(stage){
+  if(replaySourceActive || replayUiActive) return "replay:"+stage;
+  return (simEnabled?"sim:":"live:")+stage;
+}
+// Called with every status bar update. NaN marks a value that is not there; the chart leaves a gap.
+function recordStatusTrend(values,now=Date.now()){
+  const source=getStatusSource(values.stage),last=statusTrend.samples.at(-1);
+  if(statusTrend.source!==source || (last && now<last.t)) Object.assign(statusTrend,{source,samples:[],connectedAt:0});
+  if(values.connected) statusTrend.connectedAt=now;
+  statusTrend.storage=values.storageInfo;statusTrend.flags=values.flags;
+  const {connected,rate,volts,pct,temp,storage,arm}=values,sample={t:now,connected,rate,volts,pct,temp,storage,arm},previous=statusTrend.samples.at(-1);
+  if(previous && now-previous.t<STATUS_TREND.everyMs) statusTrend.samples[statusTrend.samples.length-1]={...sample,t:previous.t};
+  else statusTrend.samples.push(sample);
+  while(statusTrend.samples.length && now-statusTrend.samples[0].t>STATUS_TREND.keepMs) statusTrend.samples.shift();
+}
+function getStatusTrendStats(samples,key){
+  const values=samples.map(sample=>sample[key]).filter(Number.isFinite);
+  if(!values.length) return null;
+  return {last:values.at(-1),min:Math.min(...values),max:Math.max(...values),average:values.reduce((sum,value)=>sum+value,0)/values.length};
+}
+// Two or three round grid values that enclose the data. from fixes the lower end, span keeps noise from filling the plot.
+function getStatusChartScale(stats,{from,span}){
+  let low=from ?? stats.min,high=stats.max;
+  if(high-low<span){const middle=(high+low)/2;low=from ?? middle-span/2;high=low+span;}
+  const raw=(high-low)/2,power=10**Math.floor(Math.log10(raw)),step=[1,2,2.5,5,10].map(n=>n*power).find(n=>n>=raw*.999);
+  const start=Math.floor(low/step+1e-6)*step,ticks=[start];
+  while(ticks.at(-1)<high-step*1e-6) ticks.push(start+ticks.length*step);
+  return {low:start,high:ticks.at(-1),ticks};
+}
+function getStatusChartWindow(samples,now){
+  return Math.max(STATUS_TREND.minWindowMs,samples.length?Math.min(STATUS_TREND.keepMs,now-samples[0].t):0);
+}
+// Connected runs of samples; missing values and pauses break the line.
+function getStatusChartRuns(samples,key){
+  const runs=[];let run=null,previous=0;
+  for(const sample of samples){
+    if(!Number.isFinite(sample[key])){run=null;continue;}
+    if(!run || sample.t-previous>STATUS_TREND.gapMs) runs.push(run=[]);
+    run.push(sample);previous=sample.t;
+  }
+  return runs;
+}
+function formatStatusAgo(ms){
+  const seconds=Math.max(0,Math.round(ms/1000));
+  return seconds<60?seconds+"초 전":Math.floor(seconds/60)+"분"+(seconds%60?" "+seconds%60+"초":"")+" 전";
+}
+
+// What the card says for one kind: headline, one plain sentence, rows.
+function describeStatusDetail(kind,now=Date.now()){
+  const spec=STATUS_DETAILS[kind],samples=statusTrend.samples,last=samples.at(-1) || {},stats=getStatusTrendStats(samples,spec.key),flags=statusTrend.flags || {};
+  const show=value=>Number.isFinite(value)?value.toFixed(spec.digits)+spec.unit:"--",connected=!!last.connected,rows=[];
+  const range=()=>{if(stats) rows.push(["평균",show(stats.average)],["최저",show(stats.min)],["최고",show(stats.max)]);};
+  const waiting=connected?"":"보드와 연결되면 표시됩니다.";
+  let value=show(last[spec.key]),text="",tone="";
+  if(kind==="link"){
+    if(connected) text="보드에서 데이터를 받고 있습니다.";
+    else{text=statusTrend.connectedAt?"데이터가 끊겼습니다. 전원과 안테나를 확인하세요.":"아직 받은 데이터가 없습니다.";tone=statusTrend.connectedAt?"bad":"";}
+    rows.push(["연결 방식",flags.route || "--"]);range();
+    if(Number.isFinite(flags.rssi)) rows.push(["신호 세기",Math.round(flags.rssi)+" dBm"]);
+    if(Number.isFinite(flags.loss)) rows.push(["손실",flags.loss.toFixed(1)+"%"]);
+    if(!connected && statusTrend.connectedAt) rows.push(["마지막 수신",formatStatusAgo(now-statusTrend.connectedAt)]);
+  }else if(kind==="battery"){
+    const known=Number.isFinite(last.volts) || Number.isFinite(last.pct);
+    if(!Number.isFinite(last.volts) && Number.isFinite(last.pct)) value=Math.round(last.pct)+"%";
+    if(!known) text=waiting || "이 보드는 배터리 전압을 보내지 않습니다.";
+    else if(last.pct<20){text="배터리가 거의 없습니다. 충전하거나 교체하세요.";tone="bad";}
+    else if(last.pct<40){text="배터리가 얼마 남지 않았습니다.";tone="warn";}
+    else text="배터리가 충분합니다.";
+    if(Number.isFinite(last.pct)) rows.push(["잔량",Math.round(last.pct)+"%"]);
+    range();
+  }else if(kind==="temp"){
+    if(!Number.isFinite(last.temp)) text=waiting || "이 보드는 온도를 보내지 않습니다.";
+    else if(last.temp>=75){text="너무 뜨겁습니다. 전원을 끄고 식히세요.";tone="bad";}
+    else if(last.temp>=60){text="온도가 높습니다. 햇빛을 가리고 바람이 통하게 하세요.";tone="warn";}
+    else text="정상 온도입니다.";
+    range();
+    if(stats) rows.push(["기준","60°C 주의 · 75°C 위험"]);
+  }else if(kind==="storage"){
+    const info=statusTrend.storage || {},capacity=Number(info.capacity_bytes)||0,used=Number(info.used_bytes)||0,records=Number(info.record_count ?? info.records);
+    if(!Number.isFinite(last.storage)) text=waiting || "저장공간 정보를 아직 받지 못했습니다.";
+    else if(last.storage>=90){text="거의 찼습니다. 기록을 내려받고 비우세요.";tone="warn";}
+    else text="기록할 공간이 충분합니다.";
+    // The simulator has no memory chip, only a percentage.
+    if(capacity>1) rows.push(["사용",formatBytesCompact(used)],["남음",formatBytesCompact(Math.max(0,capacity-used))],["전체",formatBytesCompact(capacity)]);
+    if(capacity>1 && Number.isFinite(records)) rows.push(["기록 수",records.toLocaleString()+"개"]);
+  }else{
+    const on=last.arm===1;
+    value=Number.isFinite(last.arm)?(on?"ON":"OFF"):"--";
+    if(!Number.isFinite(last.arm)) text=waiting || "ARM 상태를 아직 받지 못했습니다.";
+    else if(on){text="ARM 스위치가 켜져 있습니다. 기체에 가까이 가지 마세요.";tone="warn";}
+    else text="ARM 스위치가 꺼져 있습니다.";
+    const since=Number.isFinite(last.arm)?samples.findLastIndex(sample=>sample.arm!==last.arm):-1;
+    if(since>=0) rows.push([on?"켜진 시각":"꺼진 시각",formatStatusAgo(now-samples[Math.min(samples.length-1,since+1)].t)]);
+    if(flags.igniter!=null) rows.push(["이그나이터",flags.igniter?"연결됨":"연결 안 됨"]);
+    if(flags.safety!=null) rows.push(["안전 모드",flags.safety?"켜짐":"꺼짐"]);
+    if(flags.lockout!=null) rows.push(["제어 잠금",flags.lockout?"잠김":"없음"]);
+  }
+  if(statusTrend.source.startsWith("sim")) rows.push(["데이터","시뮬레이션 값"]);
+  return {value,text,tone,rows,stats};
+}
+
+function createStatusSvg(name,attributes,text){
+  const node=document.createElementNS("http://www.w3.org/2000/svg",name);
+  for(const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
+  if(text!=null) node.textContent=text;
+  return node;
+}
+const STATUS_PLOT=Object.freeze({width:316,height:132,left:0,right:40,top:8,bottom:20});
+function drawStatusChart(card,kind,now){
+  const spec=STATUS_DETAILS[kind],figure=card.querySelector(".status-detail-chart"),svg=figure.querySelector("svg"),samples=statusTrend.samples;
+  const stats=getStatusTrendStats(samples,spec.key),P=STATUS_PLOT,meter=kind==="storage";
+  figure.hidden=!stats;
+  if(!stats) return;
+  svg.replaceChildren();
+  const height=meter?10:kind==="arm"?44:P.height,right=kind==="arm"||meter?0:P.right,plotRight=P.width-right,add=(name,attributes,text)=>svg.append(createStatusSvg(name,attributes,text));
+  svg.setAttribute("viewBox",`0 0 ${P.width} ${height}`);
+  figure.querySelector("figcaption").hidden=meter;
+  if(meter){
+    add("rect",{class:"track",x:0,y:1,width:P.width,height:8,rx:4});
+    if(stats.last>0) add("rect",{class:"fill"+(stats.last>=90?" is-warn":""),x:0,y:1,width:Math.max(8,P.width*Math.min(1,stats.last/100)),height:8,rx:4});
+    svg.setAttribute("aria-label",`저장공간 ${stats.last.toFixed(1)}% 사용`);
+    return;
+  }
+  const span=getStatusChartWindow(samples,now),x=t=>plotRight-(now-t)/span*(plotRight-P.left),bottom=height-P.bottom,runs=getStatusChartRuns(samples,spec.key);
+  figure.querySelector(".status-detail-chart-name").textContent=spec.chart;
+  add("text",{class:"tick",x:P.left,y:height-4},formatStatusAgo(span));add("text",{class:"tick",x:plotRight,y:height-4,"text-anchor":"end"},"지금");
+  let y=null;
+  if(kind==="arm"){
+    add("rect",{class:"track",x:P.left,y:6,width:plotRight-P.left,height:12,rx:3});
+    for(const run of runs) for(let i=0;i<run.length;i++){
+      if(run[i].arm!==1) continue;
+      let end=i;while(run[end+1]?.arm===1) end++;
+      const from=x(run[i].t),to=run[end+1]?x(run[end+1].t):Math.min(plotRight,x(run[end].t+STATUS_TREND.everyMs));
+      add("rect",{class:"fill is-warn",x:from.toFixed(1),y:6,width:Math.max(2,to-from).toFixed(1),height:12,rx:3});i=end;
+    }
+  }else{
+    const scale=getStatusChartScale(stats,spec),digits=Math.max(0,Math.min(3,Math.ceil(-Math.log10(scale.ticks[1]-scale.ticks[0])+(String(+(scale.ticks[1]-scale.ticks[0]).toPrecision(2)).includes("25")?1:0))));
+    y=value=>bottom-(value-scale.low)/(scale.high-scale.low)*(bottom-P.top);
+    for(const tick of scale.ticks){
+      add("line",{class:"grid",x1:P.left,x2:plotRight,y1:y(tick),y2:y(tick)});
+      add("text",{class:"tick",x:P.width,y:y(tick)+3.5,"text-anchor":"end"},tick.toFixed(digits));
+    }
+    for(const [limit,name] of spec.limits || []) if(limit>scale.low && limit<scale.high){
+      add("line",{class:"limit",x1:P.left,x2:plotRight,y1:y(limit),y2:y(limit)});add("text",{class:"tick",x:P.left,y:y(limit)-4},`${name} ${limit}${spec.unit}`);
+    }
+    for(const run of runs) add("path",{class:"line",d:run.map((sample,i)=>(i?"L":"M")+x(sample.t).toFixed(1)+" "+y(sample[spec.key]).toFixed(1)).join("")+(run.length===1?"h.1":"")});
+    const latest=runs.at(-1)?.at(-1);
+    if(latest && now-latest.t<STATUS_TREND.gapMs) add("circle",{class:"dot",cx:x(latest.t),cy:y(latest[spec.key]),r:4});
+  }
+  svg.setAttribute("aria-label",kind==="arm"?`최근 ${formatStatusAgo(span)}부터의 ARM 기록`:`${spec.chart}, 최저 ${stats.min.toFixed(spec.digits)}, 최고 ${stats.max.toFixed(spec.digits)}${spec.unit}`);
+  // Reading a point: the nearest sample to the pointer.
+  const readout=figure.querySelector(".status-detail-chart-value");
+  readout.textContent="";
+  if(statusDetail.hover==null) return;
+  const at=now-(plotRight-statusDetail.hover)/(plotRight-P.left)*span;
+  let near=null;for(const run of runs) for(const sample of run) if(!near || Math.abs(sample.t-at)<Math.abs(near.t-at)) near=sample;
+  if(!near || Math.abs(near.t-at)>Math.max(STATUS_TREND.gapMs,span/40)) return;
+  add("line",{class:"cursor",x1:x(near.t),x2:x(near.t),y1:kind==="arm"?2:P.top,y2:kind==="arm"?22:bottom});
+  if(y) add("circle",{class:"dot",cx:x(near.t),cy:y(near[spec.key]),r:4});
+  readout.textContent=(kind==="arm"?(near.arm?"ON":"OFF"):near[spec.key].toFixed(spec.digits)+spec.unit)+" · "+formatStatusAgo(now-near.t);
+}
+function renderStatusDetail(now=Date.now()){
+  const card=document.getElementById("statusDetailCard"),kind=statusDetail.kind;
+  if(!card || !kind) return;
+  // The card belongs to the status bar; another page has its own.
+  if(!document.body.classList.contains("camera-view-active")){hideStatusDetail();return;}
+  const {value,text,tone,rows}=describeStatusDetail(kind,now),set=(node,next)=>{if(node.textContent!==next) node.textContent=next;};
+  set(card.querySelector("h2"),STATUS_DETAILS[kind].title);
+  const big=card.querySelector(".status-detail-value");set(big,value);
+  const note=card.querySelector(".status-detail-text");set(note,text);note.dataset.tone=tone;
+  const list=card.querySelector("dl"),signature=rows.map(row=>row[0]).join("|");
+  if(list.dataset.rows!==signature){
+    list.dataset.rows=signature;
+    list.replaceChildren(...rows.map(([name])=>{const row=document.createElement("div"),term=document.createElement("dt"),data=document.createElement("dd");term.textContent=name;row.append(term,data);return row;}));
+  }
+  list.querySelectorAll("dd").forEach((node,i)=>set(node,rows[i][1]));
+  card.querySelector('[data-status-action="storage"]').hidden=kind!=="storage";
+  drawStatusChart(card,kind,now);
+}
+function syncStatusDetailTriggers(){
+  document.querySelectorAll("[data-status-detail]").forEach(item=>item.setAttribute("aria-expanded",String(item.dataset.statusDetail===statusDetail.kind)));
+}
+function showStatusDetail(kind){
+  const card=document.getElementById("statusDetailCard");
+  if(!card || !STATUS_DETAILS[kind]) return;
+  if(statusDetail.kind===kind){hideStatusDetail();return;}
+  // A docked tool shares this place.
+  if(hasControlCenterSurface() && !dismissAllControlCenterSurfaces()) return;
+  statusDetail.kind=kind;statusDetail.hover=null;
+  setSideModalIcon(card,STATUS_DETAILS[kind].icon);
+  card.classList.remove("hidden");document.body.classList.add("status-detail-open");
+  clearInterval(statusDetail.timer);statusDetail.timer=setInterval(renderStatusDetail,STATUS_TREND.everyMs,undefined);
+  renderStatusDetail();syncStatusDetailTriggers();placeNotificationRail();
+}
+function hideStatusDetail(){
+  const card=document.getElementById("statusDetailCard");
+  if(!card || !statusDetail.kind) return;
+  clearInterval(statusDetail.timer);statusDetail.kind="";
+  card.classList.add("hidden");document.body.classList.remove("status-detail-open");
+  syncStatusDetailTriggers();placeNotificationRail();
+}
+function mountStatusDetails(){
+  const card=document.getElementById("statusDetailCard");
+  if(!card) return;
+  const scope=window.Flash7.createScope("status-details");
+  window.Flash7.appScope.add(()=>scope.dispose());
+  document.querySelectorAll("[data-status-detail]").forEach(item=>{
+    scope.listen(item,"click",()=>showStatusDetail(item.dataset.statusDetail));
+    scope.listen(item,"keydown",event=>{
+      if(event.key!=="Enter" && event.key!==" ") return;
+      event.preventDefault();showStatusDetail(item.dataset.statusDetail);
+    });
+  });
+  card.querySelector('[data-status-action="close"]').addEventListener("click",hideStatusDetail);
+  card.querySelector('[data-status-action="storage"]').addEventListener("click",event=>{event.stopPropagation();hideStatusDetail();void showDataListOverlay();});
+  const svg=card.querySelector("svg.status-detail-plot");
+  svg.addEventListener("pointermove",event=>{const box=svg.getBoundingClientRect();statusDetail.hover=(event.clientX-box.left)/Math.max(1,box.width)*STATUS_PLOT.width;renderStatusDetail();});
+  svg.addEventListener("pointerleave",()=>{statusDetail.hover=null;renderStatusDetail();});
+  scope.listen(document,"keydown",event=>{if(event.key==="Escape") hideStatusDetail();});
+}
+
 /* Dock existing tool surfaces without replacing their controls or command lifecycle. */
 const controlCenterSurfaceSpecs = Object.freeze({
-  daqValveUnlockOverlay:{title:"밸브 제어 잠금 해제", close:"#daqValveUnlockCancel", width:400, contextual:true},
+  daqValveUnlockOverlay:{title:"밸브 제어 잠금 해제", close:"#daqValveUnlockCancel", width:400, contextual:true, returnHome:true},
   settingsOverlay:{title:"설정", close:"#settingsClose", width:480, dismiss:()=>hideSettings()},
   loadcellOverlay:{title:"로드셀 보정", close:"#loadcellClose", width:440},
   chipTempOverlay:{title:"칩 온도", close:"#chipTempClose", width:480},
@@ -18050,25 +17348,38 @@ function isControlCenterSurface(node){
 }
 function hasControlCenterSurface(){ return controlCenterSurfaceStack.length > 0; }
 
+// The desktop drawer shows one group of rows at a time; phones ignore the choice and list everything.
+function setControlCenterTab(name){
+  const panel = document.getElementById("controlCenterPanel");
+  if(!panel) return;
+  panel.dataset.controlTab = name;
+  panel.querySelectorAll("[data-control-tab-target]").forEach(button=>{
+    button.setAttribute("aria-pressed", String(button.dataset.controlTabTarget === name));
+  });
+  document.getElementById("controlCenterHome").scrollTop = 0;
+}
+
 function refreshControlCenterSurface(){
   const panel = document.getElementById("controlCenterPanel");
   if(!panel) return;
   const top = controlCenterSurfaceStack[controlCenterSurfaceStack.length - 1];
   const home = document.getElementById("controlCenterHome");
   const content = document.getElementById("controlCenterContent");
-  const back = panel.querySelector('[data-control-center-action="back"]');
   const title = document.getElementById("controlCenterPageTitle");
   if(title) title.textContent = top ? top.spec.title : "제어 센터";
   if(home) home.hidden = !!top;
   if(content) content.hidden = !top;
-  if(back){
-    back.hidden = !top;
-    back.setAttribute("aria-label", controlCenterSurfaceStack.length > 1 ? "이전 화면으로" : "제어 센터 메뉴로");
-    back.disabled = !!top && !top.spec.close && !top.spec.dismiss;
-  }
   const close = panel.querySelector(".control-center-close");
-  if(close) close.disabled = !!top && !top.spec.close && !top.spec.dismiss;
-  panel.classList.toggle("is-detail", !!top);
+  if(close){
+    close.disabled = !!top && !top.spec.close && !top.spec.dismiss;
+    close.textContent = isDesktopLayout() && top && /Cancel/.test(top.spec.close || "") ? "취소" : "닫기";
+    close.setAttribute("aria-label", top ? top.spec.title + " 닫기" : "제어 센터 닫기");
+  }
+  if(top) setSideModalIcon(panel, top.node.id);
+  // On desktop, settings fill the same right-hand drawer as the control center; other tools use the side card.
+  const inDrawer = !!top && top.node.id === "settingsOverlay" && isDesktopLayout();
+  panel.classList.toggle("is-detail", !!top && !inDrawer);
+  panel.classList.toggle("is-settings", inDrawer);
   if(top) panel.style.setProperty("--control-center-detail-width", top.spec.width + "px");
   else panel.style.removeProperty("--control-center-detail-width");
   controlCenterSurfaceStack.forEach(entry=>{
@@ -18084,10 +17395,15 @@ function mountControlCenterSurface(node){
   const content = document.getElementById("controlCenterContent");
   if(!spec || !content || (spec.contextual && !controlCenterIsOpen())) return false;
   if(isControlCenterSurface(node)) return true;
+  hideStatusDetail();
   const dialog = node.querySelector('[role="dialog"], [role="alertdialog"]');
-  controlCenterSurfaceStack.push({node, spec, parent:node.parentNode, next:node.nextSibling,
+  // The panel's own bottom button stands in for this one on desktop.
+  const ownClose = spec.close && node.querySelector(spec.close);
+  if(ownClose) ownClose.setAttribute("data-panel-close", "");
+  controlCenterSurfaceStack.push({node, spec, ownClose, parent:node.parentNode, next:node.nextSibling,
     dialog, modal:dialog && dialog.getAttribute("aria-modal"), inert:node.inert,
-    focus:document.activeElement, scroll:el.controlCenterPanel.scrollTop, contentScroll:content.scrollTop});
+    focus:document.activeElement, scroll:el.controlCenterPanel.scrollTop, contentScroll:content.scrollTop,
+    homeScroll:document.getElementById("controlCenterHome").scrollTop});
   content.appendChild(node);
   node.classList.add("control-center-surface");
   if(dialog) dialog.setAttribute("aria-modal", "false");
@@ -18105,6 +17421,7 @@ function releaseControlCenterSurface(node){
   const entry = controlCenterSurfaceStack.splice(index, 1)[0];
   node.classList.remove("control-center-surface", "is-control-center-suspended");
   node.inert = entry.inert;
+  if(entry.ownClose) entry.ownClose.removeAttribute("data-panel-close");
   if(entry.dialog){
     if(entry.modal == null) entry.dialog.removeAttribute("aria-modal");
     else entry.dialog.setAttribute("aria-modal", entry.modal);
@@ -18114,10 +17431,13 @@ function releaseControlCenterSurface(node){
   if(wasTop){
     el.controlCenterPanel.scrollTop = entry.scroll;
     document.getElementById("controlCenterContent").scrollTop = entry.contentScroll;
+    document.getElementById("controlCenterHome").scrollTop = entry.homeScroll;
     if(entry.focus && entry.focus.isConnected && !entry.focus.closest('[hidden],.hidden,[inert]')){
       entry.focus.focus({preventScroll:true});
     }
   }
+  // On desktop a finished tool leaves nothing open, like any other modal.
+  if(!controlCenterSurfaceStack.length && !entry.spec.returnHome && isDesktopLayout() && controlCenterIsOpen()) setControlCenterOpen(false);
   return true;
 }
 
@@ -18135,7 +17455,8 @@ function dismissControlCenterSurface(){
   return !isControlCenterSurface(entry.node);
 }
 
-function navigateControlCenterBack(){
+// The one way out of a tool: leave a storage sub-list, then a nested tool, then the tool itself.
+function closeControlCenterSurface(){
   const entry = controlCenterSurfaceStack[controlCenterSurfaceStack.length - 1];
   if(entry && entry.node.id === "dataListOverlay"){
     const back = entry.node.querySelector("#dataListBackBtn");
@@ -18144,7 +17465,8 @@ function navigateControlCenterBack(){
       return;
     }
   }
-  dismissControlCenterSurface();
+  if(controlCenterSurfaceStack.length > 1 || (entry && entry.spec.returnHome)) dismissControlCenterSurface();
+  else setControlCenterOpen(false);
 }
 
 function dismissAllControlCenterSurfaces(){
@@ -18157,6 +17479,9 @@ function dismissAllControlCenterSurfaces(){
 /* Start views reuse the existing mission and replay controls without modal shells. */
 let welcomeMissionSettingsState=null;
 let welcomeReplayPickerState=null;
+let welcomeSimulationMode=null;
+let welcomeVehiclePortal=null;
+let welcomeVehicleTransition=null;
 const welcomeConnectionSurfaces=new Map();
 let welcomeBoardLink=null;
 function recordWelcomeBoardLink(data,source){
@@ -18190,38 +17515,191 @@ function releaseWelcomeConnectionSurface(node){
 function setWelcomeStartView(view){
   const root=el.welcomeConnectScreen;
   if(!root) return;
-  const next=["flight","simulation","replay","mission","fc"].includes(view) ? view : "flight";
+  const next=["flight","replay","mission","fc"].includes(view) ? view : "flight";
+  setWelcomeSimulationChoicesVisible(false,false);
   root.dataset.welcomeView=next;
   if(next!=="mission" && welcomeMissionSettingsState) finishWelcomeMissionSettings();
   if(next!=="replay" && welcomeReplayPickerState) setReplayDataPickerVisible(false);
-  for(const [id,name] of [["welcomeSimulationChoices","simulation"],["welcomeReplayPane","replay"],["welcomeMissionPane","mission"],["welcomeFcGuide","fc"]]){
+  for(const [id,name] of [["welcomeReplayPane","replay"],["welcomeMissionPane","mission"],["welcomeFcGuide","fc"]]){
     const node=document.getElementById(id);if(node) node.hidden=next!==name;
   }
-  for(const [id,name] of [["welcomeFlightBtn","flight"],["welcomeReplayBtn","replay"],["welcomeSimConnectBtn","simulation"]]){
-    const node=document.getElementById(id);if(node) node.setAttribute("aria-pressed",String(next===name));
+  for(const [id,name] of [["welcomeFlightBtn","flight"],["welcomeReplayBtn","replay"]]){
+    const node=document.getElementById(id);
+    if(node) node.setAttribute("aria-pressed",String(next===name));
   }
-  const simulation=document.getElementById("welcomeSimConnectBtn");
-  if(simulation) simulation.setAttribute("aria-expanded",String(next==="simulation"));
   const mission=document.getElementById("welcomeMissionBtn");
   if(mission) mission.setAttribute("aria-expanded",String(next==="mission"));
   el.welcomeBoardSearchBtn?.setAttribute("aria-expanded",String(next==="fc"));
+  if(next==="flight" && welcomeSimulationMode) syncWelcomePrimaryAction();
+  syncWelcomeVehiclePreview();
+  // Fetch the launch-site ground while the home screen is open so entry does not wait for it.
+  if(welcomeSimulationMode==="flight") ensureGyroTerrain();
 }
+function restoreWelcomeVehiclePreview(){
+  const viewport=el.gyro3dViewport;
+  if(!viewport || !welcomeVehiclePortal) return;
+  const {parent,next}=welcomeVehiclePortal;
+  welcomeVehiclePortal=null;
+  parent.insertBefore(viewport,next?.parentNode===parent?next:null);
+  viewport.classList.remove("is-welcome-preview-mounted");
+}
+function syncWelcomeVehiclePreview(){
+  const viewport=el.gyro3dViewport;
+  if(!viewport) return;
+  const root=el.welcomeConnectScreen;
+  const mount=document.getElementById("welcomeVehicleMount");
+  const visible=!!welcomeSimulationMode && root?.dataset.welcomeView==="flight" && isWelcomeStartVisible();
+  if(!visible || !mount){
+    restoreWelcomeVehiclePreview();
+    return;
+  }
+  const status=document.getElementById("welcomeVehicleModelStatus");
+  if(!gyroGl){
+    if(status) status.textContent="3D 모델을 표시할 수 없습니다.";
+    return;
+  }
+  if(!welcomeVehiclePortal){
+    welcomeVehiclePortal={parent:viewport.parentNode,next:viewport.nextSibling};
+    mount.appendChild(viewport);
+    viewport.classList.add("is-welcome-preview-mounted");
+  }
+  renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+}
+// A detached copy keeps the home text on screen while the live welcome state resets.
+function createWelcomeExitLayer(){
+  const layer=el.welcomeConnectScreen.cloneNode(true);
+  layer.classList.add("is-leaving");
+  layer.setAttribute("aria-hidden","true");
+  layer.inert=true;
+  for(const field of layer.querySelectorAll("[name]")) field.removeAttribute("name");
+  const picture=layer.querySelector("canvas");
+  if(picture){
+    // WebGL contents only survive until the next composite, so draw and copy together.
+    renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+    picture.width=gyroGl.canvas.width;picture.height=gyroGl.canvas.height;
+    picture.getContext("2d")?.drawImage(gyroGl.canvas,0,0);
+  }
+  return layer;
+}
+function fadeInAroundVehicle(canvas){
+  for(let node=canvas;node.parentElement && node!==document.body;node=node.parentElement){
+    for(const sibling of node.parentElement.children){
+      if(sibling!==node && !sibling.classList.contains("is-leaving")){
+        sibling.animate([{opacity:0,offset:0}],{duration:600,delay:400,easing:"ease-out",fill:"backwards"});
+      }
+    }
+  }
+}
+function enterWelcomeSimulationWithPreview(mode){
+  const viewport=el.gyro3dViewport;
+  if(mode!=="flight" || !welcomeVehiclePortal || !viewport || !gyroGl ||
+     gyroGl.loadedRocketKey!==gyroRocketMeshKey || !gyroGl.welcomeCamera || document.hidden ||
+     window.matchMedia("(prefers-reduced-motion: reduce)").matches){
+    startWelcomeSimulation(mode);
+    return;
+  }
+  if(welcomeVehicleTransition) return;
+  const from=gyroGl.canvas.getBoundingClientRect();
+  if(!from.width || !from.height){
+    startWelcomeSimulation(mode);
+    return;
+  }
+  const body=document.body;
+  body.classList.add("welcome-vehicle-transition");
+  const transition={from,camera:gyroGl.welcomeCamera,startedAt:performance.now(),duration:1050};
+  welcomeVehicleTransition=transition;
+  const exitLayer=createWelcomeExitLayer();
+  const finish=()=>{
+    welcomeVehicleTransition=null;
+    exitLayer.remove();
+    body.classList.remove("welcome-vehicle-transition");
+    syncDesktopSplitEntry();
+    document.getElementById("desktopSplitEntry")?.animate([{opacity:0,offset:0}],{duration:300,easing:"ease-out"});
+  };
+  const draw=()=>{
+    if(welcomeVehicleTransition!==transition) return;
+    try{
+      const done=document.hidden || !simEnabled || performance.now()-transition.startedAt>=transition.duration;
+      if(done) welcomeVehicleTransition=null;
+      renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+      if(done) finish();
+      else requestAnimationFrame(draw);
+    }catch(error){
+      finish();
+      throw error;
+    }
+  };
+  try{
+    startWelcomeSimulation(mode);
+    const to=gyroGl.canvas.getBoundingClientRect();
+    // Mobile opens on another panel: dissolve the whole home picture there instead.
+    if(!to.width || !to.height || to.left>=window.innerWidth) exitLayer.classList.add("is-covering");
+    else fadeInAroundVehicle(gyroGl.canvas);
+    body.appendChild(exitLayer);
+    transition.startedAt=performance.now();
+  }catch(error){
+    finish();
+    throw error;
+  }
+  draw();
+}
+
 function openWelcomeFcGuide(){
   if(!isWelcomeStartVisible() || !isWelcomeConnectionReady()) return;
   setWelcomeStartView("fc");
   el.welcomeEnterGroundBtn?.focus({preventScroll:true});
 }
-function setWelcomeSimulationChoicesVisible(visible){
-  setWelcomeStartView(visible ? "simulation" : "flight");
-  const target=document.querySelector(visible ? '#welcomeSimulationChoices [data-simulation-mode]' : '#welcomeSimConnectBtn');
-  if(target && isWelcomeStartVisible()) target.focus({preventScroll:true});
+function setWelcomeSimulationChoicesVisible(visible,focus=true){
+  const choices=document.getElementById("welcomeSimulationChoices");
+  const trigger=document.getElementById("welcomeSimConnectBtn");
+  if(!choices || !trigger) return;
+  choices.hidden=!visible;
+  trigger.setAttribute("aria-expanded",String(visible));
+  if(focus && isWelcomeStartVisible()){
+    const target=visible ? choices.querySelector('[aria-pressed="true"]') || choices.querySelector('button') : trigger;
+    target?.focus({preventScroll:true});
+  }
+}
+function setWelcomeSimulationMode(mode){
+  welcomeSimulationMode=mode;
+  const root=el.welcomeConnectScreen;
+  if(!root) return;
+  root.dataset.welcomeSimulation=mode || "";
+  const label=root.querySelector("[data-welcome-readiness-label]");
+  if(label) label.textContent=mode?"시뮬레이션 준비":"비행 준비";
+  const title=root.querySelector("[data-welcome-simulation-title]");
+  if(title) title.textContent=mode==="daq"?"DAQ":"FLIGHT";
+  const details=root.querySelector("[data-welcome-simulation-details]");
+  if(details) details.textContent=mode==="daq"?"추진기관 · 센서 계측":"고도 · 자세 · 비행 시퀀스";
+  for(const button of root.querySelectorAll("[data-simulation-mode]")){
+    button.setAttribute("aria-pressed",String(button.dataset.simulationMode===mode));
+  }
+  if(!mode) restoreWelcomeVehiclePreview();
+}
+function selectWelcomeSimulation(mode){
+  if(!isWelcomeStartVisible() || welcomeBoardSearchBusy || !["flight","daq"].includes(mode)) return;
+  welcomeDiscoveryEpoch++;
+  setWelcomeSimulationMode(mode);
+  setWelcomeStartView("flight");
+  setWelcomeConnectStatus("connected","연결 완료");
+  el.welcomeBoardSearchBtn?.focus({preventScroll:true});
 }
 function selectWelcomeFlight(){
   setWelcomeStartView("flight");
+  if(welcomeSimulationMode){
+    setWelcomeConnectStatus("connected","연결 완료");
+    document.getElementById("welcomeFlightBtn")?.focus({preventScroll:true});
+    return;
+  }
   if(uiSettings && !isVerifiedBoardTransportConnected()){
     uiSettings.opMode="flight";setFlashLinkDisplayDataMode("flight");saveSettings();applySettingsToUI();
   }
   document.getElementById("welcomeFlightBtn")?.focus({preventScroll:true});
+}
+function clearWelcomeSimulation(){
+  setWelcomeSimulationMode(null);
+  selectWelcomeFlight();
+  syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
 }
 function openWelcomeMissionSettings(){
   if(!isWelcomeStartVisible() || welcomeBoardSearchBusy) return;
@@ -18289,15 +17767,145 @@ function acknowledgeWelcomeMissionLocalSave(){
 const gyroSceneView = {
   mode:"vehicle", preset:"orbit", grid:true, autoFrame:true, userAdjusted:false,
   anchor:{x:0, y:0, z:0}, frame:0, animateUntil:0,
-  dollyZoom:false, orbitReferenceDistance:1.95, flightFrameDistance:0, metersPerUnit:GYRO_TRAIL_BASE_METERS_PER_UNIT
+  dollyZoom:false, orbitReferenceDistance:1.95, flightFrameDistance:0, lensFovDeg:0, lastCamera:null, focusBlend:null, drawnFrame:-1, metersPerUnit:GYRO_TRAIL_BASE_METERS_PER_UNIT
 };
 const GYRO_SCENE_FOV_DEG = 56;
-const GYRO_SCENE_ZOOM_MAX = 22.5;
+const GYRO_SCENE_ZOOM_MAX = 120;
+const GYRO_SCENE_PITCH = Object.freeze({min:-84, max:88});
 const GYRO_SCENE_FRAME_MAX = 500;
 const GYRO_SCENE_CAMERA_FLOOR = 0.08;
 
-function getGyroSceneProjection(distance,aspect,near,far,preset,steepLaunchView=false){
-  if(preset!=="top" && !steepLaunchView)return {matrix:mat4Perspective(GYRO_SCENE_FOV_DEG*DEG_TO_RAD,aspect,near,far),mode:"perspective",span:0};
+function getWelcomeVehicleStudioFrame(aspect,center,height,width){
+  const fov=40*DEG_TO_RAD;
+  const distance=Math.max(height,width/aspect)/(2*Math.tan(fov/2)*.88);
+  const yaw=(GYRO_CAMERA_DEFAULT.yawDeg-18)*DEG_TO_RAD,elevation=12*DEG_TO_RAD;
+  const eye=[center[0]+Math.sin(yaw)*Math.cos(elevation)*distance,
+    center[1]+Math.sin(elevation)*distance,center[2]+Math.cos(yaw)*Math.cos(elevation)*distance];
+  return {eye,center,view:mat4LookAt(eye,center,[0,1,0]),projection:mat4Perspective(fov,aspect,.025,2500)};
+}
+
+function smoothGyroStep(low,high,value){
+  const t=clampLocal((value-low)/(high-low),0,1);
+  return t*t*(3-2*t);
+}
+
+// Home studio light in clip space: from is the home panel, to is the canvas showing it.
+function buildWelcomeBackdropGeometry(from,to,opacity){
+  const sx=from.width/to.width,sy=from.height/to.height;
+  const cx=2*(from.left+from.width/2-to.left)/to.width-1,cy=1-2*(from.top+from.height/2-to.top)/to.height;
+  const stops=[[0,.27,.295,.322],[.36,.172,.193,.216],[.65,.078,.09,.102],[1,0,0,0],[60,0,0,0]];
+  const pos=[],col=[],segments=48;
+  const add=(stop,index)=>{
+    const angle=index/segments*Math.PI*2;
+    pos.push(cx+Math.cos(angle)*stop[0]*sx,cy+Math.sin(angle)*stop[0]*sy,0);col.push(stop[1],stop[2],stop[3],opacity);
+  };
+  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
+    const a=stops[ring],b=stops[ring+1];
+    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
+  }
+  return {pos,col,count:pos.length/3};
+}
+
+// Metric floor below the home vehicle. During entry the same lines settle into the launch-site grid
+// (color, width, reach), so nothing dissolves or jumps. gridOpacity is 0 when the scene has no site grid.
+function buildWelcomeFloorGeometry(source,viewProj,projection,viewportHeight,eye,units,opacity,settle=0,gridOpacity=0){
+  const pos=[],col=[],radius=4.4,mix=(a,b)=>a+(b-a)*settle,site=GYRO_SITE_GRID,sourceViewProj=mat4Mul(source.projection,source.view);
+  const pixelAngle=2/(viewportHeight*Math.abs(projection[5]));
+  // Same rule as the grid shader: a line family fades where its spacing gets too dense on screen.
+  const siteStrength=(n,x,z)=>{
+    const dx=x/units-eye[0],dz=z/units-eye[2],flat=Math.max(1e-6,Math.hypot(dx,dz)),range=Math.hypot(flat,eye[1]);
+    const across=pixelAngle*range*units,along=across*range/Math.max(1e-6,Math.abs(eye[1])),rx=Math.abs(dx/flat),rz=Math.abs(dz/flat);
+    const footprint=Math.max(across*rz+along*rx,across*rx+along*rz),visible=spacing=>1-smoothGyroStep(.03125,.0625,footprint/spacing);
+    return Math.min(site.max,site.minor*visible(1)+(n%5?0:site.major*visible(5))+(n%25?0:site.axis*visible(25)));
+  };
+  const visibility=(n,x,z)=>{
+    const away=Math.hypot(x,z);let home=0;
+    if(settle<1 && away<radius){
+      const clip=mat4TransformVec4(sourceViewProj,x/units,0,z/units,1),edge=clip[3]>1e-5?Math.max(Math.abs(clip[0]),Math.abs(clip[1]))/clip[3]:Infinity;
+      home=.2*(1-smoothGyroStep(.2,1,away/radius))*(1-smoothGyroStep(.66,.98,edge));
+    }
+    const grid=settle>0 && gridOpacity>0 && away<site.fadeToM?siteStrength(n,x,z)*gridOpacity*(1-smoothGyroStep(site.fadeFromM,site.fadeToM,away)):0;
+    return mix(home,grid)*opacity;
+  };
+  // Deliberately quiet: the floor only gives depth and must not compete with the vehicle.
+  const line=[.52,.58,.64].map((value,i)=>mix(value,site.color[i])),pixels=mix(1,2);
+  const vertex=(point,alpha)=>{pos.push(point[0],point[1],point[2]);col.push(line[0],line[1],line[2],alpha);};
+  const side=(point,direction)=>{
+    const toEye=vec3Sub(eye,point),normal=vec3Normalize(vec3Cross(direction,toEye));
+    const half=pixels*Math.max(1e-6,mat4TransformVec4(viewProj,...point,1)[3])/(viewportHeight*Math.abs(projection[5]));
+    return [point.map((n,i)=>n+normal[i]*half),point.map((n,i)=>n-normal[i]*half)];
+  };
+  // Short pieces near the vehicle, longer ones where the fade is slow.
+  const reach=settle>0 && gridOpacity>0?Math.ceil(site.fadeToM):Math.ceil(radius),stops=[];
+  for(let at=-reach;at<=reach;at+=at>=-5 && at<5?.25:1) stops.push(at);
+  for(let n=-reach;n<=reach;n++)for(const alongZ of [true,false]){
+    const direction=alongZ?[0,0,1]:[1,0,0];let previous=null;
+    for(const at of stops){
+      const x=alongZ?n:at,z=alongZ?at:n,node={point:[x/units,0,z/units],alpha:visibility(n,x,z),sides:null};
+      if(previous && (previous.alpha>=.002 || node.alpha>=.002)){
+        const [a0,a1]=previous.sides||=side(previous.point,direction),[b0,b1]=node.sides=side(node.point,direction),aa=previous.alpha,ba=node.alpha;
+        vertex(a0,aa);vertex(a1,aa);vertex(b0,ba);vertex(b0,ba);vertex(a1,aa);vertex(b1,ba);
+      }
+      previous=node;
+    }
+  }
+  return {pos,col,count:pos.length/3};
+}
+
+function drawWelcomeStudio(source,viewProj,eye,from,to,units,opacity,gridOpacity=0){
+  if(opacity<=0 || !from.width || !from.height || !to.width || !to.height)return;
+  const gl=gyroGl.gl,line=gyroGl.line;
+  const draw=(mesh,mvp)=>{
+    gl.bindBuffer(gl.ARRAY_BUFFER,line.trailPosBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mesh.pos),gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER,line.trailColBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mesh.col),gl.DYNAMIC_DRAW);
+    drawLineBatch(line.trailPosBuf,line.trailColBuf,gl.TRIANGLES,mesh.count,mvp);
+  };
+  gl.disable(gl.DEPTH_TEST);
+  draw(buildWelcomeBackdropGeometry(from,to,opacity),mat4Identity());
+  draw(buildWelcomeFloorGeometry(source,viewProj,gyroGl.proj,Math.max(1,to.height),eye,units,1,1-opacity,gridOpacity),viewProj);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+function getWelcomeVehicleEntryCamera(source,eye,center,projection,from,to,progress){
+  if(progress>=1 || !from.width || !from.height || !to.width || !to.height){
+    return {eye,center,view:mat4LookAt(eye,center,[0,1,0]),projection};
+  }
+  const startOffset=vec3Sub(source.eye,source.center),targetOffset=vec3Sub(eye,center);
+  const startDistance=vec3Length(startOffset),targetDistance=vec3Length(targetOffset);
+  const startYaw=Math.atan2(startOffset[0],startOffset[2]),targetYaw=Math.atan2(targetOffset[0],targetOffset[2]);
+  const startElevation=Math.asin(clampLocal(startOffset[1]/Math.max(1e-8,startDistance),-1,1));
+  const targetElevation=Math.asin(clampLocal(targetOffset[1]/Math.max(1e-8,targetDistance),-1,1));
+  const yawDelta=Math.atan2(Math.sin(targetYaw-startYaw),Math.cos(targetYaw-startYaw));
+  const t=progress*progress*(3-2*progress);
+  const yaw=startYaw+yawDelta*t,elevation=startElevation+(targetElevation-startElevation)*t;
+  const distance=startDistance+(targetDistance-startDistance)*t;
+  const nextCenter=source.center.map((value,i)=>value+(center[i]-value)*t);
+  const nextEye=[nextCenter[0]+Math.sin(yaw)*Math.cos(elevation)*distance,
+    nextCenter[1]+Math.sin(elevation)*distance,nextCenter[2]+Math.cos(yaw)*Math.cos(elevation)*distance];
+
+  // Open the camera framing from the home panel into the full viewport.
+  // The model and rail keep exactly the same world-space transforms.
+  const sx=from.width/to.width,sy=from.height/to.height;
+  const cx=2*(from.left+from.width/2-to.left)/to.width-1;
+  const cy=1-2*(from.top+from.height/2-to.top)/to.height;
+  const homeProjection=mat4Mul([sx,0,0,0, 0,sy,0,0, 0,0,1,0, cx,cy,0,1],source.projection);
+  if(projection[11]===-1){
+    homeProjection[10]=projection[10];
+    homeProjection[14]=projection[14];
+  }
+  const nextProjection=homeProjection.map((value,i)=>value+(projection[i]-value)*t);
+  return {eye:nextEye,center:nextCenter,view:mat4LookAt(nextEye,nextCenter,[0,1,0]),projection:nextProjection};
+}
+
+// Looking down, a vehicle-sized frame would leave only a few meters of ground. Step back with the angle:
+// far enough on the ground to see the surroundings, slightly in flight where altitude already does it.
+function getGyroSteepViewFactor(pitchDeg,altitudeM){
+  const steep=smoothGyroStep(35,80,Math.abs(pitchDeg)),low=1-smoothGyroStep(20,400,Math.max(0,altitudeM));
+  return 1+steep*(.5+6.5*low);
+}
+// Parallel projection only protects the view into the pad structure. In flight it would magnify the ground.
+function getGyroSceneProjection(distance,aspect,near,far,overheadLaunchPad=false){
+  if(!overheadLaunchPad)return {matrix:mat4Perspective(GYRO_SCENE_FOV_DEG*DEG_TO_RAD,aspect,near,far),mode:"perspective",span:0};
   const span=2*Math.max(1e-8,distance)*Math.tan(GYRO_SCENE_FOV_DEG*DEG_TO_RAD*.5),width=span*Math.max(.01,aspect);
   return {matrix:[2/width,0,0,0, 0,2/span,0,0, 0,0,-2/(far-near),0, 0,0,-(far+near)/(far-near),1],mode:"orthographic",span};
 }
@@ -18328,7 +17936,7 @@ function getGyroSceneRocketScale(metersPerUnit){
 function getGyroSceneStrokeHalfWidth(point,view,viewportHeight,pixels,orthographicSpan=0){
   if(orthographicSpan>0)return pixels*orthographicSpan/(2*Math.max(1,viewportHeight));
   const depth=Math.max(1e-8,-(view[2]*point.x+view[6]*point.y+view[10]*point.z+view[14]));
-  return Math.max(1e-10,depth*Math.tan(GYRO_SCENE_FOV_DEG*DEG_TO_RAD*.5)*pixels/Math.max(1,viewportHeight));
+  return Math.max(1e-10,depth*Math.tan((gyroSceneView.lensFovDeg||GYRO_SCENE_FOV_DEG)*DEG_TO_RAD*.5)*pixels/Math.max(1,viewportHeight));
 }
 function getGyroSceneLaunchOffset(metersPerUnit){
   const units=getGyroSceneMetersPerUnit(metersPerUnit);
@@ -18344,17 +17952,27 @@ function getGyroSceneZoomLimit(mode, frameDistance){
     : GYRO_SCENE_ZOOM_MAX*getGyroSceneUnitRatio();
 }
 
+// Looking up from below, the ground stops the camera: it moves closer along the same line instead of leaving the angle.
+function groundGyroSceneEye(eye,center,floorY,minDistance){
+  if(eye[1]>=floorY) return eye;
+  const offset=vec3Sub(eye,center),distance=vec3Length(offset),room=center[1]-floorY;
+  const scale=clampLocal(room>0 && offset[1]<0?room/-offset[1]:0,Math.min(1,minDistance/Math.max(1e-8,distance)),1);
+  return [center[0]+offset[0]*scale,Math.max(floorY,center[1]+offset[1]*scale),center[2]+offset[2]*scale];
+}
+
 function constrainGyroScenePan(){
   if(getGyroPreviewMode() !== "3d" || gyroSceneView.mode !== "free") return;
   gyroCameraState.panY = Math.max(gyroCameraState.panY, getGyroSceneCameraFloor() - gyroSceneView.anchor.y);
 }
 
 function getGyroSceneOrbitPitch(pitch, distance, referenceDistance){
-  const angle = clampLocal(Number(pitch) || 0, 0, 84);
+  const angle = clampLocal(Number(pitch) || 0, GYRO_SCENE_PITCH.min, GYRO_SCENE_PITCH.max);
+  // From below, zooming only changes the distance.
+  if(angle < 0) return angle;
   const blend = clampLocal((Math.abs(angle) - 65) / 19, 0, 1);
   const weight = 1 - blend * blend * (3 - 2 * blend);
   const ratio = Math.max(1e-8, Number(referenceDistance) || 1) / Math.max(1e-8, Number(distance) || 1);
-  return clampLocal(Math.atan(Math.tan(angle * DEG_TO_RAD) * Math.pow(ratio, 0.42 * weight)) / DEG_TO_RAD, 0, 84);
+  return clampLocal(Math.atan(Math.tan(angle * DEG_TO_RAD) * Math.pow(ratio, 0.42 * weight)) / DEG_TO_RAD, 0, GYRO_SCENE_PITCH.max);
 }
 
 function rebaseGyroSceneOrbit(){
@@ -18397,6 +18015,9 @@ function syncGyroSceneControls(){
   controls.querySelectorAll("[data-gyro-preset]").forEach(button=>{
     button.setAttribute("aria-pressed", String(button.dataset.gyroPreset === gyroSceneView.preset));
   });
+  controls.querySelectorAll("[data-gyro-focus]").forEach(button=>{
+    button.setAttribute("aria-pressed", String(button.dataset.gyroFocus === (gyroAutoView.on ? "auto" : getGyroSceneFocus())));
+  });
   controls.querySelectorAll("[data-gyro-action]").forEach(button=>{
     const action = button.dataset.gyroAction;
     if(action === "zoom-in" || action === "zoom-out"){
@@ -18407,7 +18028,6 @@ function syncGyroSceneControls(){
       button.title = action === "zoom-in" ? (atLimit ? "최대 확대" : "확대") : (atLimit ? "최대 축소" : "축소");
     }
     if(action === "follow") button.setAttribute("aria-pressed", String(gyroSceneView.mode === "vehicle"));
-    if(action === "fit") button.setAttribute("aria-pressed", String(gyroSceneView.mode === "flight"));
     if(action === "grid") button.setAttribute("aria-pressed", String(gyroSceneView.grid));
     if(action === "expand"){
       button.setAttribute("aria-expanded", String(isGyroViewportExpanded()));
@@ -18417,19 +18037,27 @@ function syncGyroSceneControls(){
     }
   });
   const label = controls.querySelector("[data-gyro-mode-label]");
-  if(label) label.textContent = gyroSceneView.mode === "vehicle" ? "기체 추적" : gyroSceneView.mode === "flight" ? "전체 경로" : "시점 고정";
+  if(label) label.textContent = (gyroAutoView.on ? "자동 · " : "") + (gyroGroundView.wanted === "ground" ? "지상에서 추적" : gyroGroundView.wanted ? GYRO_SCENE_FOCUS[gyroGroundView.wanted] : gyroSceneView.mode === "vehicle" ? "기체 추적" : gyroSceneView.mode === "flight" ? "전체 경로" : "시점 고정");
   view.dataset.cameraMode = gyroSceneView.mode;
   controls.dataset.cameraMode = gyroSceneView.mode;
+}
+
+// Telemetry and the camera each have a loop; one picture per display frame is enough for both.
+function claimGyroSceneFrame(time){
+  if(time !== undefined && time === gyroSceneView.drawnFrame) return false;
+  gyroSceneView.drawnFrame = time;
+  return true;
 }
 
 function requestGyroSceneRender(){
   gyroSceneView.animateUntil = Date.now() + 600;
   if(gyroSceneView.frame || !gyroGl) return;
-  const draw = ()=>{
+  const draw = time=>{
     gyroSceneView.frame = 0;
     if(document.hidden || !gyroGl) return;
-    renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-    if(Date.now() < gyroSceneView.animateUntil){
+    if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+    // Rendering may already have asked for the next frame; a second request would double them every time.
+    if(!gyroSceneView.frame && Date.now() < gyroSceneView.animateUntil){
       gyroSceneView.frame = requestAnimationFrame(draw);
     }
   };
@@ -18444,6 +18072,7 @@ function freezeGyroSceneCamera(){
     z:gyroCameraState.targetZ - gyroCameraState.panZ
   };
   gyroSceneView.mode = "free";
+  gyroAutoView.on = false;
   gyroSceneView.autoFrame = false;
   gyroSceneView.userAdjusted = true;
   syncGyroSceneControls();
@@ -18451,6 +18080,11 @@ function freezeGyroSceneCamera(){
 
 function zoomGyroSceneByFactor(factor){
   if(!Number.isFinite(factor) || factor <= 0) return;
+  if(gyroGroundView.wanted){
+    gyroGroundView.zoom = clampLocal(gyroGroundView.zoom * factor, 0.35, 6);
+    requestGyroSceneRender();
+    return;
+  }
   const nextDistance = clampLocal(
     gyroCameraState.desiredDistance * factor, getGyroCameraMinDistance(), getGyroCameraMaxDistance()
   );
@@ -18462,8 +18096,12 @@ function zoomGyroSceneByFactor(factor){
 }
 
 function setGyroScenePreset(preset){
-  const poses = {orbit:[42, 28], top:[0, 84], side:[90, 0]};
+  const poses = {orbit:[GYRO_CAMERA_DEFAULT.yawDeg, GYRO_CAMERA_DEFAULT.pitchDeg], top:[180, 84], side:[270, 0]};
   if(!poses[preset]) return;
+  startGyroFocusBlend();
+  // Another angle on the vehicle or path keeps the automatic views; leaving the ground or an onboard camera does not.
+  if(gyroGroundView.wanted) gyroAutoView.on = false;
+  leaveGyroGroundView();
   gyroSceneView.preset = preset;
   gyroSceneView.userAdjusted = true;
   gyroCameraState.yawDeg = preset === "top" && useGyroLaunchPadScene()
@@ -18482,11 +18120,12 @@ function bindGyroSceneControls(){
   const scope = window.Flash7.createScope("scene3d");
   window.Flash7.appScope.add(()=>scope.dispose());
   scope.listen(controls, "click", event=>{
-    const button = event.target.closest("[data-gyro-action], [data-gyro-preset]");
+    const button = event.target.closest("[data-gyro-action], [data-gyro-preset], [data-gyro-focus]");
     if(!button || !controls.contains(button)) return;
     event.preventDefault();
     event.stopPropagation();
     if(button.dataset.gyroPreset){ setGyroScenePreset(button.dataset.gyroPreset); return; }
+    if(button.dataset.gyroFocus){ setGyroSceneFocus(button.dataset.gyroFocus); return; }
     const action = button.dataset.gyroAction;
     if(action === "zoom-in"){ zoomGyroSceneByFactor(0.8); return; }
     if(action === "zoom-out"){ zoomGyroSceneByFactor(1.25); return; }
@@ -18497,11 +18136,14 @@ function bindGyroSceneControls(){
       return;
     }
     if(action === "grid") gyroSceneView.grid = !gyroSceneView.grid;
-    else if(action === "follow" && gyroSceneView.mode === "vehicle") freezeGyroSceneCamera();
-    else if(action === "follow" || action === "fit" || action === "reset"){
+    else if(action === "follow" && getGyroSceneFocus() === "vehicle") freezeGyroSceneCamera();
+    else if(action === "follow" || action === "reset"){
+      startGyroFocusBlend();
+      leaveGyroGroundView();
+      gyroAutoView.on = action === "reset";gyroAutoView.applied = "";
       rebaseGyroSceneOrbit();
       gyroSceneView.dollyZoom = false;
-      gyroSceneView.mode = action === "fit" ? "flight" : "vehicle";
+      gyroSceneView.mode = "vehicle";
       gyroSceneView.autoFrame = true;
       gyroCameraState.manualZoomUntilMs = 0;
       gyroCameraState.panX = gyroCameraState.panY = gyroCameraState.panZ = 0;
@@ -18515,6 +18157,10 @@ function bindGyroSceneControls(){
     syncGyroSceneControls();
     requestGyroSceneRender();
   });
+  scope.listen(document, "pointerdown", trackGyroFocusSource, true);
+  scope.listen(document, "keydown", trackGyroFocusSource, true);
+  scope.listen(document, "keydown", handleGyroSceneSpace, true);
+  scope.listen(document, "keyup", handleGyroSceneSpace, true);
   scope.add(()=>{
     if(gyroSceneView.frame) cancelAnimationFrame(gyroSceneView.frame);
     gyroSceneView.frame = 0;
@@ -18563,7 +18209,7 @@ function applyGyroSceneMotion(stageId,path,units,quaternion,epoch,now=Date.now()
 }
 function getGyroSceneTrailColors(points,metersPerUnit,stageId=1){
   if(!points.length)return [];
-  const units=getGyroSceneMetersPerUnit(metersPerUnit),rise=stageId===2?[.76,.66,.52]:[.77,.51,.42],fall=[.43,.66,.73];
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),rise=stageId===2?[.93,.80,.55]:[.96,.62,.36],fall=[.50,.78,.90];
   let peak=0;for(let i=1;i<points.length;i++)if(points[i].y>points[peak].y)peak=i;
   const drop=(points[peak].y-points.at(-1).y)*units,descending=peak<points.length-1&&drop>Math.max(1.5,(points[peak].y-points[0].y)*units*.001);
   const pivot=Number(points[peak].ms)||0;
@@ -18575,6 +18221,9 @@ function updateGyroSceneCameraTarget(target,response,followVehicle){
 }
 
 /* A clear sky and world-anchored ground grid, independent of vehicle materials. */
+// Site grid on real terrain. The home floor settles into exactly these values.
+const GYRO_SITE_GRID=Object.freeze({fadeFromM:3,fadeToM:16,minor:.1,major:.2,axis:.16,max:.42,color:Object.freeze([.8,.85,.88])});
+const glslFloat=value=>Number(value).toFixed(4);
 function getGyroSceneEnvironmentPalette(dark){
   return dark ? {
     sky:[0.51,0.56,0.60], horizon:[0.61,0.66,0.70],
@@ -18627,6 +18276,7 @@ function createGyroSceneEnvironment(gl){
     varying ${precision} vec2 vWorld;
     varying ${precision} float vDepth;
     uniform float uSky;
+    uniform float uOverlay;
     uniform float uHeight;
     uniform float uWidth;
     uniform vec2 uProjection;
@@ -18658,6 +18308,11 @@ function createGyroSceneEnvironment(gl){
       sky += vec3(-0.045, -0.018, 0.012) * altitudeBlend;
       if(uSky > 0.5){
         gl_FragColor = vec4(sky, 1.0);
+      }else if(uOverlay > 0.0){
+        // Only the surroundings of the pad: a wide grid covers the map on the terrain.
+        float site = 1.0 - smoothstep(${glslFloat(GYRO_SITE_GRID.fadeFromM)}, ${glslFloat(GYRO_SITE_GRID.fadeToM)}, length(vWorld * uMetersPerUnit));
+        float grid = min(${glslFloat(GYRO_SITE_GRID.max)}, gridLine(1.0) * ${glslFloat(GYRO_SITE_GRID.minor)} + gridLine(5.0) * ${glslFloat(GYRO_SITE_GRID.major)} + gridLine(25.0) * ${glslFloat(GYRO_SITE_GRID.axis)});
+        gl_FragColor = vec4(vec3(${GYRO_SITE_GRID.color.map(glslFloat).join(", ")}), grid * site * uOverlay);
       }else{
         // Normalize before length() to stay within mediump range on older GPUs.
         float distanceXZ = length((vWorld - uEye) / uFadeFar);
@@ -18689,13 +18344,14 @@ function createGyroSceneEnvironment(gl){
     prog, aPos:gl.getAttribLocation(prog, "aPos"),
     posBuf:createGyroArrayBuffer(gl, [-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1], gl.STATIC_DRAW)
   };
-  for(const name of ["ViewProj", "Center", "Span", "Sky", "Height", "Width", "Projection", "ProjectionOffset", "ViewY", "SkyColor", "HorizonColor", "GroundColor", "LineColor", "Eye", "EyeHeight", "Grid", "MetersPerUnit", "FadeNear", "FadeFar"]){
+  for(const name of ["ViewProj", "Center", "Span", "Sky", "Overlay", "Height", "Width", "Projection", "ProjectionOffset", "ViewY", "SkyColor", "HorizonColor", "GroundColor", "LineColor", "Eye", "EyeHeight", "Grid", "MetersPerUnit", "FadeNear", "FadeFar"]){
     environment["u" + name] = gl.getUniformLocation(prog, "u" + name);
   }
   return environment;
 }
 
-function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view){
+// overlay > 0 draws only the metric grid of the level launch site on top of real terrain.
+function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view, overlay=0){
   const {gl, environment, width, height, proj} = gyroGl;
   const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),snap=256*GYRO_TRAIL_BASE_METERS_PER_UNIT/units;
   const metrics = getGyroSceneGridMetrics(distance,units,eye[1]);
@@ -18707,6 +18363,7 @@ function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view){
   gl.uniform2f(environment.uCenter, Math.floor(eye[0] / snap) * snap, Math.floor(eye[2] / snap) * snap);
   gl.uniform1f(environment.uSpan, metrics.span);
   gl.uniform1f(environment.uSky, sky ? 1 : 0);
+  gl.uniform1f(environment.uOverlay, overlay);
   gl.uniform1f(environment.uHeight, height);
   gl.uniform1f(environment.uWidth, width);
   gl.uniform2f(environment.uProjection, proj[0], proj[5]);
@@ -18764,7 +18421,8 @@ function getGyroLaunchRailState(altitudeM,departed=false){
 function getGyroLaunchVehicleQuat(pitchDeg,yawDeg,rollDeg){
   // Mesh +Y is the longitudinal axis; simulator pitch is elevation above the horizon.
   const elevation=Math.max(-90,Math.min(90,Number(pitchDeg)||0))*Math.PI/180,heading=(Number(yawDeg)||0)*Math.PI/180;
-  const axis=[Math.cos(elevation)*Math.sin(heading),Math.sin(elevation),Math.cos(elevation)*Math.cos(heading)],w=Math.sqrt(Math.max(0,(1+axis[1])/2));
+  // World -X is east: with +Y up and +Z north this is the unmirrored, right-handed frame.
+  const axis=[-Math.cos(elevation)*Math.sin(heading),Math.sin(elevation),Math.cos(elevation)*Math.cos(heading)],w=Math.sqrt(Math.max(0,(1+axis[1])/2));
   const tilt=w<1e-6?[0,1,0,0]:[w,axis[2]/(2*w),0,-axis[0]/(2*w)];
   const roll=quatFromAxisAngle([0,1,0],(Number(rollDeg)||0)*Math.PI/180);
   // Heading selects the direction of tilt. Only roll twists the body about +Y;
@@ -18778,10 +18436,28 @@ function constrainGyroLaunchRailFrame(path,quaternion,locked){
   path.current.x=0;path.current.z=0;
   return getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0);
 }
-function positionGyroLaunchPadPath(path,units){
-  const lift=(GYRO_LAUNCH_RAIL.nozzleM-.05)/getGyroSceneMetersPerUnit(units),raised=point=>({...point,y:point.y+lift});
-  path.current=raised(path.current);path.trailWorldPoints=path.trailWorldPoints.map(raised);
-  path.bounds={...path.bounds,minY:path.bounds.minY+lift,maxY:path.bounds.maxY+lift};path.lookTarget=raised(path.lookTarget);
+function getGyroLaunchPadBaseLift(units){
+  return (GYRO_LAUNCH_RAIL.nozzleM-.05)/getGyroSceneMetersPerUnit(units);
+}
+// The simulator knows its true ground track. Received flights keep their own estimated path.
+function createGyroGroundTrackReader(track,units){
+  let index=0;
+  return ms=>{
+    if(!track.length) return {x:0,z:0};
+    if(track[index].ms>ms) index=0;
+    while(index+1<track.length && track[index+1].ms<=ms) index++;
+    const from=track[index],to=track[Math.min(index+1,track.length-1)],t=to.ms>from.ms?clampLocal((ms-from.ms)/(to.ms-from.ms),0,1):0;
+    // Scene axes: -x is east, +z is north.
+    return {x:-(from.east+(to.east-from.east)*t)/units,z:(from.north+(to.north-from.north)*t)/units};
+  };
+}
+function positionGyroLaunchPadPath(path,metersPerUnit,track=simState.groundTrack){
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),lift=getGyroLaunchPadBaseLift(units),at=createGyroGroundTrackReader(track,units);
+  const placed=point=>({...point,...at(point.ms),y:point.y+lift});
+  path.trailWorldPoints=path.trailWorldPoints.map(placed);path.current=placed(path.current);
+  const points=[...path.trailWorldPoints,path.current],range=(axis,pick)=>points.reduce((value,point)=>pick(value,point[axis]),points[0][axis]);
+  path.bounds={...path.bounds,minX:range('x',Math.min),maxX:range('x',Math.max),minZ:range('z',Math.min),maxZ:range('z',Math.max),minY:path.bounds.minY+lift,maxY:path.bounds.maxY+lift};
+  path.lookTarget={...path.current,y:path.lookTarget.y+lift};
 }
 function buildGyroLaunchPadGeometry(){
   const pad={pos:[],norm:[],col:[]},guides={pos:[],norm:[],col:[]};
@@ -18817,23 +18493,1145 @@ function buildGyroLaunchPadGeometry(){
     beam(guides,[x,y,-.053*Math.SQRT2],[x,y,guideZ],.018,.018,dark);
     beam(guides,[x,y-.011,guideZ],[x,y+.011,guideZ],.027,.012,steel);
   }
-  return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},railBaseM:base,railTopM:top};
+  // Lower guide first: when the airframe separates, the upper one leaves with the forward section.
+  const upperGuide={pos:guides.pos.slice(guides.pos.length/2),norm:guides.norm.slice(guides.norm.length/2),col:guides.col.slice(guides.col.length/2)};
+  return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},upperGuide:{...upperGuide,count:upperGuide.pos.length/3},railBaseM:base,railTopM:top};
 }
 function createGyroLaunchPadBuffers(gl){
   const geometry=buildGyroLaunchPadGeometry(),upload=mesh=>({count:mesh.count,posBuf:createGyroArrayBuffer(gl,mesh.pos,gl.STATIC_DRAW),normBuf:createGyroArrayBuffer(gl,mesh.norm,gl.STATIC_DRAW),colBuf:createGyroArrayBuffer(gl,mesh.col,gl.STATIC_DRAW)});
-  return {pad:upload(geometry.pad),guides:upload(geometry.guides)};
+  return {pad:upload(geometry.pad),guides:upload(geometry.guides),upperGuide:upload(geometry.upperGuide)};
 }
 function disposeGyroLaunchPadBuffers(gl,buffers){for(const mesh of Object.values(buffers||{}))for(const key of ['posBuf','normBuf','colBuf'])if(mesh[key])gl.deleteBuffer(mesh[key]);}
-function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation){
-  const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),buffers=gyroGl.launchPad;
+function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation,metersPerUnit=gyroSceneView.metersPerUnit,recoveryFrame=null){
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),buffers=gyroGl.launchPad;
   if(!buffers)return;
   const scale=mat4Scale(1/units,1/units,1/units);
   const displayFrame=mat4Mul(getGyroLaunchPadDisplayRotation(),scale);
   const padRotation=quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0));
   const padStyle={...style,materialDetail:0,colorLift:0,sheen:.05,fogNear:120/units,fogFar:500/units};
   const padModel=mat4Mul(padRotation,displayFrame);
-  const guideModel=mat4Mul(mat4Translate(rocketPosition.x,rocketPosition.y,rocketPosition.z),mat4Mul(rocketRotation,displayFrame));
-  for(const [mesh,model]of [[buffers.pad,padModel],[buffers.guides,guideModel]])drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,mesh.count,model,view,padStyle);
+  const guideModelAt=(position,rotation)=>mat4Mul(mat4Translate(position.x,position.y,position.z),mat4Mul(rotation,displayFrame));
+  const draws=[[buffers.pad,padModel,buffers.pad.count]];
+  if(recoveryFrame){
+    const model=section=>guideModelAt({x:section.center[0]/units,y:section.center[1]/units,z:section.center[2]/units},quatToMat4(section.quaternion));
+    draws.push([buffers.guides,model(recoveryFrame.pose.aft),buffers.guides.count/2],[buffers.upperGuide,model(getGyroRecoveryForwardOrigin(recoveryFrame.pose)),buffers.upperGuide.count]);
+  }else draws.push([buffers.guides,guideModelAt(rocketPosition,rocketRotation),buffers.guides.count]);
+  for(const [mesh,model,count]of draws)drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,count,model,view,padStyle);
+}
+
+/* Geographic ground for the 3D scene, centered on the GPS launch origin of the current session.
+ * Everything is in meters at 1:1 scale. World axes are -X east, +Y up, +Z north, so the map is not mirrored.
+ * Elevation: Terrain Tiles on AWS (Mapzen/Tilezen). Imagery: OpenStreetMap, only the tiles covering this ground.
+ */
+const GYRO_TERRAIN=Object.freeze({
+  spanM:12000, gridSize:193, elevationZoom:13, textureSize:2048,
+  // One sheet for the horizon, two sharper ones around the site so roads and names stay legible up close.
+  // [zoom, covered width, distance where the sharper sheet hands over]
+  mapLevels:Object.freeze([
+    Object.freeze({zoom:14,spanM:12000,fadeFromM:0,fadeToM:0}),
+    Object.freeze({zoom:16,spanM:3200,fadeFromM:1800,fadeToM:2800}),
+    Object.freeze({zoom:18,spanM:640,fadeFromM:380,fadeToM:640})
+  ]),
+  flatRadiusM:160, blendRadiusM:420, originToleranceM:30, retryMs:30000, revealMs:900,
+  elevationUrl:"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+});
+const gyroTerrainState={status:"idle",requestToken:0,retryAt:0,originLat:NaN,originLon:NaN,readyAt:0,mesh:null};
+
+function getGyroTerrainOffsetM(latA,lonA,latB,lonB){
+  return Math.hypot((latA-latB)*111320,(lonA-lonB)*111320*Math.cos(latA*DEG_TO_RAD));
+}
+function isSimulatedLaunchSite(){
+  return welcomeSimulationMode==="flight" || (simEnabled && !replaySourceActive && !replayUiActive);
+}
+// Only an origin accepted from GPS in this session may select a real place.
+// The simulator publishes GPS at its launch site, so that point is known before it starts.
+function getGyroTerrainOrigin(){
+  const lat=gyroPathState.originLat,lon=gyroPathState.originLon;
+  if(lat!=null && lon!=null && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))) return {lat:Number(lat),lon:Number(lon)};
+  return isSimulatedLaunchSite() ? {lat:SIM_LAUNCH_SITE.lat,lon:SIM_LAUNCH_SITE.lon} : null;
+}
+function isGyroTerrainAtOrigin(origin){
+  return !!origin && getGyroTerrainOffsetM(origin.lat,origin.lon,gyroTerrainState.originLat,gyroTerrainState.originLon)<=GYRO_TERRAIN.originToleranceM;
+}
+function isGyroTerrainVisible(){
+  return gyroTerrainState.status==="ready" && !!gyroGl?.terrain?.count && isGyroTerrainAtOrigin(getGyroTerrainOrigin());
+}
+function getGyroTerrainReveal(){
+  return smoothGyroStep(0,1,(Date.now()-gyroTerrainState.readyAt)/GYRO_TERRAIN.revealMs);
+}
+
+function gyroTerrainWorldPixel(lat,lon,zoom){
+  const scale=256*2**zoom,sin=Math.sin(clampLocal(lat,-85.05112878,85.05112878)*DEG_TO_RAD);
+  return {x:(lon+180)/360*scale,y:(.5-Math.log((1+sin)/(1-sin))/(4*Math.PI))*scale};
+}
+function getGyroTerrainTileWindow(lat,lon,zoom,spanM=GYRO_TERRAIN.spanM){
+  const metersPerPixel=Math.cos(lat*DEG_TO_RAD)*40075016.686/(256*2**zoom),span=spanM/metersPerPixel;
+  const center=gyroTerrainWorldPixel(lat,lon,zoom),left=center.x-span/2,top=center.y-span/2;
+  const minX=Math.floor(left/256),minY=Math.floor(top/256),maxX=Math.floor((left+span)/256),maxY=Math.floor((top+span)/256);
+  return {zoom,metersPerPixel,span,minX,minY,maxX,maxY,left:left-minX*256,top:top-minY*256,
+    width:(maxX-minX+1)*256,height:(maxY-minY+1)*256};
+}
+async function loadGyroTerrainTiles(area,urls,isCurrent){
+  const canvas=document.createElement("canvas");
+  canvas.width=area.width;canvas.height=area.height;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  if(!ctx) throw new Error("terrain canvas unavailable");
+  const jobs=[];
+  for(let y=area.minY;y<=area.maxY;y++)for(let x=area.minX;x<=area.maxX;x++) jobs.push((async()=>{
+    let failure;
+    for(const url of urls){
+      try{
+        const response=await fetch(url.replace("{z}",area.zoom).replace("{x}",x).replace("{y}",y),{mode:"cors"});
+        if(!response.ok) throw new Error("tile "+response.status);
+        const image=await createImageBitmap(await response.blob());
+        if(isCurrent()) ctx.drawImage(image,(x-area.minX)*256,(y-area.minY)*256,256,256);
+        image.close();
+        return;
+      }catch(error){failure=error;}
+    }
+    throw failure;
+  })());
+  await Promise.all(jobs);
+  return {canvas,ctx};
+}
+
+function createGyroTerrainHeightSampler(heights,width,height,area){
+  const read=(x,y)=>heights[clampLocal(y,0,height-1)*width+clampLocal(x,0,width-1)];
+  const raw=(eastM,northM)=>{
+    // Pixel values describe pixel centers.
+    const x=area.left+area.span/2+eastM/area.metersPerPixel-.5,y=area.top+area.span/2-northM/area.metersPerPixel-.5;
+    const x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0;
+    return (read(x0,y0)*(1-fx)+read(x0+1,y0)*fx)*(1-fy)+(read(x0,y0+1)*(1-fx)+read(x0+1,y0+1)*fx)*fy;
+  };
+  const base=raw(0,0);
+  // A level launch site keeps the pad, the guides and the 1 m grid on one plane.
+  return (eastM,northM)=>(raw(eastM,northM)-base)*smoothGyroStep(GYRO_TERRAIN.flatRadiusM,GYRO_TERRAIN.blendRadiusM,Math.hypot(eastM,northM));
+}
+function buildGyroTerrainMesh(heightAt){
+  const size=GYRO_TERRAIN.gridSize,half=GYRO_TERRAIN.spanM/2,pos=[],norm=[],uv=[],index=[];
+  // Rows are packed near the launch site and widen toward the horizon.
+  const axis=Array.from({length:size},(_,i)=>{const u=i/(size-1)*2-1;return Math.sign(u)*half*(.15*Math.abs(u)+.85*Math.abs(u)**2.2);});
+  for(const north of axis)for(const east of axis){
+    const h=heightAt(east,north),d=15;
+    pos.push(-east,h,north);
+    norm.push(...vec3Normalize([(heightAt(east+d,north)-heightAt(east-d,north))/(2*d),1,-(heightAt(east,north+d)-heightAt(east,north-d))/(2*d)]));
+    uv.push((east+half)/(2*half),(half-north)/(2*half));
+  }
+  for(let row=0;row<size-1;row++)for(let col=0;col<size-1;col++){
+    const a=row*size+col,b=a+1,c=a+size,d=c+1;index.push(a,c,b,b,c,d);
+  }
+  return {pos,norm,uv,index,count:index.length};
+}
+async function requestGyroTerrainMap(lat,lon,level,isCurrent){
+  const {zoom,spanM}=GYRO_TERRAIN.mapLevels[level],area=getGyroTerrainTileWindow(lat,lon,zoom,spanM);
+  const map=await loadGyroTerrainTiles(area,STATUS_MAP_TILE_SOURCES.slice(0,2).map(source=>source.url),isCurrent);
+  if(!isCurrent()) return null;
+  const texture=document.createElement("canvas"),size=GYRO_TERRAIN.textureSize;
+  texture.width=texture.height=size;
+  const ctx=texture.getContext("2d");ctx.imageSmoothingQuality="high";
+  ctx.drawImage(map.canvas,area.left,area.top,area.span,area.span,0,0,size,size);
+  return texture;
+}
+async function requestGyroTerrainMesh(lat,lon,isCurrent){
+  const elevationArea=getGyroTerrainTileWindow(lat,lon,GYRO_TERRAIN.elevationZoom);
+  const [elevation,texture]=await Promise.all([
+    loadGyroTerrainTiles(elevationArea,[GYRO_TERRAIN.elevationUrl],isCurrent),
+    requestGyroTerrainMap(lat,lon,0,isCurrent).catch(error=>{
+      console.warn("[gyro] map imagery unavailable, using relief only:",error);return null;
+    })
+  ]);
+  if(!isCurrent()) return null;
+  const {width,height}=elevationArea,pixels=elevation.ctx.getImageData(0,0,width,height).data,heights=new Float32Array(width*height);
+  for(let i=0;i<heights.length;i++) heights[i]=pixels[i*4]*256+pixels[i*4+1]+pixels[i*4+2]/256-32768;
+  const heightAt=createGyroTerrainHeightSampler(heights,width,height,elevationArea);
+  return {...buildGyroTerrainMesh(heightAt),heightAt,texture};
+}
+// Sharper sheets arrive after the terrain is already on screen. Without them the wide sheet remains.
+async function loadGyroTerrainDetail(lat,lon,isCurrent){
+  for(let level=1;level<GYRO_TERRAIN.mapLevels.length;level++){
+    try{
+      const texture=await requestGyroTerrainMap(lat,lon,level,isCurrent);
+      if(!texture || !isCurrent()) return;
+      setGyroTerrainTexture(level,texture);requestGyroSceneRender();
+    }catch(error){console.warn("[gyro] detailed map imagery unavailable:",error);return;}
+  }
+}
+
+function createGyroTerrainGl(gl){
+  const vertex=`
+    attribute vec3 aPos;
+    attribute vec3 aNorm;
+    attribute vec2 aUv;
+    uniform mat4 uViewProj;
+    uniform float uMetersPerUnit;
+    uniform vec3 uEyeM;
+    varying vec2 vUv;
+    varying vec3 vNorm;
+    varying float vRadius;
+    varying float vRange;
+    varying float vHeight;
+    void main(){
+      vUv = aUv;
+      vNorm = aNorm;
+      vRadius = length(aPos.xz) / ${(GYRO_TERRAIN.spanM/2).toFixed(1)};
+      vRange = length(aPos - uEyeM) / 10000.0;
+      vHeight = aPos.y / 1000.0;
+      gl_Position = uViewProj * vec4(aPos / uMetersPerUnit, 1.0);
+    }`;
+  const fragment=`
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    uniform sampler2D uMap0;
+    uniform sampler2D uMap1;
+    uniform sampler2D uMap2;
+    uniform vec3 uMapReady;
+    uniform float uReveal;
+    uniform vec3 uLightDir;
+    uniform vec3 uHorizonColor;
+    varying vec2 vUv;
+    varying vec3 vNorm;
+    varying float vRadius;
+    varying float vRange;
+    varying float vHeight;
+    float sheet(vec2 uv, float from, float to){
+      vec2 edge = abs(uv - 0.5) * 2.0;
+      return (1.0 - smoothstep(0.86, 0.98, max(edge.x, edge.y))) * (1.0 - smoothstep(from, to, vRange));
+    }
+    void main(){
+      vec3 normal = normalize(vNorm);
+      vec2 uv1 = (vUv - 0.5) * ${(GYRO_TERRAIN.spanM/GYRO_TERRAIN.mapLevels[1].spanM).toFixed(4)} + 0.5;
+      vec2 uv2 = (vUv - 0.5) * ${(GYRO_TERRAIN.spanM/GYRO_TERRAIN.mapLevels[2].spanM).toFixed(4)} + 0.5;
+      vec3 map = texture2D(uMap0, vUv).rgb;
+      map = mix(map, texture2D(uMap1, uv1).rgb, uMapReady.y * sheet(uv1, ${GYRO_TERRAIN.mapLevels[1].fadeFromM/10000}, ${GYRO_TERRAIN.mapLevels[1].fadeToM/10000}));
+      map = mix(map, texture2D(uMap2, uv2).rgb, uMapReady.z * sheet(uv2, ${GYRO_TERRAIN.mapLevels[2].fadeFromM/10000}, ${GYRO_TERRAIN.mapLevels[2].fadeToM/10000}));
+      vec3 relief = mix(vec3(0.45, 0.49, 0.44), vec3(0.55, 0.55, 0.52), clamp(vHeight * 1.6 + 0.2, 0.0, 1.0));
+      // Same hues as the printed map, but softer and at middle brightness so white vehicle and HUD stay readable.
+      vec3 soft = mix(vec3(dot(map, vec3(0.299, 0.587, 0.114))), map, 0.58);
+      vec3 color = mix(relief, soft * soft * 0.26 + soft * 0.35, uMapReady.x);
+      float sun = max(dot(normal, normalize(uLightDir)), 0.0);
+      color *= 0.54 + 0.70 * sun;
+      float haze = 1.0 - exp(-vRange * vRange * 2.2);
+      haze = max(haze * 0.82, smoothstep(0.62, 0.98, vRadius));
+      gl_FragColor = vec4(mix(color, uHorizonColor, haze), uReveal);
+    }`;
+  const prog=createGyroProgram(gl,vertex,fragment),terrain={prog,count:0,posBuf:null,normBuf:null,uvBuf:null,indexBuf:null,textures:GYRO_TERRAIN.mapLevels.map(()=>null),blank:createGyroTerrainTexture(gl,null)};
+  for(const name of ["aPos","aNorm","aUv"]) terrain[name]=gl.getAttribLocation(prog,name);
+  for(const name of ["uViewProj","uMetersPerUnit","uEyeM","uMap0","uMap1","uMap2","uMapReady","uReveal","uLightDir","uHorizonColor"]) terrain[name]=gl.getUniformLocation(prog,name);
+  return terrain;
+}
+function createGyroTerrainTexture(gl,source){
+  const texture=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+  if(source) gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+  else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([242,239,233,255]));
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  // Shallow viewing angles would otherwise smear the map a short way from the pad.
+  const anisotropy=gl.getExtension("EXT_texture_filter_anisotropic");
+  if(anisotropy) gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(16,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  gl.bindTexture(gl.TEXTURE_2D,null);
+  return texture;
+}
+function setGyroTerrainTexture(level,source){
+  const {gl,terrain}=gyroGl,previous=terrain.textures[level];
+  if(previous) gl.deleteTexture(previous);
+  terrain.textures[level]=source?createGyroTerrainTexture(gl,source):null;
+}
+function releaseGyroTerrainGl(gl,terrain){
+  for(const key of ["posBuf","normBuf","uvBuf","indexBuf"]){if(terrain[key]) gl.deleteBuffer(terrain[key]);terrain[key]=null;}
+  terrain.textures.forEach((texture,level)=>{if(texture) gl.deleteTexture(texture);terrain.textures[level]=null;});
+  terrain.count=0;
+}
+function applyGyroTerrainMeshToGl(mesh){
+  if(!gyroGl?.terrain || !mesh?.count) return false;
+  const {gl,terrain}=gyroGl;
+  releaseGyroTerrainGl(gl,terrain);
+  terrain.posBuf=createGyroArrayBuffer(gl,mesh.pos,gl.STATIC_DRAW);
+  terrain.normBuf=createGyroArrayBuffer(gl,mesh.norm,gl.STATIC_DRAW);
+  terrain.uvBuf=createGyroArrayBuffer(gl,mesh.uv,gl.STATIC_DRAW);
+  terrain.indexBuf=gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,terrain.indexBuf);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(mesh.index),gl.STATIC_DRAW);
+  setGyroTerrainTexture(0,mesh.texture);
+  terrain.count=mesh.count;
+  return true;
+}
+function ensureGyroTerrain(){
+  if(!gyroGl || getGyroPreviewMode()!=="3d") return;
+  const origin=getGyroTerrainOrigin(),state=gyroTerrainState;
+  if(!origin) return;
+  if(isGyroTerrainAtOrigin(origin) && (state.status==="ready" || state.status==="loading" || (state.status==="error" && Date.now()<state.retryAt))) return;
+  const token=++state.requestToken,isCurrent=()=>token===state.requestToken;
+  Object.assign(state,{status:"loading",originLat:origin.lat,originLon:origin.lon,mesh:null});
+  requestGyroTerrainMesh(origin.lat,origin.lon,isCurrent).then(mesh=>{
+    if(!mesh || !isCurrent()) return;
+    if(!applyGyroTerrainMeshToGl(mesh)) throw new Error("terrain GPU upload failed");
+    // Vertex arrays now live on the GPU; only height queries stay in memory.
+    Object.assign(state,{mesh:{heightAt:mesh.heightAt},status:"ready",readyAt:Date.now()});
+    requestGyroSceneRender();setTimeout(requestGyroSceneRender,500);
+    void loadGyroTerrainDetail(origin.lat,origin.lon,isCurrent);
+  }).catch(error=>{
+    if(!isCurrent()) return;
+    Object.assign(state,{status:"error",retryAt:Date.now()+GYRO_TERRAIN.retryMs,mesh:null});
+    console.warn("[gyro] terrain unavailable, using grid fallback:",error);
+  });
+}
+function syncGyroTerrainCredit(visible){
+  const credit=document.getElementById("gyroTerrainCredit"),simulated=useGyroLaunchPadScene();
+  if(credit) credit.hidden=!visible;
+  // The PC flight view has one line at the bottom centre for both the map and this ground.
+  const source=document.querySelector("#cameraMapCredit [data-terrain-source]");
+  if(source) source.hidden=!visible;
+  document.querySelectorAll("[data-terrain-heading]").forEach(node=>{node.hidden=!visible || simulated;});
+}
+// Keep the camera above hillsides as it orbits or zooms out.
+// The level launch site allows a low eye; elsewhere the drawn ground is coarser than its heights.
+function getGyroTerrainEyeFloor(eye,metersPerUnit){
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),east=-eye[0]*units,north=eye[2]*units;
+  return (gyroTerrainState.mesh.heightAt(east,north)+.6+1.4*smoothGyroStep(GYRO_TERRAIN.flatRadiusM-40,GYRO_TERRAIN.flatRadiusM,Math.hypot(east,north)))/units;
+}
+function liftGyroEyeAboveTerrain(eye,metersPerUnit){return [eye[0],Math.max(eye[1],getGyroTerrainEyeFloor(eye,metersPerUnit)),eye[2]];}
+function drawGyroTerrain(viewProj,eye,style,metersPerUnit){
+  const {gl,terrain}=gyroGl,units=getGyroSceneMetersPerUnit(metersPerUnit);
+  gl.useProgram(terrain.prog);
+  bindGyroVertexAttributes([terrain.aPos,terrain.aNorm,terrain.aUv]);
+  for(const [buffer,attribute,size] of [[terrain.posBuf,terrain.aPos,3],[terrain.normBuf,terrain.aNorm,3],[terrain.uvBuf,terrain.aUv,2]]){
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.vertexAttribPointer(attribute,size,gl.FLOAT,false,0,0);
+  }
+  gl.uniformMatrix4fv(terrain.uViewProj,false,new Float32Array(viewProj));
+  gl.uniform1f(terrain.uMetersPerUnit,units);
+  gl.uniform3f(terrain.uEyeM,eye[0]*units,eye[1]*units,eye[2]*units);
+  gl.uniform3fv(terrain.uMapReady,terrain.textures.map(texture=>texture?1:0));
+  gl.uniform1f(terrain.uReveal,getGyroTerrainReveal());
+  gl.uniform3fv(terrain.uLightDir,style.lightDir);
+  gl.uniform3fv(terrain.uHorizonColor,style.fogColor);
+  terrain.textures.forEach((texture,level)=>{
+    gl.activeTexture(gl.TEXTURE0+level);gl.bindTexture(gl.TEXTURE_2D,texture||terrain.blank);gl.uniform1i(terrain["uMap"+level],level);
+  });
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,terrain.indexBuf);
+  gl.drawElements(gl.TRIANGLES,terrain.count,gl.UNSIGNED_SHORT,0);
+  gl.activeTexture(gl.TEXTURE0);
+}
+
+/* Flight path drawing. Screen-space width stays constant, so the path reads the same at every zoom. */
+const GYRO_TRAIL_STYLE=Object.freeze({halfWidthPx:3.5,apogeePx:5,minimumDropM:1.5});
+// Cross-section stops: [offset in half widths, brightness, opacity]. A dark soft rim separates the
+// path from bright ground, and the lit middle gives the flat ribbon a rounded body.
+const GYRO_TRAIL_PROFILE=Object.freeze([
+  [-2.1,0,0],[-1.25,0,.26],[-.95,.66,1],[-.2,1,1],[.3,1.16,1],[.95,.66,1],[1.25,0,.26],[2.1,0,0]
+]);
+const GYRO_STROKE_PROFILE=Object.freeze([[-1.6,1,0],[-.6,1,1],[.6,1,1],[1.6,1,0]]);
+
+// Round cord: lit middle, shaded sides and a thin dark contour against bright ground.
+const GYRO_CORD_PROFILE=Object.freeze([[-1.8,.1,0],[-1.1,.25,.42],[-.7,.72,1],[.15,1.05,1],[.75,.6,1],[1.1,.2,.42],[1.8,.1,0]]);
+
+// One triangle strip per call: neighbouring bands are joined by degenerate triangles.
+function buildGyroTrailGeometry(points,eye,width,colorAt,profile=GYRO_TRAIL_PROFILE){
+  const total=points?.length||0;
+  if(total<2) return {pos:new Float32Array(0),col:new Float32Array(0),count:0};
+  const bands=profile.length-1,count=bands*(total*2+2)-2;
+  const pos=new Float32Array(count*3),col=new Float32Array(count*4),sides=new Float32Array(total*3),colors=[];
+  for(let i=0;i<total;i++){
+    const point=points[i],previous=points[Math.max(0,i-1)],next=points[Math.min(total-1,i+1)];
+    const tangent=[next.x-previous.x,next.y-previous.y,next.z-previous.z];
+    let side=vec3Cross([eye[0]-point.x,eye[1]-point.y,eye[2]-point.z],tangent),length=vec3Length(side);
+    if(length<1e-12){side=vec3Cross([0,1,0],tangent);length=vec3Length(side);}
+    if(length<1e-12){side=[1,0,0];length=1;}
+    const half=width(point)/length;
+    for(let axis=0;axis<3;axis++) sides[i*3+axis]=side[axis]*half;
+    colors.push(colorAt(i/(total-1),i));
+  }
+  let cursor=0;
+  const add=(i,stop)=>{
+    const point=points[i],color=colors[i],[offset,brightness,opacity]=stop;
+    pos[cursor*3]=point.x+sides[i*3]*offset;pos[cursor*3+1]=point.y+sides[i*3+1]*offset;pos[cursor*3+2]=point.z+sides[i*3+2]*offset;
+    for(let channel=0;channel<3;channel++) col[cursor*4+channel]=Math.min(1,color[channel]*brightness);
+    col[cursor*4+3]=color[3]*opacity;cursor++;
+  };
+  for(let band=0;band<bands;band++){
+    if(band) add(0,profile[band]);
+    for(let i=0;i<total;i++){add(i,profile[band]);add(i,profile[band+1]);}
+    if(band<bands-1) add(total-1,profile[band+1]);
+  }
+  return {pos,col,count:cursor};
+}
+
+function mergeGyroStrips(strips){
+  const parts=strips.filter(strip=>strip.count),count=parts.reduce((sum,strip)=>sum+strip.count+2,-2);
+  if(!parts.length) return {pos:new Float32Array(0),col:new Float32Array(0),count:0};
+  const pos=new Float32Array(count*3),col=new Float32Array(count*4);let cursor=0;
+  const copy=(strip,from,to)=>{pos.set(strip.pos.subarray(from*3,to*3),cursor*3);col.set(strip.col.subarray(from*4,to*4),cursor*4);cursor+=to-from;};
+  parts.forEach((strip,index)=>{
+    if(index) copy(strip,0,1);
+    copy(strip,0,strip.count);
+    if(index<parts.length-1) copy(strip,strip.count-1,strip.count);
+  });
+  return {pos,col,count};
+}
+
+// Camera-facing dot with a soft dark rim.
+function buildGyroDotGeometry(point,view,radius,color,opacity=1){
+  const right=[view[0],view[4],view[8]],up=[view[1],view[5],view[9]],pos=[],col=[],segments=28;
+  const stops=[[0,1,1],[.72,1,1],[.9,.12,.6],[1.7,0,0]];
+  const add=(stop,index)=>{
+    const angle=index/segments*Math.PI*2,x=Math.cos(angle)*stop[0]*radius,y=Math.sin(angle)*stop[0]*radius;
+    pos.push(point.x+right[0]*x+up[0]*y,point.y+right[1]*x+up[1]*y,point.z+right[2]*x+up[2]*y);
+    col.push(color[0]*stop[1],color[1]*stop[1],color[2]*stop[1],stop[2]*opacity);
+  };
+  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
+    const a=stops[ring],b=stops[ring+1];
+    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
+  }
+  return {pos,col,count:pos.length/3};
+}
+
+function getGyroTrailApogee(points,metersPerUnit){
+  let peak=0;
+  for(let i=1;i<points.length;i++)if(points[i].y>points[peak].y)peak=i;
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),rise=(points[peak].y-points[0].y)*units,drop=(points[peak].y-points.at(-1).y)*units;
+  return peak>0 && drop>Math.max(GYRO_TRAIL_STYLE.minimumDropM,rise*.001) ? points[peak] : null;
+}
+
+function drawGyroColorGeometry(mesh,mode,viewProj){
+  if(!mesh.count) return;
+  const gl=gyroGl.gl,line=gyroGl.line;
+  gl.bindBuffer(gl.ARRAY_BUFFER,line.trailPosBuf);gl.bufferData(gl.ARRAY_BUFFER,mesh.pos instanceof Float32Array?mesh.pos:new Float32Array(mesh.pos),gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER,line.trailColBuf);gl.bufferData(gl.ARRAY_BUFFER,mesh.col instanceof Float32Array?mesh.col:new Float32Array(mesh.col),gl.DYNAMIC_DRAW);
+  drawLineBatch(line.trailPosBuf,line.trailColBuf,mode,mesh.count,viewProj);
+}
+function getGyroPixelWidth(view,pixels){
+  const height=gyroGl.canvas.clientHeight||gyroGl.height;
+  return point=>getGyroSceneStrokeHalfWidth(point,view,height,pixels,gyroGl.orthographicSpan);
+}
+function drawGyroTrail(points,stageId,view,viewProj,eye,metersPerUnit,vehicleClearanceM=0){
+  if(!points || points.length<2) return;
+  const gl=gyroGl.gl,colors=getGyroSceneTrailColors(points,metersPerUnit,stageId);
+  // Below an open canopy the path steps back so that it does not read as another cord.
+  const end=points.at(-1),units=getGyroSceneMetersPerUnit(metersPerUnit);
+  const clearance=point=>vehicleClearanceM>0?smoothGyroStep(.6,1.5,Math.hypot(point.x-end.x,point.y-end.y,point.z-end.z)*units/vehicleClearanceM):1;
+  gl.disable(gl.DEPTH_TEST);
+  drawGyroColorGeometry(buildGyroTrailGeometry(points,eye,getGyroPixelWidth(view,GYRO_TRAIL_STYLE.halfWidthPx),
+    (t,i)=>[...colors[i],(.5+.46*t)*clearance(points[i])]),gl.TRIANGLE_STRIP,viewProj);
+  const apogee=getGyroTrailApogee(points,metersPerUnit);
+  if(apogee) drawGyroColorGeometry(buildGyroDotGeometry(apogee,view,getGyroPixelWidth(view,GYRO_TRAIL_STYLE.apogeePx)(apogee),[.97,.97,.95]),gl.TRIANGLES,viewProj);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+/* Estimated landing point on the 3D ground. The estimate itself comes only from the shared recovery
+ * estimator (GPS position plus barometric descent); this file never derives one from the 3D path. */
+const gyroLandingState={estimate:null,east:NaN,north:NaN,radiusM:0,opacity:0,updatedAt:0,dt:0,labelText:"",
+  touchdown:false,grid:{east:0,north:0,opacity:0}};
+// Just past apogee the fall is so slow that the estimate covers kilometers; it is not a place yet.
+const GYRO_LANDING_MAX_RADIUS_M=1200;
+const GYRO_LANDING_COLOR=Object.freeze([.92,.95,.97]);
+
+function setGyroLandingEstimate(snapshot){
+  const landing=snapshot?.landing;
+  // Only while descending: a touchdown report has its own place, the vehicle itself.
+  gyroLandingState.touchdown=landing?.state==="reported" || landing?.state==="inferred";
+  gyroLandingState.estimate=landing && (landing.state==="descent" || landing.state==="provisional") &&
+    landing.radiusM<=GYRO_LANDING_MAX_RADIUS_M ? landing : null;
+}
+// Follow new estimates without jumping; fade in and out.
+function stepGyroLandingMarker(origin,now=Date.now()){
+  const state=gyroLandingState,dt=clampLocal((now-state.updatedAt)/1000,0,.25),estimate=origin?state.estimate:null;
+  state.updatedAt=now;state.dt=dt;
+  if(estimate){
+    const target=window.Flash7.recovery.offset(origin,estimate);
+    if(!Number.isFinite(state.east) || state.opacity<=0) Object.assign(state,{east:target.east,north:target.north,radiusM:estimate.radiusM});
+    const follow=1-Math.exp(-dt/.7);
+    state.east+=(target.east-state.east)*follow;state.north+=(target.north-state.north)*follow;
+    state.radiusM+=(estimate.radiusM-state.radiusM)*follow;
+  }
+  state.opacity=clampLocal(state.opacity+(estimate?1:-1)*dt/.5,0,1);
+  return state.opacity>0 && Number.isFinite(state.east) ? state : null;
+}
+function getGyroLandingGroundPoint(east,north,units,heightAt){
+  return {x:-east/units,y:((heightAt?heightAt(east,north):0)+.05)/units,z:north/units};
+}
+function buildGyroLandingRing(marker,radiusM,units,heightAt){
+  return Array.from({length:97},(_,i)=>{
+    const angle=i/96*Math.PI*2;
+    return getGyroLandingGroundPoint(marker.east+Math.sin(angle)*radiusM,marker.north+Math.cos(angle)*radiusM,units,heightAt);
+  });
+}
+// The metric floor lines of the launch pad, laid on the ground around the landing point. While descending they
+// follow the estimate; after touchdown they stay under the vehicle itself.
+function stepGyroLandingGrid(marker,vehicle){
+  const grid=gyroLandingState.grid,target=gyroLandingState.touchdown?vehicle:marker && gyroLandingState.estimate?marker:null;
+  if(target){
+    const follow=grid.opacity>0?1-Math.exp(-gyroLandingState.dt/.3):1;
+    grid.east+=(target.east-grid.east)*follow;grid.north+=(target.north-grid.north)*follow;
+  }
+  grid.opacity=clampLocal(grid.opacity+(target?1:-1)*gyroLandingState.dt/.5,0,1);
+  return grid.opacity>0?grid:null;
+}
+// footprintM is the ground covered by one pixel: lines leave before they would crowd together, as at the pad.
+function buildGyroLandingGridLines(grid,footprintM,units,heightAt){
+  const site=GYRO_SITE_GRID,reach=Math.ceil(site.fadeToM),lines=[];
+  const shown=step=>1-smoothGyroStep(.03125,.0625,footprintM/step),minor=site.minor*shown(1),major=site.major*shown(5),axis=site.axis*shown(25);
+  // Next to the pad its own lines are already there.
+  const apart=smoothGyroStep(site.fadeToM,site.fadeToM*2,Math.hypot(grid.east,grid.north))*grid.opacity;
+  if(apart<=0) return lines;
+  for(let line=-reach;line<=reach;line++){
+    const strength=Math.min(site.max,minor+(line%5?0:major)+(line?0:axis))*apart;
+    if(strength<.004) continue;
+    for(const alongEast of [true,false]){
+      const points=[],alpha=[];
+      for(let along=-reach;along<=reach;along+=2){
+        const east=alongEast?along:line,north=alongEast?line:along;
+        points.push(getGyroLandingGroundPoint(grid.east+east,grid.north+north,units,heightAt));
+        alpha.push(strength*(1-smoothGyroStep(site.fadeFromM,site.fadeToM,Math.hypot(east,north))));
+      }
+      lines.push({points,alpha});
+    }
+  }
+  return lines;
+}
+function drawGyroLandingMarker(viewProj,view,eye,metersPerUnit,terrainVisible,vehiclePos){
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),marker=stepGyroLandingMarker(getGyroTerrainOrigin());
+  const grid=stepGyroLandingGrid(marker,vehiclePos?{east:-vehiclePos.x*units,north:vehiclePos.z*units}:null);
+  if(!marker) syncGyroLandingLabel(null);
+  if(!marker && !grid) return;
+  const gl=gyroGl.gl,heightAt=terrainVisible?gyroTerrainState.mesh.heightAt:null;
+  const line=(points,pixels,alphaAt)=>buildGyroTrailGeometry(points,eye,getGyroPixelWidth(view,pixels),(_,i)=>[...GYRO_LANDING_COLOR,alphaAt(i)],GYRO_STROKE_PROFILE);
+  gl.disable(gl.DEPTH_TEST);
+  if(grid && gyroSceneView.grid){
+    const center=getGyroLandingGroundPoint(grid.east,grid.north,units,heightAt),away=[eye[0]-center.x,eye[1]-center.y,eye[2]-center.z];
+    const footprint=getGyroPixelWidth(view,1)(center)*2*units/Math.max(.08,Math.abs(away[1])/Math.max(1e-6,vec3Length(away)));
+    const lines=buildGyroLandingGridLines(grid,footprint,units,heightAt);
+    if(lines.length) drawGyroColorGeometry(mergeGyroStrips(lines.map(({points,alpha})=>line(points,.8,i=>alpha[i]))),gl.TRIANGLE_STRIP,viewProj);
+  }
+  if(marker){
+    // One hairline for the area and a small point for the estimate: no tint, no rings inside rings.
+    const center=getGyroLandingGroundPoint(marker.east,marker.north,units,heightAt),pixel=getGyroPixelWidth(view,1)(center);
+    drawGyroColorGeometry(line(buildGyroLandingRing(marker,marker.radiusM,units,heightAt),.8,()=>.5*marker.opacity),gl.TRIANGLE_STRIP,viewProj);
+    drawGyroColorGeometry(buildGyroDotGeometry(center,view,pixel*2.6,GYRO_LANDING_COLOR,.9*marker.opacity),gl.TRIANGLES,viewProj);
+    syncGyroLandingLabel(marker,mat4TransformVec4(viewProj,center.x,center.y,center.z,1));
+  }
+  gl.enable(gl.DEPTH_TEST);
+}
+function syncGyroLandingLabel(marker,clip){
+  const label=document.getElementById("gyroLandingLabel");
+  if(!label) return;
+  const width=gyroGl.canvas.clientWidth,height=gyroGl.canvas.clientHeight,estimate=gyroLandingState.estimate;
+  const visible=!!marker && !!estimate && clip[3]>1e-5;
+  label.hidden=!visible;
+  if(!visible) return;
+  const x=(clip[0]/clip[3]+1)*width/2,y=(1-clip[1]/clip[3])*height/2;
+  // The badge floats just above the target. Outside the frame it waits at the edge, clear of the HUD
+  // and the flight map in the lower right corner, and its arrow keeps turning toward the target.
+  const overMap=height>=600?clampLocal((x-(width-370))/60,0,1)*75:0;
+  const left=clampLocal(x,90,Math.max(90,width-90)),top=clampLocal(y-36,120,Math.max(120,height-Math.min(140,height*.3)-overMap));
+  const seconds=Math.max(0,Math.round(estimate.etaSec));
+  const text=`예상 착지 ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,"0")} · 반경 약 ${Math.round(marker.radiusM/5)*5} m`;
+  const [caption,badge]=label.children;
+  if(text!==gyroLandingState.labelText) caption.textContent=gyroLandingState.labelText=text;
+  badge.firstElementChild.style.transform=`rotate(${(Math.atan2(left-x,y-top)*180/Math.PI).toFixed(1)}deg)`;
+  label.style.opacity=marker.opacity;
+  label.style.transform=`translate(${left.toFixed(1)}px,${top.toFixed(1)}px)`;
+}
+
+/* What the 3D camera puts first: the path, the vehicle, the view from the ground, or a camera on the airframe that
+ * looks up or down. Space goes through them; "auto" leaves the choice to scene3d-auto-view.js. The ground view stands
+ * beside the launch pad or the estimated landing point, looks up and tracks the vehicle. To or from the ground and the
+ * onboard cameras the picture fades out, changes place and fades in again. Presentation only. */
+const GYRO_GROUND_VIEW=Object.freeze({eyeM:2,eyeMaxM:40,standM:18,nearM:10,zenith:.12,highZenith:.35,reachM:250,fadeOutSec:.28,fadeInSec:.45,framing:1.5,bareFraming:2.6});
+const GYRO_SCENE_FOCUS=Object.freeze({auto:"자동 시점",flight:"궤적 우선",vehicle:"로켓 우선",ground:"지상 시점",up:"로켓에서 위쪽",down:"로켓에서 아래쪽"});
+// Onboard camera in meters from the middle of the airframe: beside it, away from the rail, at the far end of what it films.
+const GYRO_ONBOARD_VIEW=Object.freeze({side:Object.freeze([-.559,0,.829]),outM:.34,alongM:1.05,aimM:6,fovDeg:74,maxFovDeg:100,nearM:.05,lookDeg:80});
+// wanted is ground, up, down or empty for the normal camera, shown the one on screen; they differ while the picture fades out.
+const gyroGroundView={wanted:"",shown:"",fading:false,look:[0,0],veil:0,sizeM:0,east:0,north:0,spot:null,side:[0,1],eyeM:2,zoom:1,signature:"",updatedAt:0};
+
+function leaveGyroGroundView(){gyroGroundView.wanted="";}
+function getGyroGroundViewSignature(){return [gyroSceneView.mode,gyroSceneView.preset,gyroCameraState.manualZoomUntilMs||0].join("|");}
+function getGyroSceneFocus(){return gyroGroundView.wanted || (gyroSceneView.mode==="free"?"":gyroSceneView.mode);}
+function setGyroSceneFocus(focus,byAuto=false){
+  if(!GYRO_SCENE_FOCUS[focus]) return;
+  gyroAutoView.on=byAuto || focus==="auto";
+  if(focus==="auto"){
+    focus=gyroAutoView.applied=GYRO_AUTO_FOCUS[gyroAutoView.phase];
+    if(getGyroSceneFocus()===focus){syncGyroSceneControls();return;}
+  }
+  const stand=focus==="ground" || focus==="up" || focus==="down";
+  startGyroFocusBlend(stand);
+  leaveGyroGroundView();
+  rebaseGyroSceneOrbit();
+  Object.assign(gyroSceneView,{mode:focus==="flight"?"flight":"vehicle",dollyZoom:false,autoFrame:true,userAdjusted:true});
+  Object.assign(gyroCameraState,{manualZoomUntilMs:0,panX:0,panY:0,panZ:0});
+  if(stand) Object.assign(gyroGroundView,{wanted:focus,signature:getGyroGroundViewSignature()});
+  syncGyroSceneControls();requestGyroSceneRender();
+}
+function cycleGyroSceneFocus(){
+  const order=Object.keys(GYRO_SCENE_FOCUS),shown=getGyroSceneFocus(),after=name=>order[(order.indexOf(name)+1)%order.length];
+  let next=after(gyroAutoView.on?"auto":shown);
+  // Leaving the automatic views must change something on screen.
+  if(gyroAutoView.on && next===shown) next=after(next);
+  setGyroSceneFocus(next);showGyroSceneNote(GYRO_SCENE_FOCUS[next]);
+}
+let gyroSceneNoteTimer=0;
+function showGyroSceneNote(text){
+  const note=document.getElementById("gyroSceneNote");
+  if(!note) return;
+  note.textContent=text;note.classList.add("is-shown");
+  clearTimeout(gyroSceneNoteTimer);gyroSceneNoteTimer=setTimeout(()=>note.classList.remove("is-shown"),1100);
+}
+
+// Swing between two cameras around what they look at, instead of cutting or flying through it.
+function mixGyroCamera(from,to,amount){
+  const mix=(a,b)=>a+(b-a)*amount;
+  const polar=({eye,center})=>{const d=vec3Sub(eye,center),r=vec3Length(d);return {r,yaw:Math.atan2(d[0],d[2]),lift:Math.asin(clampLocal(d[1]/Math.max(1e-8,r),-1,1))};};
+  const a=polar(from),b=polar(to),turn=Math.atan2(Math.sin(b.yaw-a.yaw),Math.cos(b.yaw-a.yaw));
+  const center=to.center.map((value,i)=>mix(from.center[i],value)),yaw=a.yaw+turn*amount,lift=mix(a.lift,b.lift);
+  const distance=Math.exp(mix(Math.log(Math.max(1e-6,a.r)),Math.log(Math.max(1e-6,b.r))));
+  return {center,eye:[center[0]+Math.sin(yaw)*Math.cos(lift)*distance,center[1]+Math.sin(lift)*distance,center[2]+Math.cos(yaw)*Math.cos(lift)*distance]};
+}
+// The last camera is kept in meters relative to the vehicle, so a climbing vehicle does not drag the swing along.
+// hold keeps the old picture still until the fade has covered it.
+function startGyroFocusBlend(hold=false){
+  gyroSceneView.focusBlend=gyroSceneView.lastCamera && !gyroGroundView.shown?{from:gyroSceneView.lastCamera,at:Date.now(),hold}:null;
+}
+function applyGyroFocusBlend(camera,look,units,now=Date.now()){
+  const base=[look.x,look.y,look.z],blend=gyroSceneView.focusBlend;
+  let result=camera;
+  if(blend){
+    const waiting=blend.hold && gyroGroundView.wanted && !gyroGroundView.shown,t=waiting?0:(now-blend.at)/900;
+    if(t>=1 || t<0 || (blend.hold && !waiting)) gyroSceneView.focusBlend=null;
+    else{
+      const from={eye:blend.from.eye.map((n,i)=>base[i]+n/units),center:blend.from.center.map((n,i)=>base[i]+n/units)};
+      const {eye,center}=mixGyroCamera(from,camera,smoothGyroStep(0,1,t));result={eye,center};
+      requestGyroSceneRender();
+    }
+  }
+  gyroSceneView.lastCamera={eye:result.eye.map((n,i)=>(n-base[i])*units),center:result.center.map((n,i)=>(n-base[i])*units)};
+  return result;
+}
+
+// Where to stand: on the current camera's side so directions stay familiar, but never on the vehicle's way in,
+// which would put it straight overhead.
+function getGyroGroundViewSide(vehicle,spot,cameraSide){
+  const east=spot.east-vehicle.east,north=spot.north-vehicle.north,length=Math.hypot(east,north);
+  const along=length>3?[east/length,north/length]:null;
+  const size=Math.hypot(...cameraSide)||1,side=cameraSide.map(value=>value/size);
+  if(along){
+    const back=Math.min(0,side[0]*along[0]+side[1]*along[1]);
+    side[0]-=along[0]*back;side[1]-=along[1]*back;
+  }
+  const rest=Math.hypot(...side);
+  return rest>.05?side.map(value=>value/rest):along||[0,1];
+}
+// Dragging walks around the spot and raises or lowers the eye.
+function moveGyroGroundView(dx,dy){
+  const view=gyroGroundView,angle=-dx*.26*DEG_TO_RAD,c=Math.cos(angle),s=Math.sin(angle);
+  const turn=([east,north])=>[east*c-north*s,north*c+east*s];
+  view.side=turn(view.side);
+  if(view.spot){
+    const [east,north]=turn([view.east-view.spot.east,view.north-view.spot.north]);
+    view.east=view.spot.east+east;view.north=view.spot.north+north;
+  }
+  view.eyeM=clampLocal(view.eyeM*Math.exp(-dy*.008),1,GYRO_GROUND_VIEW.eyeMaxM);
+}
+function getGyroGroundSpot(vehicle,height){
+  const view=gyroGroundView,landing=gyroLandingState,below={east:vehicle.east,north:vehicle.north};
+  if(landing.estimate && Number.isFinite(landing.east)){
+    const spot={east:landing.east,north:landing.north};
+    // The estimate is an absolute GPS place and a live path only a relative one. If they do not meet, stand below the vehicle.
+    return Math.hypot(spot.east-vehicle.east,spot.north-vehicle.north)>Math.max(GYRO_GROUND_VIEW.reachM,height*3)?below:spot;
+  }
+  if(landing.touchdown) return (view.shown==="ground" && view.spot) || below;
+  return isGyroVehicleFalling()?below:{east:0,north:0};
+}
+function syncGyroGroundVeil(level){
+  const veil=document.getElementById("gyroSceneVeil"),opacity=smoothGyroStep(0,1,level).toFixed(3);
+  if(veil && veil.style.opacity!==opacity) veil.style.opacity=opacity;
+}
+// Fade out, change the camera while nothing is visible, fade in. Changing one's mind halfway just fades back.
+function stepGyroGroundFade(dt,wanted){
+  const view=gyroGroundView,rule=GYRO_GROUND_VIEW;
+  // The first frame after a pause must not swallow part of the fade.
+  if(!view.fading) dt=0;
+  view.fading=wanted!==view.shown || view.veil>0;
+  if(wanted!==view.shown){
+    view.veil=Math.min(1,view.veil+dt/rule.fadeOutSec);
+    if(view.veil>=1) Object.assign(view,{shown:wanted,sizeM:0,look:[0,0],zoom:1});
+  }else view.veil=Math.max(0,view.veil-dt/rule.fadeInSec);
+  syncGyroGroundVeil(view.veil);
+  if(view.veil>0) requestGyroSceneRender();
+}
+// vehicle: east, north and altitude above the launch site in meters. Returns null while the normal camera is used.
+function stepGyroGroundView(vehicle,cameraSide,heightAt,allowed,now=Date.now()){
+  const view=gyroGroundView,rule=GYRO_GROUND_VIEW,ground=(east,north)=>heightAt?heightAt(east,north):0;
+  const dt=clampLocal((now-view.updatedAt)/1000,0,.1),height=vehicle.altM-ground(vehicle.east,vehicle.north),spot=getGyroGroundSpot(vehicle,height);
+  view.updatedAt=now;
+  if(view.wanted && view.signature!==getGyroGroundViewSignature()){leaveGyroGroundView();syncGyroSceneControls();}
+  const wanted=allowed?view.wanted:"";
+  if(wanted==="ground" && view.shown!=="ground"){
+    view.side=getGyroGroundViewSide(vehicle,spot,cameraSide);
+    Object.assign(view,{eyeM:rule.eyeM,east:spot.east+view.side[0]*rule.standM,north:spot.north+view.side[1]*rule.standM});
+  }
+  stepGyroGroundFade(dt,wanted);
+  if(wanted==="ground" || view.shown==="ground"){
+    // From far below a slow walk is enough, and a changing estimate does not swing the picture.
+    const follow=1-Math.exp(-dt/(1.5+Math.max(0,height)/400));
+    view.spot=spot;
+    view.east+=(spot.east+view.side[0]*rule.standM-view.east)*follow;view.north+=(spot.north+view.side[1]*rule.standM-view.north)*follow;
+    // High up it stands farther out, so the vehicle is seen from the side and not only its tail.
+    const zenith=rule.zenith+(rule.highZenith-rule.zenith)*smoothGyroStep(100,800,height);
+    const east=view.east-vehicle.east,north=view.north-vehicle.north,apart=Math.hypot(east,north),least=Math.max(rule.nearM,height*zenith);
+    if(apart<least){
+      const [x,y]=apart>.01?[east/apart,north/apart]:view.side;
+      view.east=vehicle.east+x*least;view.north=vehicle.north+y*least;
+    }
+  }
+  if(view.shown==="up" || view.shown==="down") return {onboard:view.shown};
+  return view.shown?{east:view.east,north:view.north,heightM:ground(view.east,view.north)+view.eyeM,zoom:view.zoom,dt}:null;
+}
+// The farther the camera stands, the longer the lens, so the vehicle keeps its size on screen. extent is the height of
+// the vehicle, with its canopy if open, in world units.
+function getGyroGroundCamera(stand,look,units,extent,open,aspect,near,far){
+  const view=gyroGroundView,center=[look.x,look.y,look.z],eye=[-stand.east/units,stand.heightM/units,stand.north/units];
+  const away=vec3Sub(eye,center),distance=Math.max(1e-6,vec3Length(away)),widest=GYRO_SCENE_FOV_DEG*DEG_TO_RAD;
+  // A bare vehicle seen from below looks shorter. High up it is shown a little smaller, which keeps the feeling of distance.
+  const seen=open?GYRO_GROUND_VIEW.framing:GYRO_GROUND_VIEW.bareFraming*clampLocal(Math.hypot(away[0],away[2])/distance,.3,1);
+  const sizeM=extent*units*seen*(1+.5*smoothGyroStep(200,3000,distance*units));
+  // An opening canopy widens the picture gradually.
+  view.sizeM=view.sizeM>0?view.sizeM*Math.pow(sizeM/view.sizeM,1-Math.exp(-stand.dt/.4)):sizeM;
+  const fov=Math.min(widest,2*Math.atan(view.sizeM/units*stand.zoom/Math.min(1,Math.max(.25,aspect))/(2*distance)));
+  // A long lens needs depth precision at the vehicle, not in front of the eye.
+  const front=Math.max(near,distance*.004);
+  return {eye,center,fovDeg:fov/DEG_TO_RAD,view:mat4LookAt(eye,center,[0,1,0]),projection:mat4Perspective(fov,aspect,front,far)};
+}
+
+// pose: airframe middle in world units and its attitude. times: seconds since each recovery event, or null before the first.
+function getGyroOnboardCamera(direction,pose,times,units,aspect,far){
+  const view=gyroGroundView,rule=GYRO_ONBOARD_VIEW,add=(point,vector,amount)=>point.map((value,i)=>value+vector[i]*amount);
+  // Under a canopy the airframe may point anywhere; up is then the sky with the canopy, down the ground.
+  const axis=quatRotateVector(pose.quaternion,[0,1,0]),level=quatMul(quatBetweenGyroVectors(axis,[0,1,0]),pose.quaternion);
+  const mount=times?quatSlerpShortest(pose.quaternion,level,smoothGyroStep(.1,1.8,times.deployed)):pose.quaternion;
+  // Looking down it sits at the top of what is still in one piece, clear of the cords; on the ground it steps back up.
+  let back=rule.alongM;
+  if(times && direction==="down"){
+    const to=(value,seconds,from,until)=>{if(seconds>=0) back+=(value-back)*smoothGyroStep(from,until,seconds);};
+    to(-.1,times.deployed,0,1);to(-.45,times.main,0,1);to(1.9,times.landed,0,1.5);
+  }
+  const along=quatRotateVector(mount,[0,direction==="up"?1:-1,0]),out=quatRotateVector(mount,rule.side);
+  const eye=add(add(pose.center,out,rule.outM/units),along,-back/units);
+  let ahead=vec3Normalize(vec3Sub(add(pose.center,along,rule.aimM/units),eye)),up=out;
+  // Dragging turns the camera on its mount.
+  const turn=(vector,about,degrees)=>quatRotateVector(quatFromAxisAngle(about,degrees*DEG_TO_RAD),vector);
+  ahead=turn(ahead,up,view.look[0]);
+  const right=vec3Normalize(vec3Cross(ahead,up));
+  up=turn(up,right,view.look[1]);ahead=turn(ahead,right,view.look[1]);
+  const fov=Math.min(rule.maxFovDeg,2*Math.atan(Math.tan(rule.fovDeg*DEG_TO_RAD/2)*view.zoom)/DEG_TO_RAD);
+  return {eye,center:add(eye,ahead,1/units),up,fovDeg:fov,projection:mat4Perspective(fov*DEG_TO_RAD,aspect,rule.nearM/units,far)};
+}
+// A drag while the camera is not orbiting the vehicle. Returns false when the normal camera should take it.
+function dragGyroStandView(dx,dy){
+  const focus=getGyroSceneFocus(),view=gyroGroundView,limit=GYRO_ONBOARD_VIEW.lookDeg;
+  if(focus==="ground") moveGyroGroundView(dx,dy);
+  else if(view.wanted) view.look=[clampLocal(view.look[0]+dx*.14,-limit,limit),clampLocal(view.look[1]+dy*.14,-limit,limit)];
+  else return false;
+  return true;
+}
+
+// Space belongs to the 3D view unless something else on screen needs it: text, dialogs, or a control reached by keyboard.
+// A button that was only clicked stays focused; Space must switch the view there, not press the button again. Browsers
+// report :focus-visible for it as soon as any key goes down, so the last way of moving the focus is kept here.
+let gyroFocusByKeyboard=false;
+function trackGyroFocusSource(event){
+  if(event.type==="pointerdown") gyroFocusByKeyboard=false;
+  else if(event.key==="Tab") gyroFocusByKeyboard=true;
+}
+function wantsGyroSceneSpace(event){
+  if(event.key!==" " || event.ctrlKey || event.metaKey || event.altKey || getGyroPreviewMode()!=="3d") return false;
+  const canvas=gyroGl?.canvas,target=event.target instanceof Element?event.target:document.body;
+  if(!canvas?.clientWidth || !(document.body.classList.contains("camera-view-active") || isGyroViewportExpanded()) || isWelcomeStartVisible()) return false;
+  if(target.closest('input:not([type="checkbox"]):not([type="radio"]),textarea,select,[contenteditable="true"]')) return false;
+  if([...document.querySelectorAll('[id$="Overlay"]:not(#settingsOverlay,#controlsOverlay),.split-entry')].some(node=>node.getClientRects().length)) return false;
+  const control=target.closest('button,a[href],summary,input,[role="button"],[role="switch"]');
+  return !control || !gyroFocusByKeyboard;
+}
+function handleGyroSceneSpace(event){
+  if(!wantsGyroSceneSpace(event)) return;
+  event.preventDefault();event.stopImmediatePropagation();
+  if(event.type==="keydown" && !event.repeat) cycleGyroSceneFocus();
+}
+
+/* Automatic views: follows the flight and picks the view for each part of it. Launch from the ground, the climb as a
+ * path, the vehicle around apogee and both ejections, the path in between, the landing from the ground again.
+ * It works from the displayed altitude, so live flights, replays and the simulator behave the same. Presentation only. */
+const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:500,groundM:150});
+const GYRO_AUTO_FOCUS=Object.freeze({pad:"vehicle",boost:"ground",climb:"flight",apogee:"vehicle",drogue:"flight",main:"vehicle",landing:"ground"});
+const gyroAutoView={on:true,phase:"pad",applied:"",altM:NaN,vz:0,peakVz:0,at:0};
+
+function resetGyroAutoView(){Object.assign(gyroAutoView,{phase:"pad",applied:"",altM:NaN,vz:0,peakVz:0,at:0});}
+// Past apogee, whether or not the views follow it.
+function isGyroVehicleFalling(){return ["apogee","drogue","main","landing"].includes(gyroAutoView.phase) && gyroAutoView.vz<0;}
+
+// altM is above the launch site, heightM above the ground below. times: seconds since each ejection, or null.
+function getNextGyroFlightPhase(phase,{altM,heightM,vz,peakVz,times}){
+  const rule=GYRO_AUTO_VIEW,launched=altM>rule.launchM && vz>rule.launchMps,falling=vz<-1,low=falling && heightM<=rule.groundM;
+  // Without thrust the climb ends after about vz/g; drag only shortens it a little.
+  const nearApogee=falling || (vz<peakVz-3 && vz/9.81<=rule.leadSec);
+  const mainSoon=times?.main>=0 || (falling && altM-rule.mainM<=-vz*rule.leadSec);
+  if(phase==="pad" || phase==="landing") return launched?"boost":phase==="pad" && falling && altM>30?"apogee":phase;
+  if(phase==="boost" || phase==="climb"){
+    // A low flight stays with the view from the ground.
+    if(nearApogee && heightM>rule.groundM) return "apogee";
+    if(falling) return "landing";
+    return altM>=rule.climbM?"climb":phase;
+  }
+  if(low) return "landing";
+  // A dip in a noisy climb is not apogee; go back once it clearly climbs on.
+  if(phase==="apogee" && !(times?.deployed>=0) && vz/9.81>rule.leadSec+2) return altM>=rule.climbM?"climb":"boost";
+  if(phase==="main" || mainSoon) return "main";
+  return phase==="apogee" && times?.deployed>=rule.afterEjectionSec?"drogue":phase;
+}
+function stepGyroAutoView(altM,heightM,times,now=Date.now()){
+  const view=gyroAutoView,dt=(now-view.at)/1000;
+  if(!Number.isFinite(altM)) return;
+  if(!Number.isFinite(view.altM) || dt<0 || dt>2) Object.assign(view,{altM,vz:0,peakVz:0,at:now});
+  else if(dt>=.08){
+    view.vz+=((altM-view.altM)/dt-view.vz)*(1-Math.exp(-dt/.35));
+    view.peakVz=view.phase==="pad" || view.phase==="landing"?Math.max(0,view.vz):Math.max(view.peakVz,view.vz);
+    Object.assign(view,{altM,at:now});
+    view.phase=getNextGyroFlightPhase(view.phase,{altM,heightM,vz:view.vz,peakVz:view.peakVz,times});
+  }
+  const focus=GYRO_AUTO_FOCUS[view.phase];
+  if(!view.on || focus===view.applied) return;
+  view.applied=focus;
+  if(getGyroSceneFocus()!==focus) setGyroSceneFocus(focus,true);
+}
+
+/* Recovery sequence of the single-stage ARAEA-I. First ejection: the nose section parts from the avionics
+ * bay and the drogue opens. Second ejection: the booster parts from the lower end of that bay and the main
+ * canopy leaves the new gap. The main is rigged to the top of the booster, not to the drogue: once it carries
+ * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric.
+ * It visualizes ejection signals (or simulator state). It is not evidence that a real canopy opened. */
+const GYRO_RECOVERY=Object.freeze({
+  lengthM:3.409, jointFromNoseM:1.684, mainJointFromNoseM:1.989, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
+  drogue:Object.freeze({radiusM:.5,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
+  main:Object.freeze({radiusM:1.8,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
+  riserM:.42,
+  // Side of the airframe where the nose hangs: across the default camera, so both halves stay visible.
+  side:Object.freeze([.743,0,-.669]), across:Object.freeze([.669,0,.743]),
+  canopyColors:Object.freeze({drogue:[[.72,.36,.26],[.66,.32,.23]],main:[[.93,.92,.89],[.76,.33,.22]]})
+});
+const gyroRecoveryState={source:"",deployedMs:null,mainMs:null,landedMs:null,channel:0};
+
+function resetGyroRecovery(){Object.assign(gyroRecoveryState,{source:"",deployedMs:null,mainMs:null,landedMs:null,channel:0});}
+
+// Received telemetry (live or replay). First ejection opens the drogue, a second one the main canopy.
+function updateGyroRecoverySignals(data,now=Date.now()){
+  const state=gyroRecoveryState;
+  if(simEnabled && !replaySourceActive && !replayUiActive) return;
+  if(state.source!=="signal"){resetGyroRecovery();state.source="signal";}
+  const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0,phase=Number(data?.flight_phase_code)||0;
+  const primary=(deployment>=2 && !(flags&(1<<3))) || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
+  const secondary=(deployment>=3 && !(flags&(1<<5))) || missionAlarmSignalsSecondaryDeployment(data) ||
+    (parachuteDeployLatched && state.channel>0 && parachuteDeployChannel!==state.channel);
+  if(deployment===0 && phase===0 && !primary && !secondary){
+    // Boards that report only a relay pulse keep phase 0, so the pulse stays latched until the next countdown.
+    if(state.deployedMs!=null && (!state.channel || Number(data?.st)===1)){resetGyroRecovery();state.source="signal";}
+    return;
+  }
+  if((primary || secondary) && state.deployedMs==null){state.deployedMs=now;state.channel=parachuteDeployLatched?parachuteDeployChannel:0;}
+  if(secondary && state.mainMs==null) state.mainMs=now;
+  if(phase===4 && state.deployedMs!=null){if(state.landedMs==null) state.landedMs=now;}
+  else state.landedMs=null;
+}
+function getGyroRecoveryTimes(now=Date.now()){
+  if(gyroRocketMeshKey!=="araea_i" || !gyroGl?.recovery) return null;
+  const state=gyroRecoveryState,simulated=simEnabled && !replaySourceActive && !replayUiActive;
+  if(simulated){
+    state.source="sim";state.deployedMs=simState.drogueDeployed?simState.drogueDeployedMs:null;
+    state.mainMs=simState.mainDeployed?simState.mainDeployedMs:null;state.landedMs=simState.landed?simState.landedMs:null;
+  }else if(state.source==="sim") resetGyroRecovery();
+  if(state.deployedMs==null) return null;
+  const since=stamp=>stamp==null?-1:Math.max(0,(now-stamp)/1000);
+  return {simulated,deployed:since(state.deployedMs),main:since(state.mainMs),landed:since(state.landedMs)};
+}
+
+function splitGyroMeshAtHeight(mesh,height){
+  const parts=[{pos:[],norm:[],col:[]},{pos:[],norm:[],col:[]}];let radius=0;
+  const read=index=>({p:Array.from(mesh.pos.slice(index*3,index*3+3)),n:Array.from(mesh.norm.slice(index*3,index*3+3)),c:Array.from(mesh.col.slice(index*4,index*4+4))});
+  const mix=(a,b,t)=>a.map((value,i)=>value+(b[i]-value)*t);
+  const push=(part,polygon)=>{
+    for(let i=1;i+1<polygon.length;i++)for(const vertex of [polygon[0],polygon[i],polygon[i+1]]){part.pos.push(...vertex.p);part.norm.push(...vertex.n);part.col.push(...vertex.c);}
+  };
+  for(let first=0;first+2<mesh.count;first+=3){
+    const triangle=[read(first),read(first+1),read(first+2)],above=triangle.map(vertex=>vertex.p[1]>=height);
+    if(above[0]===above[1] && above[1]===above[2]){push(parts[above[0]?0:1],triangle);continue;}
+    const polygons=[[],[]];
+    for(let i=0;i<3;i++){
+      const a=triangle[i],b=triangle[(i+1)%3],side=above[i]?0:1;
+      polygons[side].push(a);
+      if(above[i]===above[(i+1)%3]) continue;
+      const t=(height-a.p[1])/(b.p[1]-a.p[1]),cut={p:mix(a.p,b.p,t),n:mix(a.n,b.n,t),c:mix(a.c,b.c,t)};
+      radius=Math.max(radius,Math.hypot(cut.p[0],cut.p[2]));polygons[0].push(cut);polygons[1].push(cut);
+    }
+    push(parts[0],polygons[0]);push(parts[1],polygons[1]);
+  }
+  for(const part of parts) part.count=part.pos.length/3;
+  return {forward:parts[0],aft:parts[1],radius};
+}
+// Closed coupler end on the aft section and a recessed bulkhead in the forward section.
+function appendGyroRecoveryTube(part,radius,from,to,color){
+  const segments=40,cap=to>=from?1:-1;
+  const add=(points,normals)=>points.forEach((point,i)=>{part.pos.push(...point);part.norm.push(...normals[i]);part.col.push(...color,1);});
+  for(let i=0;i<segments;i++){
+    const [a,b]=[i,i+1].map(n=>{const angle=n/segments*Math.PI*2;return [Math.cos(angle),Math.sin(angle)];});
+    const p=(edge,y)=>[edge[0]*radius,y,edge[1]*radius],na=[a[0],0,a[1]],nb=[b[0],0,b[1]];
+    if(from!==to) add([p(a,from),p(a,to),p(b,to),p(a,from),p(b,to),p(b,from)],[na,na,nb,na,nb,nb]);
+    add([[0,to,0],p(a,to),p(b,to)],Array(3).fill([0,cap,0]));
+  }
+  part.count=part.pos.length/3;
+}
+function applyGyroRecoveryMesh(mesh,key){
+  const {gl}=gyroGl,previous=gyroGl.recovery;
+  gyroGl.recovery=null;
+  if(previous) for(const buffers of Object.values(previous)) for(const name of ["posBuf","normBuf","colBuf"]) gl.deleteBuffer(buffers[name]);
+  if(key!=="araea_i") return;
+  const scale=GYRO_ROCKET_TARGET_LENGTH/GYRO_RECOVERY.lengthM,joint=getGyroRecoveryJointM()*scale,mainJoint=getGyroMainJointM()*scale;
+  const {forward,aft:lower,radius}=splitGyroMeshAtHeight(mesh,joint),{forward:middle,aft,radius:mainRadius}=splitGyroMeshAtHeight(lower,mainJoint);
+  if(!forward.count || !middle.count || !aft.count || !radius || !mainRadius) return;
+  const coupler=GYRO_RECOVERY.couplerM*scale,recess=.004*scale,tube=[.12,.125,.135],bulkhead=[.05,.052,.056];
+  // The avionics bay keeps both coupler ends; the sections that leave it show an open, recessed tube.
+  appendGyroRecoveryTube(middle,radius*.965,joint,joint+coupler,tube);
+  appendGyroRecoveryTube(middle,mainRadius*.965,mainJoint,mainJoint-coupler,tube);
+  appendGyroRecoveryTube(forward,radius*.985,joint+recess,joint+recess,bulkhead);
+  appendGyroRecoveryTube(aft,mainRadius*.985,mainJoint-recess,mainJoint-recess,bulkhead);
+  const upload=part=>({count:part.count,posBuf:createGyroArrayBuffer(gl,new Float32Array(part.pos),gl.STATIC_DRAW),
+    normBuf:createGyroArrayBuffer(gl,new Float32Array(part.norm),gl.STATIC_DRAW),colBuf:createGyroArrayBuffer(gl,new Float32Array(part.col),gl.STATIC_DRAW)});
+  gyroGl.recovery={forward:upload(forward),middle:upload(middle),aft:upload(aft),fabric:{posBuf:gl.createBuffer(),normBuf:gl.createBuffer(),colBuf:gl.createBuffer()}};
+}
+
+function getGyroRecoveryJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.jointFromNoseM;}
+function getGyroMainJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.mainJointFromNoseM;}
+function quatBetweenGyroVectors(from,to){
+  const dot=from[0]*to[0]+from[1]*to[1]+from[2]*to[2];
+  if(dot<-.99999) return quatFromAxisAngle(vec3Normalize(vec3Cross(from,Math.abs(from[0])<.9?[1,0,0]:[0,0,1])),Math.PI);
+  return quatNormalize([1+dot,...vec3Cross(from,to)]);
+}
+function getGyroCanopyInflation(seconds,spec){
+  const time=(seconds-spec.delaySec)/spec.inflateSec;
+  return time<=0 ? 0 : (1-Math.exp(-3.6*time*Math.min(1,time+.25))*Math.cos(4.6*time));
+}
+/* Pure pose in meters. center/quaternion are the displayed vehicle pose; in flight the booster keeps
+ * exactly that attitude. Only the simulator may lay it down after touchdown, telemetry is never overridden. */
+function getGyroRecoveryPose(times,center,quaternion){
+  const add=(point,vector,amount=1)=>point.map((value,i)=>value+vector[i]*amount),mix=(a,b,t)=>a.map((value,i)=>value+(b[i]-value)*t);
+  const R=GYRO_RECOVERY,{side,across}=R,joint=getGyroRecoveryJointM(),mainJoint=getGyroMainJointM(),half=R.lengthM/2,t=times.deployed,m=times.main,l=times.landed,down=l>=0;
+  const rest=down?Math.exp(-l*1.6):1,hang=smoothGyroStep(.2,1.9,t);
+  const up=vec3Normalize([.045*Math.sin(t*1.15)*rest,1,.04*Math.cos(t*.87)*rest]),axisOf=q=>quatRotateVector(q,[0,1,0]);
+  let aft={center:center.slice(),quaternion};
+  const flightAxis=axisOf(quaternion),flightTop=add(center,flightAxis,joint);
+  const level=quatMul(quatBetweenGyroVectors(flightAxis,up),quaternion);
+  // Second ejection: the bay is pushed off the booster.
+  const steady=m>=0?smoothGyroStep(.1,1.5,m):0,rise=m>=0?(R.mainCordM-R.mainRingM)*(1-Math.exp(-3.4*m)):0;
+  // The main takes the load at the booster, so everything above it tips over like a chain, link after link.
+  const away=side.map(value=>-value),tipAxis=vec3Normalize(vec3Cross(up,away));
+  const tip=(from,to,angle)=>quatFromAxisAngle(tipAxis,m>=0?smoothGyroStep(from,to,m)*angle:0);
+  const cordTip=tip(.05,2.3,Math.PI-.24),bayTip=tip(.15,2.5,Math.PI-.1),harnessTip=tip(.2,2.9,Math.PI-.04);
+  const boosterTop=add(center,flightAxis,mainJoint);
+  let mainRing=add(boosterTop,vec3Normalize(mix(flightAxis,up,steady)),m>=0?R.mainRingM*smoothGyroStep(0,.5,m):0);
+  const sectionAt=(bottom,q)=>({quaternion:q,center:add(bottom,axisOf(q),-mainJoint)}),pointOn=(section,height)=>add(section.center,axisOf(section.quaternion),height);
+  let middle=sectionAt(add(mainRing,quatRotateVector(cordTip,vec3Normalize(mix(flightAxis,up,steady))),rise),quatMul(bayTip,quatSlerpShortest(quaternion,level,steady)));
+  const middleTop=pointOn(middle,joint);
+  let ring=add(middleTop,quatRotateVector(harnessTip,add(flightAxis.map(value=>value*1.5*(1-Math.exp(-3.2*t))*(1-hang)),up,R.cordM*hang)));
+  // Forward section: pushed off along the airframe, then turned nose-down beside the harness.
+  const across3=vec3Normalize(vec3Cross(up,side)),turn=Math.PI-.13;
+  const hangQuat=quatMul(quatFromAxisAngle(across3,turn),level);
+  const forwardMiddle=(joint+half)/2,forwardHalf=(half-joint)/2,pushed=1.5*(1-Math.exp(-3.2*t));
+  const inline=add(add(center,flightAxis,forwardMiddle+pushed),vec3Sub(middleTop,flightTop));
+  const hanging=add(add(add(ring,up,-R.noseDropM),side,R.noseOffsetM),axisOf(hangQuat),forwardHalf);
+  let forward={center:add(mix(inline,hanging,hang),side,.7*Math.sin(Math.PI*hang)),
+    quaternion:quatNormalize(quatMul(quatFromAxisAngle(across3,turn*hang),quatSlerpShortest(quaternion,level,hang)))};
+  const clearance=center[1]-half,ground=[center[0],Math.max(0,clearance),center[2]];
+  if(down && times.simulated){
+    const fall=Math.min(1,l/1.5)**2,base=add(center,flightAxis,-half);
+    const tipped=quatNormalize(quatMul(quatFromAxisAngle(vec3Cross([0,1,0],away),fall*(Math.PI/2-.02)),quaternion));
+    aft={quaternion:tipped,center:add(base,axisOf(tipped),half)};aft.center[1]+=.13*fall;
+  }
+  // Under the main the hanging parts reach the ground first and are laid down while the booster still descends.
+  const early=m>=0?smoothGyroStep(5.6,.4,clearance)*smoothGyroStep(1.5,3,m):0;
+  if(down || early>0){
+    const floor=down?ground[1]:0,settle=Math.max(early,down?smoothGyroStep(0,1.3,l):0),drop=Math.max(early,down?smoothGyroStep(.2,1.5,l):0);
+    if(m>=0){
+      const end=down && !times.simulated?ground:pointOn(aft,mainJoint),bed=[end[0],floor+.075,end[2]],lyingBay=quatNormalize(quatMul(quatBetweenGyroVectors(axisOf(middle.quaternion),vec3Normalize(add(away,across,-.35))),middle.quaternion));
+      middle=sectionAt(mix(pointOn(middle,mainJoint),add(add(bed,away,.9),across,-.2),settle),quatSlerpShortest(middle.quaternion,lyingBay,settle));
+      if(down) mainRing=mix(mainRing,add([end[0],floor+.04,end[2]],across,-R.mainRingM),smoothGyroStep(.2,1.5,l));
+    }else middle=aft;
+    const top=pointOn(middle,joint);
+    const ringRest=add(add([times.simulated || m>=0?top[0]:ground[0],floor+.04,times.simulated || m>=0?top[2]:ground[2]],away,1.5),across,-.5);
+    ring=mix(ring,ringRest,settle);
+    // The nose touches first and then lies down.
+    const lying=vec3Normalize(add(across,away,.35)),hungAxis=axisOf(forward.quaternion);
+    const laid=quatNormalize(quatMul(quatBetweenGyroVectors(hungAxis,lying),forward.quaternion));
+    forward={quaternion:quatSlerpShortest(forward.quaternion,laid,drop),center:mix(forward.center,add(add([ringRest[0],floor+.085,ringRest[2]],across,1.5),away,.1),drop)};
+    for(const [section,low,high]of [[middle,mainJoint,joint],[forward,-forwardHalf,forwardHalf]]){
+      const rise=floor+.075-Math.min(pointOn(section,low)[1],pointOn(section,high)[1]);if(rise>0) section.center[1]+=rise;
+    }
+    ring[1]=Math.max(ring[1],floor+.04);
+  }
+  const forwardAxis=axisOf(forward.quaternion);
+  const cords=[
+    [pointOn(middle,joint+R.couplerM),ring,R.cordM],
+    [add(forward.center,forwardAxis,-forwardHalf),ring,R.noseDropM+.35]
+  ];
+  if(m>=0) cords.push([pointOn(aft,mainJoint),mainRing,R.mainRingM],[pointOn(middle,mainJoint-R.couplerM),mainRing,R.mainCordM-R.mainRingM-R.couplerM]);
+  const canopies=[],collapse=down?smoothGyroStep(.3,3.4,l):0;
+  const place=(spec,seconds,{colors,rest:restOffset,anchor=ring,opening=null,direction=up,limp=0})=>{
+    const extend=smoothGyroStep(0,.55,seconds-.1),inflation=getGyroCanopyInflation(seconds,spec)*(1-.86*limp);
+    const breathing=1+.012*Math.sin(seconds*5.3)*Math.min(1,inflation)*(1-collapse);
+    const open=add(anchor,direction,.12+spec.lineM*extend);
+    // The main leaves the lower gap and passes beside the bay on its way up.
+    const flying=opening?add(mix(opening,open,extend),across,.45*Math.sin(Math.PI*extend)):open;
+    const resting=add(add([anchor[0],ground[1]+.03,anchor[2]],away,restOffset[0]),across,restOffset[1]);
+    const skirt=mix(flying,resting,collapse),axis=vec3Normalize(mix(direction,[0,1,0],collapse));
+    canopies.push({skirt,axis,radiusM:spec.radiusM*(spec.packed+(1-spec.packed)*(inflation+(limp*.6*collapse)))*breathing*(1+.1*collapse),
+      heightM:spec.radiusM*(1.05-.35*Math.min(1,inflation)+.35*limp)*Math.max(.08,extend)*(1-.87*collapse),gores:spec.gores,collapse,colors,seconds,inflation:Math.min(1,inflation),groundM:down?ground[1]:early>0?0:-Infinity,anchor});
+  };
+  const colors=R.canopyColors;
+  if(m>=0){
+    place(R.main,m,{colors:colors.main,rest:[-1.5,-2.9],anchor:mainRing,opening:boosterTop});
+    // The slow descent leaves the drogue almost no air: it trails limp beside its own harness, far below the main.
+    const lean=smoothGyroStep(.1,1.6,m)*.62+.05*Math.sin(m*1.7)*Math.min(1,m/2)*rest;
+    place(R.drogue,t,{colors:colors.drogue,rest:[.3,-1.35],direction:add(up.map(value=>value*Math.cos(lean)),away,Math.sin(lean)),limp:.85*smoothGyroStep(.2,1.6,m)});
+  }else place(R.drogue,t,{colors:colors.drogue,rest:[1.6,-.35]});
+  return {aft,middle,forward,ring,mainRing:m>=0?mainRing:null,cords,canopies,groundM:down?ground[1]:early>0?0:-Infinity};
+}
+
+// Gored dome with a crown vent. Every gore billows between its seams and the free skirt edge flutters.
+// After touchdown the fabric lies flat with a few soft folds.
+const GYRO_CANOPY_MESH=Object.freeze({perGore:6,rings:12,ventPolar:.13,skirtPolar:Math.PI/2+.12});
+function buildGyroCanopyGeometry(canopy){
+  const {perGore,rings,ventPolar,skirtPolar}=GYRO_CANOPY_MESH,steps=canopy.gores*perGore,{axis,skirt,radiusM,heightM,collapse,seconds,inflation}=canopy;
+  const points=[],out={pos:[],norm:[],col:[],count:0},live=1-collapse;
+  const right=vec3Normalize(vec3Cross(axis,[0,0,1])),forward=vec3Cross(right,axis);
+  for(let ring=0;ring<=rings;ring++)for(let i=0;i<steps;i++){
+    const edge=ring/rings,polar=ventPolar+(skirtPolar-ventPolar)*edge,angle=i/steps*Math.PI*2,gore=Math.abs(Math.sin(angle*canopy.gores/2))**.8,index=Math.floor(i/perGore);
+    const fold=1+collapse*(.16*Math.sin(angle*3+1.1)+.09*Math.sin(angle*7));
+    const flutter=live*edge**4*gore*.022*Math.sin(seconds*11+index*2.4);
+    const radius=radiusM*Math.sin(polar)*(1+(.035+.075*edge)*gore*(1.6-.6*inflation)+flutter)*fold;
+    const height=heightM*Math.cos(polar)*(1+collapse*.55*Math.sin(angle*5+edge*4))+live*radiusM*(.05*gore*edge**6-.02*edge**6);
+    const x=Math.cos(angle)*radius,z=Math.sin(angle)*radius,point=skirt.map((value,k)=>value+right[k]*x+axis[k]*height+forward[k]*z);
+    point[1]=Math.max(point[1],canopy.groundM+.015+.01*edge);points.push(point);
+  }
+  const at=(ring,i)=>points[Math.max(0,Math.min(rings,ring))*steps+(i+steps)%steps];
+  const inside=skirt.map((value,k)=>value-axis[k]*radiusM*.2),normals=points.map((point,index)=>{
+    const ring=Math.floor(index/steps),i=index%steps,normal=vec3Normalize(vec3Cross(vec3Sub(at(ring,i+1),at(ring,i-1)),vec3Sub(at(ring+1,i),at(ring-1,i)))),outward=vec3Sub(point,inside);
+    return normal[0]*outward[0]+normal[1]*outward[1]+normal[2]*outward[2]<0?normal.map(value=>-value):normal;
+  });
+  // The inner face sits just below the outer one and is lit through the fabric.
+  for(const face of collapse<.5?[1,-1]:[1])for(let ring=0;ring<rings;ring++)for(let i=0;i<steps;i++){
+    const color=canopy.colors[Math.floor(i/perGore)%canopy.colors.length],hem=ring===rings-1||ring===0?.86:1,panel=ring%3===2?.955:1;
+    for(const [r,n]of [[ring,i],[ring+1,i],[ring+1,i+1],[ring,i],[ring+1,i+1],[ring,i+1]]){
+      const index=r*steps+(n%steps),normal=normals[index],crease=.86+.14*Math.min(1,Math.min(n%perGore,perGore-n%perGore)/1.5),shade=hem*panel*crease*(face>0?1:.66);
+      out.pos.push(...points[index].map((value,k)=>value-(face>0?0:normal[k]*.012)));out.norm.push(...normal.map(value=>value*(face>0?1:.45)));
+      out.col.push(color[0]*shade,color[1]*shade,color[2]*shade,1);out.count++;
+    }
+  }
+  const lifted=(ring,i)=>{const index=ring*steps+(i+steps)%steps;return points[index].map((value,k)=>value+normals[index][k]*.008);};
+  out.rim=Array.from({length:canopy.gores},(_,gore)=>points[rings*steps+gore*perGore]);
+  out.seams=Array.from({length:canopy.gores},(_,gore)=>Array.from({length:rings+1},(_,ring)=>lifted(ring,gore*perGore)));
+  out.hem=Array.from({length:steps+1},(_,i)=>lifted(rings,i));
+  out.vent=Array.from({length:canopy.gores/2},(_,gore)=>[lifted(0,gore*perGore),lifted(0,gore*perGore+steps/2)]);
+  return out;
+}
+/* Rigging in meters: [points, radius, color]. Lines leave the skirt at every seam, gather on four
+ * connector links and continue as heavier risers. Air drag bows the loaded lines slightly outward. */
+function buildGyroCanopyRigging(canopy,mesh){
+  const {anchor,gores,groundM,collapse,seconds,inflation}=canopy,lift=point=>[point[0],Math.max(point[1],groundM+.02),point[2]];
+  const mix=(a,b,t)=>a.map((value,i)=>value+(b[i]-value)*t),strokes=[],line=[.95,.94,.90,.95],tape=[.62,.58,.53,.75];
+  const groups=gores>=12?4:1,perGroup=gores/groups,center=canopy.skirt;
+  for(let group=0;group<groups;group++){
+    const members=mesh.rim.slice(group*perGroup,(group+1)*perGroup);
+    const middle=members.reduce((sum,point)=>sum.map((value,i)=>value+point[i]/perGroup),[0,0,0]);
+    const reach=vec3Length(vec3Sub(middle,anchor)),link=groups===1?anchor:mix(anchor,middle,Math.min(.5,GYRO_RECOVERY.riserM/Math.max(.01,reach)));
+    if(groups>1) strokes.push([[lift(anchor),lift(link)],.011,[.80,.77,.68,1]]);
+    members.forEach((point,member)=>{
+      const outward=vec3Sub(point,center),length=vec3Length(vec3Sub(point,link)),index=group*perGroup+member;
+      const bow=(1-collapse)*(.012+.004*Math.sin(seconds*7.5+index*1.9))*length/Math.max(.01,vec3Length(outward));
+      const slack=(1-inflation)*(1-collapse)*.05*Math.sin(seconds*13+index*2.3);
+      strokes.push([Array.from({length:9},(_,i)=>{
+        const t=i/8,arc=4*t*(1-t);return lift(mix(link,point,t).map((value,k)=>value+outward[k]*(bow+slack)*arc));
+      }),.0032,line]);
+    });
+  }
+  for(const seam of mesh.seams) strokes.push([seam,.0065,tape]);
+  for(const vent of mesh.vent) strokes.push([vent,.004,line]);
+  strokes.push([mesh.hem,.009,tape]);
+  return strokes;
+}
+// A slack cord hangs in a shallow arc and becomes straight under load.
+function buildGyroCordPoints(from,to,lengthM,groundM=-Infinity){
+  const slack=Math.sqrt(Math.max(0,lengthM**2-vec3Length(vec3Sub(to,from))**2))*.3;
+  return Array.from({length:13},(_,i)=>{
+    const t=i/12,sag=slack*4*t*(1-t);
+    return from.map((value,k)=>value+(to[k]-value)*t+GYRO_RECOVERY.across[k]*sag*.55-(k===1?sag*.5:0)).map((value,k)=>k===1?Math.max(value,groundM+.02):value);
+  });
+}
+
+function getGyroRecoveryFraming(times){
+  const opened=smoothGyroStep(0,2,times.deployed),main=times.main>=0?smoothGyroStep(0,.9,times.main):0,tail=times.main>=0?smoothGyroStep(.9,2.9,times.main):0,landed=times.landed>=0?smoothGyroStep(.2,3.2,times.landed):0;
+  const airborne=1.25+(2.1-1.25)*main+(-.7-2.1)*tail,extent=6+(11.4-6)*main+(12.6-11.4)*tail,mix=(a,b,t)=>a+(b-a)*t;
+  // First keep the opening canopy in view, then make room for what hangs below the booster.
+  const slide=landed*(times.main>=0?-1.6:-2);
+  return {extentM:mix(mix(GYRO_RECOVERY.lengthM,extent,opened),times.main>=0?10:9.5,landed),
+    offsetM:[slide*GYRO_RECOVERY.side[0],mix(airborne*opened,-1.1,landed),slide*GYRO_RECOVERY.side[2]]};
+}
+// Vehicle pose to draw this frame, or null while the airframe is in one piece.
+function getGyroRecoveryFrame(position,quaternion,metersPerUnit,now=Date.now()){
+  const times=getGyroRecoveryTimes(now);
+  if(!times) return null;
+  const units=getGyroSceneMetersPerUnit(metersPerUnit);
+  // Opening and landing motion continues between telemetry packets.
+  if(Math.min(...[times.deployed,times.main,times.landed].filter(value=>value>=0))<6) gyroSceneMotionUntil=Math.max(gyroSceneMotionUntil,now+150);
+  return {units,framing:getGyroRecoveryFraming(times),pose:getGyroRecoveryPose(times,[position.x*units,position.y*units,position.z*units],quaternion)};
+}
+// The forward mesh keeps the full vehicle origin; its own middle is the pose reference.
+function getGyroRecoveryForwardOrigin(pose){
+  const middle=(getGyroRecoveryJointM()+GYRO_RECOVERY.lengthM/2)/2,axis=quatRotateVector(pose.forward.quaternion,[0,1,0]);
+  return {quaternion:pose.forward.quaternion,center:pose.forward.center.map((value,i)=>value-axis[i]*middle)};
+}
+function getGyroRecoverySectionModel(section,frame,scale){
+  const [x,y,z]=section.center.map(value=>value/frame.units);
+  return mat4Mul(mat4Translate(x,y,z),mat4Mul(quatToMat4(section.quaternion),mat4Scale(scale,scale,scale)));
+}
+function drawGyroRecovery(frame,scale,view,viewProj,eye,style){
+  const {gl,recovery}=gyroGl,{pose,units}=frame;
+  drawSolidBatch(recovery.aft.posBuf,recovery.aft.normBuf,recovery.aft.colBuf,recovery.aft.count,getGyroRecoverySectionModel(pose.aft,frame,scale),view,style);
+  drawSolidBatch(recovery.middle.posBuf,recovery.middle.normBuf,recovery.middle.colBuf,recovery.middle.count,getGyroRecoverySectionModel(pose.middle,frame,scale),view,style);
+  drawSolidBatch(recovery.forward.posBuf,recovery.forward.normBuf,recovery.forward.colBuf,recovery.forward.count,getGyroRecoverySectionModel(getGyroRecoveryForwardOrigin(pose),frame,scale),view,style);
+  const metric=mat4Scale(1/units,1/units,1/units),fabric=recovery.fabric,strokes=[];
+  for(const canopy of pose.canopies){
+    const mesh=buildGyroCanopyGeometry(canopy);
+    for(const [buffer,values]of [[fabric.posBuf,mesh.pos],[fabric.normBuf,mesh.norm],[fabric.colBuf,mesh.col]]){gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.DYNAMIC_DRAW);}
+    drawSolidBatch(fabric.posBuf,fabric.normBuf,fabric.colBuf,mesh.count,metric,view,{...style,materialDetail:0,colorLift:0,sheen:.04,ambient:.58});
+    strokes.push(...buildGyroCanopyRigging(canopy,mesh));
+  }
+  for(const [from,to,length]of pose.cords) strokes.push([buildGyroCordPoints(from,to,length,pose.groundM),.013,[.88,.76,.45,1]]);
+  const pixel=getGyroPixelWidth(view,1),place=([x,y,z])=>({x:x/units,y:y/units,z:z/units});
+  gl.depthMask(false);
+  drawGyroColorGeometry(mergeGyroStrips(strokes.map(([points,radiusM,color])=>{
+    // Round shading needs a few pixels. Thinner lines stay one smooth tone, otherwise they break into dots.
+    const placed=points.map(place),shaded=radiusM/units>pixel(placed[0])*2.2;
+    return buildGyroTrailGeometry(placed,eye,point=>Math.max(pixel(point)*.72,radiusM/units),()=>color,shaded?GYRO_CORD_PROFILE:GYRO_STROKE_PROFILE);
+  })),gl.TRIANGLE_STRIP,viewProj);
+  // Swivels: one for the drogue harness, one for the main at the booster.
+  for(const swivel of [pose.ring,pose.mainRing]) if(swivel) drawGyroColorGeometry(buildGyroDotGeometry(place(swivel),view,.035/units,[.66,.68,.70]),gl.TRIANGLES,viewProj);
+  gl.depthMask(true);
+}
+function syncGyroRecoveryNote(visible){
+  const note=document.getElementById("gyroRecoveryNote");
+  if(note) note.hidden=!visible || gyroRecoveryState.source!=="signal";
 }
 
 /* Flight overview plots. Each physical unit has its own scale; gyro axes share one. */
@@ -19109,7 +19907,7 @@ function startAraeaFlightSimulation(){
   missionStandbyUiActive=false;userWaitingLocal=false;
   onIncomingSample(buildSimSample(),"SIMULATION",{forceUi:true});
   setControlCenterOpen(false);
-  showToast("ARAEA-I · 목표 10,000 ft 비행 시뮬레이션", "info", {key:"araea-flight-simulation"});
+  showToast("ARAEA-I 비행 시뮬레이션을 시작했습니다\n목표 고도는 10,000ft(약 3km)입니다.", "info", {key:"araea-flight-simulation"});
   return true;
 }
 
@@ -19745,6 +20543,178 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
  (root.Flash7=root.Flash7||{}).recoveryPanel={createPanel};
 })(typeof globalThis!=='undefined'?globalThis:window);
 
+/* Notification popups. A message is written as "title\nbody": what happened, then what to do about it.
+ * The body is optional. A card keeps its place while others arrive; when one leaves, the rest slide
+ * into the gap. The alarm rules and the notification history stay in flash7-views.js. */
+const NOTICE_LIMIT=3,NOTICE_MIN_VISIBLE_MS=2500,NOTICE_MOTION=Object.freeze({enter:220,leave:150,move:240});
+
+// One line icon per kind of notice (24 px grid). None of them is a cross, which would read as a close button.
+const NOTICE_ICONS=Object.freeze({
+  info:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.8v.1",
+  success:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.2 12.3l2.6 2.6 5-5.4",
+  warn:"M12 4 2.8 19.5h18.4zM12 10v4.5M12 17v.1",
+  error:"M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3zM12 7.8v5M12 16v.1",
+  ignite:"M12 3c.6 3.4 5.5 5.6 5.5 10.8a5.5 5.5 0 0 1-11 0c0-2.2 1-3.7 2.2-4.9.3 1.5 1 2.3 1.9 2.7C10.3 8.5 10.5 5.5 12 3z"
+});
+
+function setNoticeIcon(path,tone){path.setAttribute("d",NOTICE_ICONS[tone==="critical"?"error":tone] || NOTICE_ICONS.info);}
+function createNoticeIcon(className,tone){
+  const icon=document.createElementNS("http://www.w3.org/2000/svg","svg"),path=document.createElementNS("http://www.w3.org/2000/svg","path");
+  icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("class",className);icon.setAttribute("aria-hidden","true");icon.append(path);
+  setNoticeIcon(path,tone);
+  return icon;
+}
+function noticeMotionAllowed(){return !window.matchMedia?.("(prefers-reduced-motion:reduce)").matches;}
+function getNoticeCards(){return Array.from(document.querySelectorAll(".notification-rail .notice-card"));}
+// Run a layout change and let every card that moved glide from its old position.
+function moveNotices(change){
+  const before=new Map(getNoticeCards().map(card=>[card,card.getBoundingClientRect().top]));
+  change();
+  if(!noticeMotionAllowed()) return;
+  for(const card of getNoticeCards()){
+    if(!before.has(card)) continue;
+    card._move?.cancel();
+    const shift=before.get(card)-card.getBoundingClientRect().top;
+    if(Math.abs(shift)>=1) card._move=card.animate([{transform:`translateY(${shift}px)`},{transform:"none"}],{duration:NOTICE_MOTION.move,easing:"cubic-bezier(.2,.7,.2,1)"});
+  }
+}
+function createNoticeCard(container,key,timed){
+  const card=document.createElement("article"),head=document.createElement("div"),title=document.createElement("span"),count=document.createElement("span"),text=document.createElement("div"),content=document.createElement("div");
+  const icon=createNoticeIcon("notice-icon","info"),path=icon.children[0];
+  head.className="notice-head";title.className="notice-title";count.className="notice-count";text.className="notice-text";count.hidden=true;
+  content.className="notice-content";head.append(title,count);content.append(head,text);card.append(icon,content);card.dataset.key=key;
+  card._parts={title,count,text,path};card._shownAt=Date.now();
+  if(timed){
+    // Reading must not be a race against the timer. A click puts the card away early.
+    card.addEventListener("click",()=>dismissNotice(card));
+    card.addEventListener("pointerenter",()=>clearTimeout(card._timer));
+    card.addEventListener("pointerleave",()=>scheduleNotice(card));
+  }
+  moveNotices(()=>container.append(card));
+  if(noticeMotionAllowed()) card.animate([{opacity:0,transform:"translateY(-6px)"},{opacity:1,transform:"none"}],{duration:NOTICE_MOTION.enter,easing:"ease-out"});
+  return card;
+}
+function setNoticeContent(card,tone,title,message){
+  const {title:titleNode,text,path}=card._parts,className="notice-card tone-"+tone;
+  if(card.className===className && titleNode.textContent===title && text.textContent===message) return;
+  setNoticeIcon(path,tone);
+  moveNotices(()=>{card.className=className;titleNode.textContent=title;text.textContent=message;});
+}
+function scheduleNotice(card){
+  clearTimeout(card._timer);
+  if(!card._leaving && card._durationMs) card._timer=setTimeout(()=>dismissNotice(card),card._durationMs);
+}
+function dismissNotice(card){
+  if(!card || card._leaving) return;
+  clearTimeout(card._timer);
+  const remove=()=>{card._leaving=null;moveNotices(()=>card.remove());};
+  if(!noticeMotionAllowed()){remove();return;}
+  card._leaving=card.animate([{opacity:1},{opacity:0}],{duration:NOTICE_MOTION.leave,easing:"ease-in",fill:"forwards"});
+  card._leaving.onfinish=remove;
+}
+// The same notice arrived again while its card was fading out: keep the card.
+function keepNotice(card){
+  clearTimeout(card._timer);
+  if(card._leaving){card._leaving.onfinish=null;card._leaving.cancel();card._leaving=null;}
+}
+function findNotice(container,key){return Array.from(container?.children||[]).find(card=>card.dataset.key===key)||null;}
+
+// A condition that clears right away would only flash its card, so it stays readable for a moment.
+function dismissToastByKey(key){
+  if(!key) return;
+  for(const container of [el.toastContainer,el.criticalAlertStack]){
+    const card=findNotice(container,String(key));
+    if(!card || card._leaving) continue;
+    clearTimeout(card._timer);
+    card._timer=setTimeout(()=>dismissNotice(card),Math.max(0,NOTICE_MIN_VISIBLE_MS-(Date.now()-card._shownAt)));
+    card._durationMs=NOTICE_MIN_VISIBLE_MS;
+  }
+}
+function dismissTransientNotices(){
+  for(const card of Array.from(el.toastContainer?.children||[])) if(card.dataset.sticky!=="1") dismissNotice(card);
+}
+// Transport and board failures arrive as codes. Say what it means; keep only an unknown code for support.
+const NOTICE_REASONS=Object.freeze([
+  [/LOCKOUT/,"제어가 잠겨 있습니다(LOCKOUT). 보드를 재시작하세요."],
+  [/SAFETY_MODE(?!_REQUIRED)/,"안전 모드가 켜져 있어 실행할 수 없습니다."],
+  [/ARM_(UNSAFE|RELEASED|LOCK)/,"ARM 상태를 확인하세요."],
+  [/SEQUENCE_ACTIVE|BUSY/,"보드가 다른 작업을 하고 있습니다. 끝난 뒤 다시 시도하세요."],
+  [/GYRO_NOT_READY/,"아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요."],
+  [/TX_DISABLED/,"USB 명령 보내기가 꺼져 있습니다. 설정에서 켜세요."],
+  [/UNSUPPORTED|NOT_FOUND|HTTP[_ ]404/,"이 보드의 펌웨어는 이 기능을 지원하지 않습니다."],
+  [/DISCONNECT|NOT_READY|UNAVAILABLE|NO_HTTP_PATH|ENDPOINT|PING FAILED|FAILED TO FETCH|LOAD FAILED|NETWORKERROR/,"보드와 연결이 끊겼습니다. 다시 연결하세요."],
+  [/CHUNK|PARSE|MISMATCH|BASE64|B64|EMPTY/,"받은 데이터가 온전하지 않습니다. 다시 시도하세요."],
+  [/WRITE_FAIL|SERIAL_FAIL/,"USB로 보내지 못했습니다. 케이블을 확인하세요."],
+  [/ZIP|XLSX|SHEET/,"파일이 손상됐거나 지원하지 않는 형식입니다."],
+  [/^$|TIMEOUT|TIMED OUT|NO_RESPONSE|NO_CONFIRM|ACK_PENDING|ABORTERROR/,"보드가 응답하지 않았습니다. 연결을 확인하고 다시 시도하세요."]
+]);
+function noticeReason(reason){
+  const raw=String(reason ?? "").trim(),known=NOTICE_REASONS.find(([pattern])=>pattern.test(raw.toUpperCase()));
+  if(/[가-힣]/.test(raw)) return raw;
+  if(known) return known[1];
+  return "알 수 없는 문제입니다. 다시 시도하세요."+(/^unknown$/i.test(raw)?"":` (${raw.slice(0,60)})`);
+}
+// Critical alarms stay until their condition clears and cannot be closed by hand.
+function showCriticalAlert(message,key,title){
+  const stack=el.criticalAlertStack || (el.criticalAlertStack=document.getElementById("criticalAlertStack"));
+  if(!stack) return false;
+  let card=findNotice(stack,key);
+  if(card){
+    keepNotice(card);card._repeat=(card._repeat||1)+1;
+    card._parts.count.textContent="×"+card._repeat;card._parts.count.hidden=false;
+  }else card=createNoticeCard(stack,key,false);
+  card._durationMs=0;
+  card.setAttribute("role","alert");
+  setNoticeContent(card,"critical",title,message);
+  return true;
+}
+function showToast(message,type,opts={}){
+  const container=el.toastContainer || (el.toastContainer=document.getElementById("toastContainer"));
+  const rawType=type || "info",critical=String(rawType).toLowerCase()==="critical" || !!opts?.critical,tone=normalizeToastType(rawType),lines=String(message ?? "").split("\n");
+  const title=opts?.title?String(opts.title):lines.shift(),text=lines.join(" ").trim(),key=opts?.key?String(opts.key):null;
+  if(!title) return;
+  recordAlarmHistory(text,rawType,title,key);
+  if(critical && showCriticalAlert(text,key || "critical:"+title+text,title)) return;
+  if(!container) return;
+  const id=key || tone+":"+title+text;
+  let card=findNotice(container,id);
+  if(card) keepNotice(card);
+  else{
+    card=createNoticeCard(container,id,true);
+    card.setAttribute("role","status");
+    const transient=Array.from(container.children).filter(node=>node!==card && node.dataset.sticky!=="1" && !node._leaving);
+    transient.slice(0,Math.max(0,transient.length+1-NOTICE_LIMIT)).forEach(dismissNotice);
+  }
+  if(opts?.sticky) card.dataset.sticky="1"; else delete card.dataset.sticky;
+  setNoticeContent(card,tone,title,text);
+  card._durationMs=opts?.duration || (tone==="error" || tone==="warn"?5000:3500);
+  scheduleNotice(card);
+}
+// Left-hand cards (split setup, modals, docked tools) share the rail's corner: wait below the open one,
+// or beside it when too little height is left for a notice.
+const NOTICE_CARD_SELECTOR="#desktopSplitEntry,#statusDetailCard,#controlCenterPanel.is-detail,.side-modal:not(.hidden) > :first-child";
+const noticeCardObserver=typeof ResizeObserver==="undefined"?null:new ResizeObserver(()=>placeNotificationRail());
+function placeNotificationRail(){
+  const rail=document.querySelector(".notification-rail");
+  if(!rail) return;
+  let bottom=0,right=0,cardLeft=0;
+  if(isDesktopLayout()) document.querySelectorAll(NOTICE_CARD_SELECTOR).forEach(card=>{
+    noticeCardObserver?.observe(card);
+    const box=card.getBoundingClientRect();
+    if(!box.height || getComputedStyle(card).visibility==="hidden") return;
+    if(box.bottom>bottom) cardLeft=box.left;
+    bottom=Math.max(bottom,box.bottom);right=Math.max(right,box.right);
+  });
+  const below=bottom>0 && bottom+90<=window.innerHeight;
+  const top=below?`${Math.round(bottom+8)}px`:"",left=bottom>0?`${Math.round(below?cardLeft:right+8)}px`:"";
+  if(top===rail.style.getPropertyValue("--notification-top") && left===rail.style.getPropertyValue("--notification-left")) return;
+  moveNotices(()=>{rail.style.setProperty("--notification-top",top);rail.style.setProperty("--notification-left",left);});
+}
+function mountNotificationRail(){
+  placeNotificationRail();
+  window.addEventListener("resize",placeNotificationRail);
+}
+
 /* PC publication and local recovery. All command paths remain in the main GCS. */
 function initMissionOperations(appScope){
   const scope=window.Flash7.createScope('mission-operations'),runtime=window.Flash7;
@@ -19806,8 +20776,9 @@ function initMissionOperations(appScope){
   }
   all('[data-mission-end]',node=>scope.listen(node,'click',stop));
   scope.interval(()=>{
-    if(disposed)return;const next=packet();if(!next)return;
+    if(disposed)return;const next=packet();if(!next){setGyroLandingEstimate(null);return;}
     if(next.telemetry.receivedAt!==lastSample){lastSample=next.telemetry.receivedAt;recovery?.update(next);}
+    setGyroLandingEstimate(recovery?.snapshot());
     if(onlineEnabled&&publisher&&Date.now()-lastSent>=100){lastSent=Date.now();publisher.send(next);}
   },100);
   scope.listen(window,'pagehide',event=>{if(!event.persisted){disposed=true;scope.dispose();}else{publisher?.close();publisher=null;}});
@@ -19840,7 +20811,7 @@ function initMissionOperations(appScope){
       const active = !!mount && isDesktopLayout() && isStatusMapViewportExpanded() &&
         document.body.classList.contains("camera-view-active");
       if(active && !desktopMapFlightHudPortal.length){
-        ["#cameraSystemStatusBar", ".camera-flight-instruments", ".camera-sequence-heading"].forEach(selector=>{
+        ["#cameraSystemStatusBar", ".camera-flight-instruments", "#cameraMapCredit"].forEach(selector=>{
           const node = document.querySelector(selector);
           if(!node || !node.parentNode) return;
           desktopMapFlightHudPortal.push({node, parent:node.parentNode, next:node.nextSibling});
@@ -19879,8 +20850,13 @@ function initMissionOperations(appScope){
     }
     function positionDesktopNavAbortButton(){
       if(!el.desktopNavAbortBtn || window.innerWidth <= 900) return;
-      el.desktopNavAbortBtn.style.removeProperty("top");
-      el.desktopNavAbortBtn.style.removeProperty("right");
+      // A panel open over the middle of the right edge would cover it: step to the panel's left. Pages docked on
+      // the left do not matter, and with no room beside the panel the button stays home, on top of it.
+      const width=el.desktopNavAbortBtn.offsetWidth||120,home=window.innerWidth-18-width;
+      const right=[el.controlCenterPanel,el.alarmHistoryPanel].map(panel=>panel?.getBoundingClientRect())
+        .filter(rect=>rect?.width>0 && rect.right>home && rect.left-12-width>=12)
+        .reduce((value,rect)=>Math.max(value,window.innerWidth-rect.left+12),18);
+      el.desktopNavAbortBtn.style.setProperty("--desktop-abort-right",Math.round(right)+"px");
     }
 
     function updateDesktopNavAbortButton(){
@@ -19976,7 +20952,7 @@ function initMissionOperations(appScope){
       else dashboardDrawerHideTimer = setTimeout(finish, 360);
     }
 
-/* Desktop entry gate and host for a lightweight, read-only companion display. */
+/* Desktop display setup and host for a lightweight, read-only companion display. */
 const desktopSplitEntry = {scope:null, discovery:null, popup:null, mode:"intro", allowed:false, link:null, peer:null, seenAt:0, session:"", url:"", returnFocus:null};
 
 function syncDesktopSplitEntry(){
@@ -19984,16 +20960,17 @@ function syncDesktopSplitEntry(){
   if(!root) return;
   const show = isDesktopLayout() && document.body.classList.contains("camera-view-active") &&
     !document.body.classList.contains("welcome-connect-active") &&
+    !document.body.classList.contains("welcome-vehicle-transition") &&
     !!(welcomeDashboardEntered || simEnabled || replayUiActive || replaySourceActive) && !desktopSplitEntry.allowed;
   const changed = root.classList.contains("hidden") === show;
+  const focusInside = root.contains(document.activeElement);
   root.classList.toggle("hidden", !show);
   root.setAttribute("aria-hidden", String(!show));
-  document.body.classList.toggle("desktop-split-entry-active", show);
   if(changed && show){
     desktopSplitEntry.returnFocus = document.activeElement;
     const target = root.querySelector(desktopSplitEntry.mode === "waiting" ? "h2" : "h1");
     if(target) target.focus({preventScroll:true});
-  }else if(changed && !show && desktopSplitEntry.returnFocus?.isConnected){
+  }else if(changed && !show && focusInside && desktopSplitEntry.returnFocus?.isConnected && desktopSplitEntry.returnFocus.getClientRects().length){
     desktopSplitEntry.returnFocus.focus({preventScroll:true});
   }
 }
@@ -20115,7 +21092,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
       snapshot.sample && snapshot.sample.simulation_profile === "araea_i_10000ft"
       ? snapshot.sample.simulation_airbrake : null,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
-    mission:el.cameraSequenceMissionName?.textContent || "FLASH7 MISSION",
+    mission:(el.missionName?.value || selectedMotorName || DEFAULT_MISSION_NAME).trim(),
     state:values.stateText || "--", countdown:(el.cameraHudTimerTag?.textContent || "T-") + " " + (el.cameraHudCountdown?.textContent || "00:00"),
     altitude:finite(values.altitudeM), speed:finite(values.speedMps), gforce:finite(values.gforceG),
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
@@ -20231,13 +21208,6 @@ function initDesktopSplitEntry(){
       setDesktopSplitMode(desktopSplitEntry.link ? "waiting" : "intro");
       syncDesktopSplitEntry();
     }
-  });
-  scope.listen(root, "keydown", event=>{
-    if(event.key !== "Tab") return;
-    const focusable = Array.from(root.querySelectorAll("button,input")).filter(node=>node.getClientRects().length);
-    const first = focusable[0], last = focusable[focusable.length - 1];
-    if(event.shiftKey && (document.activeElement === first || !focusable.includes(document.activeElement))){ event.preventDefault();last?.focus(); }
-    else if(!event.shiftKey && (document.activeElement === last || !focusable.includes(document.activeElement))){ event.preventDefault();first?.focus(); }
   });
   let lastSample = 0, lastSentAt = 0;
   scope.interval(()=>{
@@ -20819,13 +21789,13 @@ function initDesktopSplitEntry(){
     function pauseSequenceFromMobileCard(){
       if(lockoutLatched) return;
       if(currentSt === 2 || currentSt === 3 || localTplusActive){
-        showToast("T+ 진행 중에는 일시중지 대신 중단만 가능합니다.", "notice");
+        showToast("이륙 후에는 일시정지할 수 없습니다\n멈추려면 중단을 누르세요.", "notice");
         return;
       }
       const cdMs = Math.max(3000, Math.min(60000, ((uiSettings ? uiSettings.countdownSec : 10) * 1000)));
       userWaitingLocal = true;
       sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
-      showToast("시퀀스 일시중지 요청 전송됨", "info", {key:"mobile-sequence-pause"});
+      showToast("보드에 일시정지를 요청했습니다", "info", {key:"mobile-sequence-pause"});
     }
 
     function stopSequenceFromMobileCard(){
@@ -20840,7 +21810,7 @@ function initDesktopSplitEntry(){
         hideConfirm();
         return;
       }
-      showToast("진행 중인 시퀀스 없음", "notice", {key:"mobile-sequence-stop-idle"});
+      showToast("진행 중인 시퀀스가 없습니다", "notice", {key:"mobile-sequence-stop-idle"});
     }
 
 /* FLASH7 presentation lifecycle. Coalesce viewport work without delaying telemetry or commands. */
@@ -22524,12 +23494,11 @@ function bindPlatformLayoutEvents(scope){
       if(type === "alarm"){
         if(isReplayItem && replayHasStoredMissionAlarms) return;
         const title = normalizeMissionAlarmTitle(then.title);
-        const message = normalizeMissionAlarmMessage(then.message) || "미션 알람";
+        const message = normalizeMissionAlarmMessage(then.message) || "미션에 설정한 알림입니다.";
         showToast(message, "notice", {
           key:"mission-alarm-" + blockNo + "-" + Date.now(),
           title:title,
           duration:9000,
-          keep:true,
           forceToast:true
         });
         addLogLine(logPrefix + " block #" + blockNo + " → ALARM \"" + title + "\" : " + message, logTag);
@@ -22847,8 +23816,8 @@ function bindPlatformLayoutEvents(scope){
           const seq = Number(rawEvent && rawEvent.seq);
           if(!isFinite(seq) || seq <= 0) continue;
           const block = Math.max(0, Math.round(Number(rawEvent.block) || 0));
-          const title = normalizeMissionAlarmTitle(rawEvent.title) || "미션 알람";
-          const message = normalizeMissionAlarmMessage(rawEvent.message) || "미션 알람";
+          const title = normalizeMissionAlarmTitle(rawEvent.title) || "미션에 설정한 알림입니다.";
+          const message = normalizeMissionAlarmMessage(rawEvent.message) || "미션에 설정한 알림입니다.";
           const timestampMs = Math.max(0, Math.round(Number(rawEvent.timestampMs) || 0));
           const key = "seq:" + seq;
           if(seen.has(key)) continue;
@@ -23242,7 +24211,7 @@ function bindPlatformLayoutEvents(scope){
         }catch(_error){}
       }
       showToast(
-        copied ? "HUD LIVE 링크를 복사했습니다." : "주소를 선택해 직접 복사해 주세요.",
+        copied ? "실시간 화면 링크를 복사했습니다" : "링크를 자동으로 복사하지 못했습니다\n주소를 직접 선택해서 복사하세요.",
         copied ? "success" : "warn",
         {key:"replay-hud-live-copy"}
       );
@@ -23727,7 +24696,7 @@ function bindPlatformLayoutEvents(scope){
 
     function startReplayPlayback(){
       if(!replayState.samples.length){
-        showToast("리플레이 파일을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+        showToast("먼저 비행 기록을 고르세요", "notice", {key:"replay-no-file"});
         return;
       }
       if(replaySeekProcessing) return;
@@ -23984,7 +24953,7 @@ function bindPlatformLayoutEvents(scope){
 
     function startReplayVirtualCountdown(){
       if(!replayState.samples.length){
-        showToast("리플레이 파일을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+        showToast("먼저 비행 기록을 고르세요", "notice", {key:"replay-no-file"});
         return false;
       }
       if(replaySeekProcessing) return false;
@@ -24022,7 +24991,7 @@ function bindPlatformLayoutEvents(scope){
 
     function seekReplayToQuickStart(){
       if(startReplayVirtualCountdown()){
-        showToast("15초 가상 카운트다운 시작", "info", {key:"replay-quick-start"});
+        showToast("15초 뒤에 재생을 시작합니다", "info", {key:"replay-quick-start"});
       }
     }
 
@@ -24136,7 +25105,7 @@ function bindPlatformLayoutEvents(scope){
 
     function proceedWithSelectedReplay(){
       if(!Array.isArray(replayState.samples) || !replayState.samples.length){
-        showToast("비행 데이터를 먼저 선택하세요.", "notice", {key:"replay-proceed-empty"});
+        showToast("먼저 비행 기록을 고르세요", "notice", {key:"replay-proceed-empty"});
         return false;
       }
       replayAlarmEventsOpen = false;
@@ -24238,7 +25207,7 @@ function bindPlatformLayoutEvents(scope){
             await replayFileLoader(file);
           }catch(err){
             const reason = (err && err.message) ? err.message : String(err || "unknown");
-            showToast("저장 기록을 열지 못했습니다: " + reason, "error", {key:"replay-app-session-fail"});
+            showToast("저장된 비행 기록을 열지 못했습니다\n" + noticeReason(reason), "error", {key:"replay-app-session-fail"});
           }finally{
             button.disabled = false;
             button.classList.remove("is-loading");
@@ -25306,14 +26275,10 @@ function bindPlatformLayoutEvents(scope){
           " ~ b" + REPLAY_PROTOCOL_COMPATIBLE_MAX;
       }
       if(file) file.textContent = String(fileName || "BIN flight data");
-      overlay.classList.remove("hidden");
-      overlay.style.display = "flex";
-      overlay.setAttribute("aria-hidden", "false");
+      setOverlayVisible(overlay, true);
       return new Promise((resolve)=>{
         const close = ()=>{
-          overlay.classList.add("hidden");
-          overlay.style.display = "none";
-          overlay.setAttribute("aria-hidden", "true");
+          setOverlayVisible(overlay, false);
           if(button) button.removeEventListener("click", close);
           resolve();
         };
@@ -27010,7 +27975,7 @@ function bindPlatformLayoutEvents(scope){
           await releaseSerialForPlatformioUpload(token);
           if(hadSerial){
             showToast(
-              "펌웨어 업로드를 위해 USB 연결을 자동으로 해제했습니다.",
+              "USB 연결을 잠시 끊었습니다\n펌웨어를 올리기 위해서입니다.",
               "notice",
               {key:"platformio-upload-handoff", duration:3200});
           }
@@ -27971,12 +28936,12 @@ function bindPlatformLayoutEvents(scope){
           addLogLine(t("webserialConnected") + " @" + serialCurrentBaud + "bps", "SER");
         }else{
           addLogLine("WebSerial control link established @" + serialCurrentBaud + "bps; telemetry stream is inactive.", "SER");
-          showToast("시리얼 제어 연결됨. 텔레메트리 대기 중", "success", {duration:2600, key:"serial-control-link"});
+          showToast("USB로 보드와 연결됐습니다\n기체 데이터를 기다리고 있습니다.", "success", {duration:2600, key:"serial-control-link"});
         }
         serialAutoReconnectAttempts = 0;
         if(autoReconnect){
           hideDisconnectOverlay();
-          showToast("시리얼 재연결됨", "success", {key:"serial-auto-reconnect"});
+          showToast("USB로 다시 연결됐습니다", "success", {key:"serial-auto-reconnect"});
         }
         syncDaqSequencePyroChannelToBoard(false);
         return true;
@@ -27994,21 +28959,21 @@ function bindPlatformLayoutEvents(scope){
           // Automatic discovery may inspect more than one granted ESP32 port.
           // Keep rejected non-ground ports out of the operator notification UI.
         }else if(e && e.name === "NotFoundError"){
-          showToast("USB 포트 선택을 취소했습니다.", "notice", {key:"serial-picker-cancel"});
+          showToast("USB 연결을 취소했습니다", "notice", {key:"serial-picker-cancel"});
         }else if(e && e.name === "SecurityError"){
-          showToast("USB 연결 버튼을 다시 눌러 포트 권한을 허용하세요.", "notice", {key:"serial-picker-permission"});
+          showToast("USB 사용 권한이 필요합니다\n연결 버튼을 다시 누르고 보드를 고르세요.", "notice", {key:"serial-picker-permission"});
         }else if(serialErrText === "SERIAL_NOT_GROUND_STATION"){
-          showToast("선택한 장치는 지상국 보드가 아닙니다. 지상국 보드를 선택하세요.", "error", {key:"serial-ground-role"});
+          showToast("지상국 보드가 아닙니다\n목록에서 지상국 보드를 고르세요.", "error", {key:"serial-ground-role"});
         }else if(serialErrText === "SERIAL_GROUND_ROLE_UNVERIFIED"){
-          showToast("지상국 역할을 확인하지 못했습니다. 보드 전원과 펌웨어를 확인하세요.", "error", {key:"serial-ground-role"});
+          showToast("지상국 보드인지 확인하지 못했습니다\n보드 전원과 펌웨어를 확인하세요.", "error", {key:"serial-ground-role"});
         }else if(serialErrText === "SERIAL_GROUND_TELEMETRY_TIMEOUT"){
-          showToast("지상국 응답은 확인했지만 텔레메트리가 없습니다. 지상국 모드와 스트림을 확인하세요.", "error", {key:"serial-ground-telemetry"});
+          showToast("지상국은 연결됐지만 데이터가 없습니다\n지상국 모드인지, 데이터 전송이 켜져 있는지 확인하세요.", "error", {key:"serial-ground-telemetry"});
         }else if(autoReconnect){
-          showToast("시리얼 재연결 중", "notice", {key:"serial-auto-reconnect"});
+          showToast("USB로 다시 연결하는 중입니다", "notice", {key:"serial-auto-reconnect"});
         }else if(serialErrText === "SERIAL_DATA_TIMEOUT"){
-          showToast("USB는 열렸지만 보드 응답이 없습니다. 포트와 모드를 확인하세요.", "error", {key:"serial-data-timeout"});
+          showToast("USB는 연결됐지만 보드가 응답하지 않습니다\n다른 장치를 고르지 않았는지, 보드 모드가 맞는지 확인하세요.", "error", {key:"serial-data-timeout"});
         }else if(/busy|already open|failed to open|invalidstate/i.test(serialErrText)){
-          showToast("USB 포트가 사용 중입니다. 다른 탭이나 프로그램을 닫으세요.", "error", {key:"serial-port-busy"});
+          showToast("다른 곳에서 USB를 쓰고 있습니다\n다른 탭이나 프로그램을 닫고 다시 연결하세요.", "error", {key:"serial-port-busy"});
         }else{
           showToast(t("webserialConnectFailedToast"), "error");
         }
@@ -28146,6 +29111,10 @@ function bindPlatformLayoutEvents(scope){
 
     function cancelQueuedSerialTelemetry(){
       pendingSerialTelemetrySample = null;
+      cancelSerialTelemetryFrame();
+    }
+
+    function cancelSerialTelemetryFrame(){
       if(!serialTelemetryFrameHandle) return;
       try{ cancelAnimationFrame(serialTelemetryFrameHandle); }catch(_e){}
       try{ clearTimeout(serialTelemetryFrameHandle); }catch(_e){}
@@ -28168,6 +29137,12 @@ function bindPlatformLayoutEvents(scope){
       // Coalesce to one update per paint so ACK lines stay responsive while
       // the dashboard is rendering charts and maps.
       pendingSerialTelemetrySample = sample;
+      // A background tab never paints, so waiting for a frame would stop live data and its recording.
+      if(typeof document !== "undefined" && document.hidden){
+        cancelSerialTelemetryFrame();
+        flushQueuedSerialTelemetry();
+        return;
+      }
       if(serialTelemetryFrameHandle) return;
       if(typeof requestAnimationFrame === "function"){
         serialTelemetryFrameHandle = requestAnimationFrame(flushQueuedSerialTelemetry);
@@ -29219,7 +30194,7 @@ function bindPlatformLayoutEvents(scope){
         updateFirmwareProgress(buffer.byteLength, buffer.byteLength, "업데이트 완료 · 보드 재부팅 중");
         if(el.firmwareUpdateProgressEta) el.firmwareUpdateProgressEta.textContent = "재연결 대기";
         showToast(
-          "펌웨어 업데이트가 완료되었습니다. 보드를 재부팅하고 있습니다.",
+          "펌웨어를 업데이트했습니다\n보드가 다시 켜지는 중입니다. 전원을 끄지 마세요.",
           "success",
           {key:"firmware-update-complete", duration:5200});
         setTimeout(()=>{
@@ -29287,7 +30262,7 @@ function bindPlatformLayoutEvents(scope){
           el.firmwareUpdateStatus.classList.add("is-error");
         }
         showToast(
-          firmwareUpdateValidationError,
+          "펌웨어를 업데이트하지 못했습니다\n" + firmwareUpdateValidationError,
           "error",
           {key:"firmware-update-failed", duration:6500});
         updateFirmwareUpdateUi();
@@ -29340,7 +30315,7 @@ function bindPlatformLayoutEvents(scope){
       const result = await sendCommand({http:path, ser:path}, true);
       if(result && result.ok){
         if(button) button.textContent = "강제 사출 명령 전송됨";
-        showToast("2단 강제 사출 명령을 전송했습니다. 서보 작동 결과를 확인하세요.", "warn", {
+        showToast("2단 강제 사출 명령을 보냈습니다\n서보가 움직였는지 확인하세요.", "warn", {
           key:"stage2-early-apogee-force-sent",
           duration:6000
         });
@@ -29361,7 +30336,7 @@ function bindPlatformLayoutEvents(scope){
         (result && result.httpResult && result.httpResult.reason) ||
         "보드 응답 없음"
       );
-      showToast("2단 강제 사출 명령 실패: " + reason, "error", {
+      showToast("2단 강제 사출 명령을 보내지 못했습니다\n" + noticeReason(reason), "error", {
         key:"stage2-early-apogee-force-failed",
         duration:7000
       });
@@ -29374,106 +30349,106 @@ function bindPlatformLayoutEvents(scope){
       const title = normalizeMissionAlarmTitle(rawTitle);
       const message = normalizeMissionAlarmMessage(rawMessage);
       const titles = {
-        "Launch detected":"발사 감지",
-        "Early coasting":"조기 코스팅 감지",
-        "Coasting confirmed":"코스팅 감지 완료",
-        "Coasting detect fail":"코스팅 감지 실패",
-        "Backup deployment":"백업 단분리 실행",
-        "Servo 1 failed":"서보 1 작동 실패",
-        "Secondary deployment":"2차 사출 실행",
-        "Servo 2 failed":"서보 2 작동 실패",
-        "ARM contact fault":"ARM 신호 불안정",
-        "ARM unsafe":"ARM 해제 상태 감지",
-        "Launch detection fault":"발사 감지 비정상",
-        "Launch validation fault":"발사 검증 실패",
-        "ARM authority confirmed":"발사 권한 확인",
-        "T+ started":"T+ 시작",
-        "Stage separation fault":"단분리 작동 실패",
-        "Forced separation":"강제 단분리",
-        "Coasting backup":"코스팅 백업 단분리",
-        "Stage-1 ejection":"1단 사출",
-        "Stage-1 ejection fault":"1단 사출 실패",
-        "Stage-2 ignition":"2단 점화",
-        "Stage-2 ejection":"2단 사출",
-        "Stage-2 apogee ejection":"2단 어포지 사출",
-        "Stage-2 ejection backup":"2단 백업 사출",
-        "Stage-2 ejection fault":"2단 사출 실패",
-        "Stage-2 early apogee ignored":"2단 조기 어포지 무시",
-        "Stage-2 forced ejection":"2단 강제 사출",
-        "Stage-2 separation":"2단 분리 감지",
-        "Forced timed mission":"미션 강제 구동",
-        "Mission standby":"미션 대기",
-        "Interstage link lost":"단간 통신 단절"
+        "Launch detected":"발사가 감지됐습니다",
+        "Early coasting":"연소가 예상보다 일찍 끝났습니다",
+        "Coasting confirmed":"연소가 끝난 것을 확인했습니다",
+        "Coasting detect fail":"연소가 끝났는지 확인하지 못했습니다",
+        "Backup deployment":"예비 시간이 되어 단 분리를 실행했습니다",
+        "Servo 1 failed":"서보 1을 움직이지 못했습니다",
+        "Secondary deployment":"2차 사출을 실행했습니다",
+        "Servo 2 failed":"서보 2를 움직이지 못했습니다",
+        "ARM contact fault":"ARM 신호가 불안정합니다",
+        "ARM unsafe":"ARM이 풀려 있습니다",
+        "Launch detection fault":"발사 감지에 문제가 있습니다",
+        "Launch validation fault":"발사됐는지 확인하지 못했습니다",
+        "ARM authority confirmed":"발사가 확인됐습니다",
+        "T+ started":"비행 시간을 재기 시작했습니다",
+        "Stage separation fault":"단 분리에 실패했습니다",
+        "Forced separation":"강제 단 분리를 실행했습니다",
+        "Coasting backup":"예비 시간이 되어 단 분리를 실행했습니다",
+        "Stage-1 ejection":"1단 사출을 실행했습니다",
+        "Stage-1 ejection fault":"1단 사출에 실패했습니다",
+        "Stage-2 ignition":"2단 점화를 실행했습니다",
+        "Stage-2 ejection":"2단 사출을 실행했습니다",
+        "Stage-2 apogee ejection":"최고점에서 2단 사출을 실행했습니다",
+        "Stage-2 ejection backup":"예비 시간이 되어 2단 사출을 실행했습니다",
+        "Stage-2 ejection fault":"2단 사출에 실패했습니다",
+        "Stage-2 early apogee ignored":"너무 이른 2단 최고점 신호를 무시했습니다",
+        "Stage-2 forced ejection":"2단 강제 사출을 실행했습니다",
+        "Stage-2 separation":"2단 분리가 감지됐습니다",
+        "Forced timed mission":"강제 미션을 시작했습니다",
+        "Mission standby":"발사를 기다리는 중입니다",
+        "Interstage link lost":"1단과 2단의 통신이 끊겼습니다"
       };
       let localizedTitle = titles[title] || "";
       // Firmware alarm fields are fixed-size and a long title may arrive
       // truncated. Match that known prefix instead of exposing it in English.
       if(!localizedTitle && /^Stage-2 separation con/i.test(title)){
-        localizedTitle = "2단 분리 확인";
+        localizedTitle = "2단 분리가 확인됐습니다";
       }
       let localizedMessage = message;
       const delayMatch = message.match(/^ARM released\. Ignition delay (\d+) ms\.$/i);
       if(delayMatch){
-        localizedMessage = "ARM 분리 감지 · 점화 지연 " + delayMatch[1] + "ms";
+        localizedMessage = "ARM이 풀렸습니다. " + delayMatch[1] + "ms 뒤에 점화합니다.";
       }else if(/^ARM input is unstable during flight\./i.test(message)){
-        localizedMessage = "비행 중 ARM 접점 불안정 감지 · 복구 시퀀스는 계속 실행됩니다.";
+        localizedMessage = "비행 중이라 회수 동작은 그대로 계속됩니다.";
       }else if(/^ARM input is unstable\./i.test(message)){
-        localizedMessage = "ARM 입력 불안정 감지 · 커넥터·센서·배선을 점검하세요.";
+        localizedMessage = "커넥터, 센서, 배선을 확인하세요.";
       }else if(/^Stage-1 physical ARM released/i.test(message)){
-        localizedMessage = "1단 물리 ARM 해제 감지 · 해당 시각으로 T+를 확정했습니다.";
+        localizedMessage = "1단 ARM이 풀린 시각을 이륙 시각(T+0)으로 정했습니다.";
       }else if(/^Thrust flight detected; waiting up to 1 s/i.test(message)){
-        localizedMessage = "추력 비행 감지 시각으로 T+ 시작 · 1초 동안 물리 ARM 해제를 확인합니다.";
+        localizedMessage = "추력이 감지됐습니다. 1초 안에 ARM이 풀리는지 확인합니다.";
       }else if(/^Thrust flight preceded ARM release/i.test(message)){
-        localizedMessage = "추력 비행이 ARM 해제보다 먼저 감지되어 해당 시각으로 T+를 설정했습니다.";
+        localizedMessage = "추력이 먼저 감지되어 그 시각을 이륙 시각(T+0)으로 정했습니다.";
       }else if(/^Physical ARM release confirmed the thrust-detected T\+\./i.test(message)){
-        localizedMessage = "물리 ARM 해제를 확인해 추력 감지 T+의 미션 실행 권한을 승인했습니다.";
+        localizedMessage = "ARM이 풀린 것을 확인했습니다. 미션을 계속합니다.";
       }else if(/^No ARM release within 1 s of thrust/i.test(message)){
-        localizedMessage = "추력 비행 감지 후 1초 안에 물리 ARM 해제가 확인되지 않아 미션 대기로 복귀했습니다.";
+        localizedMessage = "추력이 감지됐지만 1초 안에 ARM이 풀리지 않아 다시 미션 대기로 돌아갔습니다.";
       }else if(/^Stage-1 T\+ event received\./i.test(message)){
-        localizedMessage = "1단 T+ 이벤트를 수신했습니다.";
+        localizedMessage = "1단에서 이륙 신호를 받았습니다.";
       }else if(/^Stage-1 separation event recovered/i.test(message)){
-        localizedMessage = "1단 분리 이벤트로 누락된 T+를 복구했습니다.";
+        localizedMessage = "놓친 이륙 시각을 1단 분리 신호로 다시 계산했습니다.";
       }else if(/^Stage link lost; local powered-flight fallback/i.test(message)){
-        localizedMessage = "단간 통신 단절 · 로컬 추력 비행 감지로 T+를 설정했습니다.";
+        localizedMessage = "1단과 통신이 끊겨 2단이 직접 감지한 추력으로 이륙 시각을 정했습니다.";
       }else if(/^Virtual T\+ started\. No pyro output/i.test(message)){
-        localizedMessage = "가상 T+ 시작 · 파이로 출력 없이 서보 시퀀스를 실행합니다.";
+        localizedMessage = "점화는 하지 않고 서보만 실제로 움직입니다.";
       }else if(/^Mission standby rejected\. (?:Physical ARM|ARM\/separation mechanism) is released/i.test(message)){
-        localizedMessage = "ARM 또는 단분리 장치가 해제된 상태라 미션 대기가 거부되었습니다 · 안전 모드를 적용했습니다.";
+        localizedMessage = "ARM이나 단 분리 장치가 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.";
       }else if(/^Hall sensor confirmed magnet departure\./i.test(message)){
-        localizedMessage = "홀센서에서 자석 이탈을 확인했습니다 · 2단 단분리로 판정합니다.";
+        localizedMessage = "분리 감지 센서가 2단이 떨어진 것을 확인했습니다.";
       }else if(/^Apogee before 8\.0 s was rejected/i.test(message)){
-        localizedMessage = "단분리 후 8초 이전 어포지 검출을 무시했습니다 · 설정된 백업 사출은 계속 대기합니다.";
+        localizedMessage = "단 분리 후 8초가 지나지 않았습니다. 예비 사출은 설정한 시간에 실행됩니다.";
       }else if(/^Operator confirmed early-apogee ejection/i.test(message)){
-        localizedMessage = "운영자 확인으로 조기 어포지 사출을 실행했습니다 · 서보 CH1 작동 결과를 확인하세요.";
+        localizedMessage = "서보 CH1이 움직였는지 확인하세요.";
       }else if(/^Ignition ended without stage-1 ARM release/i.test(message)){
-        localizedMessage = "점화 종료 후에도 1단 ARM 해제가 감지되지 않았습니다 · 발사체에 접근하지 마세요.";
+        localizedMessage = "점화가 끝났는데 1단 ARM이 풀리지 않았습니다. 기체에 접근하지 마세요.";
       }else{
         const messages = {
-          "Stage-1 ARM released.":"1단 ARM 해제를 감지했습니다.",
-          "SERVO CH1 80 degree command failed.":"서보 CH1 80° 명령이 실패했습니다.",
-          "SERVO CH1 command failed.":"서보 CH1 명령이 실패했습니다.",
-          "Backup time reached. SERVO CH1 set to 80 degrees.":"백업 시간 도달 · 서보 CH1을 80°로 작동했습니다.",
-          "Backup time reached. SERVO CH1 moved to configured angle.":"백업 시간 도달 · 서보 CH1을 설정 각도로 작동했습니다.",
-          "No coasting by configured backup time. Separation executed.":"설정된 백업 시간까지 코스팅 미감지 · 단분리를 실행했습니다.",
-          "SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 작동했습니다.",
-          "SERVO CH1 moved to configured angle.":"서보 CH1을 설정 각도로 작동했습니다.",
-          "SERVO CH2 set to 80 degrees.":"서보 CH2를 80°로 작동했습니다.",
-          "SERVO CH2 moved to configured angle.":"서보 CH2를 설정 각도로 작동했습니다.",
-          "SERVO CH2 command failed.":"서보 CH2 명령이 실패했습니다.",
-          "PYRO CH1 ignition output started.":"파이로 CH1 점화 출력을 시작했습니다.",
-          "Apogee detected. SERVO CH1 moved to configured angle.":"어포지 통과를 확인해 서보 CH1을 설정 각도로 작동했습니다.",
-          "Apogee backup time reached. SERVO CH1 moved.":"어포지 미검출 상태로 백업 시간이 되어 서보 CH1을 작동했습니다.",
-          "SERVO CH1 set to 0 degrees.":"서보 CH1을 0°로 작동했습니다.",
-          "SERVO CH1 command failed.":"서보 CH1 명령이 실패했습니다.",
-          "Virtual T+ started. No pyro output; CH1/CH2 servo schedule is active.":"가상 T+ 시작 · 파이로 출력 없이 서보 시퀀스를 실행합니다.",
-          "Mission standby rejected. Physical ARM is released; safety mode enabled.":"물리 ARM 해제 상태로 미션 대기가 거부되었습니다 · 안전 모드를 적용했습니다.",
-          "Mission standby rejected. ARM/separation mechanism is released; safety mode enabled.":"ARM 또는 단분리 장치가 해제된 상태라 미션 대기가 거부되었습니다 · 안전 모드를 적용했습니다.",
-          "Waiting for stable stage-1 physical ARM release.":"안정적인 1단 물리 ARM 해제를 기다리는 중입니다.",
-          "Waiting for physical ARM release or thrust-flight detection.":"물리 ARM 해제 또는 추력 비행 감지를 기다리는 중입니다.",
-          "Remote ARM release received.":"원격 ARM 해제 신호를 수신했습니다.",
-          "Local ARM release confirmed.":"로컬 ARM 해제를 확인했습니다.",
-          "Hall sensor confirmed magnet departure.":"홀센서에서 자석 이탈을 확인했습니다 · 2단 단분리로 판정합니다.",
-          "Ignition ended without stage-1 ARM release. Keep clear of the vehicle.":"점화 종료 후에도 1단 ARM 해제가 감지되지 않았습니다 · 발사체에 접근하지 마세요.",
+          "Stage-1 ARM released.":"1단 ARM이 풀렸습니다.",
+          "SERVO CH1 80 degree command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
+          "SERVO CH1 command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
+          "Backup time reached. SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 움직였습니다.",
+          "Backup time reached. SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
+          "No coasting by configured backup time. Separation executed.":"설정한 시간까지 연소가 끝난 것을 감지하지 못했습니다.",
+          "SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 움직였습니다.",
+          "SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
+          "SERVO CH2 set to 80 degrees.":"서보 CH2를 80°로 움직였습니다.",
+          "SERVO CH2 moved to configured angle.":"서보 CH2를 설정한 각도로 움직였습니다.",
+          "SERVO CH2 command failed.":"서보 CH2가 명령을 처리하지 못했습니다.",
+          "PYRO CH1 ignition output started.":"파이로 CH1에 점화 전류를 보내기 시작했습니다.",
+          "Apogee detected. SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
+          "Apogee backup time reached. SERVO CH1 moved.":"최고점을 감지하지 못해 예비 시간에 서보 CH1을 움직였습니다.",
+          "SERVO CH1 set to 0 degrees.":"서보 CH1을 0°로 움직였습니다.",
+          "SERVO CH1 command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
+          "Virtual T+ started. No pyro output; CH1/CH2 servo schedule is active.":"점화는 하지 않고 서보만 실제로 움직입니다.",
+          "Mission standby rejected. Physical ARM is released; safety mode enabled.":"ARM이 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.",
+          "Mission standby rejected. ARM/separation mechanism is released; safety mode enabled.":"ARM이나 단 분리 장치가 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.",
+          "Waiting for stable stage-1 physical ARM release.":"1단 ARM이 완전히 풀리기를 기다립니다. 접근하지 마세요.",
+          "Waiting for physical ARM release or thrust-flight detection.":"ARM이 풀리거나 추력이 감지되면 이륙으로 판단합니다. 접근하지 마세요.",
+          "Remote ARM release received.":"다른 단에서 ARM이 풀렸다는 신호를 받았습니다.",
+          "Local ARM release confirmed.":"이 단의 ARM이 풀린 것을 확인했습니다.",
+          "Hall sensor confirmed magnet departure.":"분리 감지 센서가 2단이 떨어진 것을 확인했습니다.",
+          "Ignition ended without stage-1 ARM release. Keep clear of the vehicle.":"점화가 끝났는데 1단 ARM이 풀리지 않았습니다. 기체에 접근하지 마세요.",
           "Remote telemetry confirms physical ARM release.":"원격 텔레메트리에서 물리 ARM 해제를 확인했습니다.",
           "Stage-1 ejection fallback uses separation time.":"단간 통신 단절 · 단분리 시각 기준으로 1단 사출 백업을 실행합니다.",
           "CH1 command failed. CH2 remains scheduled.":"서보 1 작동 실패 · 서보 2는 예정대로 실행합니다.",
@@ -29521,7 +30496,7 @@ function bindPlatformLayoutEvents(scope){
         }
         const localized = localizeFirmwareMissionAlarm(event.title, event.message);
         const stagePrefix = eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
-        const title = stagePrefix + localized.title;
+        const title = (/[12]단/.test(localized.title) ? "" : stagePrefix) + localized.title;
         const message = localized.message;
         const rawTitle = normalizeMissionAlarmTitle(event.title);
         if(!isReplaySample && rawTitle === "ARM contact fault"){
@@ -29543,7 +30518,6 @@ function bindPlatformLayoutEvents(scope){
             key:"hardware-mission-alarm-" + eventKey,
             title,
             duration:9000,
-            keep:true,
             forceToast:false
           });
         }
@@ -29669,7 +30643,8 @@ function bindPlatformLayoutEvents(scope){
         if(!isFastReplaySeek){
           updateConnectionUI(true);
           addLogLine(t("linkEstablished", {src:srcTag}), "NET");
-          showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
+          // A simulation announces itself; it must not claim that a board is connected.
+          if(!simEnabled) showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
         }
       }
       if(!isReplaySample){
@@ -30153,6 +31128,7 @@ function bindPlatformLayoutEvents(scope){
         localTplusActive = true;
       }
       updateParachuteDeployState(st, relayMask, !!ab, timeMs);
+      updateGyroRecoverySignals(data);
       latestTelemetry = {
         sw: swOn ? 1 : 0,
         swPhysical: physicalArmKnown ? (physicalArmOn ? 1 : 0) : null,
@@ -31761,7 +32737,7 @@ function bindPlatformLayoutEvents(scope){
         stageNode,
         origin: avionics ? "avionics" : "local",
         label: avionics ? ("에비오닉스" + stageLabel + " 저장공간") : "수신기 저장공간",
-        statusLabel: avionics ? ("에비오닉스" + stageLabel + " 저장공간") : "SPI Flash 저장소"
+        statusLabel: avionics ? ("에비오닉스" + stageLabel + " 저장공간") : "보드 저장공간"
       };
     }
 
@@ -32085,7 +33061,7 @@ function bindPlatformLayoutEvents(scope){
     async function toggleFlightDataLogging(){
       if(flightDataLoggingPending) return;
       if(!simEnabled && !(connOk || wsConnected || serialConnected)){
-        showToast("보드 연결 후 비행데이터 로깅을 시작할 수 있습니다.", "warn");
+        showToast("비행 기록을 시작할 수 없습니다\n먼저 보드를 연결하세요.", "warn");
         return;
       }
       const previous = flightDataLoggingEnabled;
@@ -32106,7 +33082,7 @@ function bindPlatformLayoutEvents(scope){
         flightDataLoggingEnabled = next;
         if(!next) finalizeAppDataSession();
         syncFlightDataLoggingUi();
-        showToast(next ? "시뮬레이션 비행데이터 로깅을 시작했습니다." : "시뮬레이션 비행데이터 로깅을 종료했습니다.", "success");
+        showToast(next ? "시뮬레이션 비행 기록을 시작했습니다" : "시뮬레이션 비행 기록을 끝냈습니다", "success");
         return;
       }
 
@@ -32141,12 +33117,12 @@ function bindPlatformLayoutEvents(scope){
           flightDataLoggingByStage[stageId] !== next
         );
         const stageText = unresolved.length
-          ? unresolved.map((stageId)=>stageId + "단부").join(", ") + " 상태 확인 실패"
-          : "상태 확인 실패";
+          ? unresolved.map((stageId)=>stageId + "단").join(", ") + "의 비행 기록 상태를 확인하지 못했습니다"
+          : "비행 기록 상태를 확인하지 못했습니다";
         showToast(
           commandAccepted
-            ? stageText + ": 저장공간과 A.I LINK를 확인하세요."
-            : "비행데이터 로깅 명령을 전송하지 못했습니다. 연결을 확인하세요.",
+            ? stageText + "\n기체 보드의 저장공간과 무선 연결(A.I LINK)을 확인하세요."
+            : "비행 기록 설정을 바꾸지 못했습니다\n보드 연결을 확인하고 다시 시도하세요.",
           "error"
         );
         return;
@@ -32154,8 +33130,8 @@ function bindPlatformLayoutEvents(scope){
 
       showToast(
         next
-          ? "비행데이터 로깅을 시작했습니다. 새 기록 세션이 생성됩니다."
-          : "비행데이터 로깅을 종료하고 기록을 안전하게 닫았습니다.",
+          ? "비행 기록을 시작했습니다"
+          : "비행 기록을 끝내고 저장했습니다",
         "success"
       );
     }
@@ -32188,31 +33164,27 @@ function bindPlatformLayoutEvents(scope){
     function showSequenceStorageGuardToast(force){
       const guard = getSequenceStorageGuard();
       if(guard.level === "unknown" && guard.blocked){
-        showToast("에비오닉스 저장공간 상태를 확인할 수 없어 시퀀스를 시작할 수 없습니다. A.I LINK 연결과 양쪽 펌웨어를 확인하세요.", "critical", {
+        showToast("시퀀스를 시작할 수 없습니다\n기체 보드의 저장공간을 확인하지 못했습니다. 무선 연결(A.I LINK)과 두 보드의 펌웨어 버전을 확인하세요.", "critical", {
           key:"sequence-storage-unknown",
-          keep:true,
-          duration:7000,
-          title:"저장공간 상태"
+          duration:7000
         });
         return true;
       }
       if(!isFinite(guard.pct) || guard.level === "ok") return false;
       const pctText = guard.pct.toFixed(1) + "%";
       if(guard.level === "red"){
-        showToast("저장공간 " + pctText + " 사용 중입니다. 데이터 유실 방지를 위해 시퀀스 권한을 해제했습니다. 저장공간을 초기화하세요.", "critical", {
+        showToast("저장공간이 부족해 시퀀스를 시작할 수 없습니다\n" + pctText + " 사용 중입니다. 기록을 내려받은 뒤 저장공간을 비우세요.", "critical", {
           key:"sequence-storage-red",
-          keep:true,
-          duration:7000,
-          title:"저장공간 상태"
+          duration:7000
         });
         return true;
       }
       if(guard.level === "orange"){
-        showToast("저장공간 " + pctText + " 사용 중입니다. 시퀀스 전 초기화를 권장합니다.", "warn", {key:"sequence-storage-orange", keep:!!force, duration:6000});
+        showToast("저장공간이 절반 넘게 찼습니다\n" + pctText + " 사용 중입니다. 시퀀스 전에 기록을 내려받고 비우세요.", "warn", {key:"sequence-storage-orange", duration:6000});
         return true;
       }
       if(guard.level === "green"){
-        showToast("저장공간 " + pctText + " 사용 중입니다. 꼭 필요하진 않지만 데이터 유실 방지를 위해 초기화하면 좋습니다.", "success", {key:"sequence-storage-green", keep:!!force, duration:5200});
+        showToast("저장공간을 " + pctText + " 사용 중입니다\n지금 시작해도 됩니다. 여유 있을 때 비워 두세요.", "success", {key:"sequence-storage-green", duration:5200});
         return true;
       }
       return false;
@@ -33578,7 +34550,7 @@ function bindPlatformLayoutEvents(scope){
           if(downloadBtn.disabled) return;
           const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
           if(!items.length){
-            showToast("다운로드할 저장 기록이 없습니다.", "notice", {key:"storage-download-empty"});
+            showToast("내려받을 비행 기록이 없습니다", "notice", {key:"storage-download-empty"});
             return;
           }
           stopDataListLiveStatus();
@@ -33590,7 +34562,7 @@ function bindPlatformLayoutEvents(scope){
           renderDataListItems(overlay);
           downloadBtn.textContent = "저장 기록을 선택하세요";
           const summary = overlay.querySelector("#dataListSummary");
-          if(summary) summary.textContent = "다운로드할 저장 기록을 선택하세요.";
+          if(summary) summary.textContent = "내려받을 비행 기록을 고르세요";
           overlay.querySelectorAll(".data-list-item").forEach(item=>item.classList.add("is-download-select"));
         });
       }
@@ -33639,8 +34611,7 @@ function bindPlatformLayoutEvents(scope){
             }
           }catch(err){
             const reason = (err && err.message) ? err.message : String(err || "unknown");
-            const prefix = selected.kind === "app" ? "APP BIN" : "저장 기록";
-            showToast(prefix + " 다운로드 실패: " + reason, "error", {key:"data-download-unhandled-fail"});
+            showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"data-download-unhandled-fail"});
           }finally{
             await finishStorageDownloadProgress(downloadSucceeded, totalBytes);
             if(downloadBtn){
@@ -34338,7 +35309,7 @@ function bindPlatformLayoutEvents(scope){
       const blob = new Blob([fileBytes], {type:"application/octet-stream"});
       const safeName = String(selectedItem && selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
       downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("SPI Flash BIN(Serial) 다운로드 완료", "success", {key:"spi-flash-dump-serial"});
+      showToast("비행 기록을 내려받았습니다", "success", {key:"spi-flash-dump-serial"});
     }
 
     async function fetchSpiFlashRemoteChunk(off, len, requestedNodeId){
@@ -34436,7 +35407,7 @@ function bindPlatformLayoutEvents(scope){
       const blob = new Blob([fileBytes], {type:"application/octet-stream"});
       const safeName = String(selectedItem && selectedItem.name || "FLASH7_AVIONICS").replace(/[^A-Za-z0-9_-]+/g, "_");
       downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("에비오닉스 BIN 무선 다운로드 완료", "success", {key:"spi-flash-dump-remote"});
+      showToast("기체의 비행 기록을 무선으로 내려받았습니다", "success", {key:"spi-flash-dump-remote"});
     }
 
     async function fetchSpiFlashStatus(opts){
@@ -34666,7 +35637,7 @@ function bindPlatformLayoutEvents(scope){
             if(confirmed){
               syncStoragePreview("0.0%", true);
               showToast(
-                target.statusLabel + "를 초기화했습니다.",
+                target.statusLabel + "을 비웠습니다",
                 "success",
                 {key:"spi-flash-init"}
               );
@@ -34677,7 +35648,7 @@ function bindPlatformLayoutEvents(scope){
             // flash operation. Re-open the storage view and let its live poll
             // converge without blocking the user in the hold dialog.
             showToast(
-              target.statusLabel + " 초기화 요청이 완료되었습니다. 상태를 다시 동기화합니다.",
+              target.statusLabel + "을 비우는 중입니다\n사용량이 0%로 바뀌면 끝난 것입니다.",
               "info",
               {key:"spi-flash-init-sync"}
             );
@@ -34689,7 +35660,7 @@ function bindPlatformLayoutEvents(scope){
 
         const reason = lastReason || "RESET_COMMAND_FAILED";
         showToast(
-          target.label + " 초기화 실패: " + reason,
+          target.statusLabel + "을 비우지 못했습니다\n" + noticeReason(reason),
           "error",
           {key:"spi-flash-init-fail"}
         );
@@ -34737,7 +35708,7 @@ function bindPlatformLayoutEvents(scope){
 
     async function downloadSpiFlashDump(selectedItem){
       if(!selectedItem || !(Number(selectedItem.bytes) > 0)){
-        showToast("다운로드할 저장 기록을 선택하세요.", "notice", {key:"storage-download-select"});
+        showToast("내려받을 비행 기록을 고르세요", "notice", {key:"storage-download-select"});
         return false;
       }
       const remoteTarget =
@@ -34763,7 +35734,7 @@ function bindPlatformLayoutEvents(scope){
           const reason = (err && err.name === "AbortError")
             ? "TIMEOUT - A.I LINK 연결 상태를 확인하세요"
             : ((err && err.message) ? err.message : String(err || "unknown"));
-          showToast("에비오닉스 BIN 무선 다운로드 실패: " + reason, "error", {key:"spi-flash-dump-remote-fail"});
+          showToast("기체의 비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-remote-fail"});
           
           return false;
         }finally{
@@ -34785,7 +35756,7 @@ function bindPlatformLayoutEvents(scope){
           return true;
         }catch(err){
           const reason = (err && err.message) ? err.message : String(err || "unknown");
-          showToast("SPI Flash BIN(Serial) 다운로드 실패: " + reason, "error", {key:"spi-flash-dump-serial-fail"});
+          showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-serial-fail"});
           
           return false;
         }finally{
@@ -34818,7 +35789,7 @@ function bindPlatformLayoutEvents(scope){
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
         const safeName = String(selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
         downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-        showToast("SPI Flash BIN 다운로드 완료", "success", {key:"spi-flash-dump"});
+        showToast("비행 기록을 내려받았습니다", "success", {key:"spi-flash-dump"});
         await fetchSpiFlashStatus({force:true});
         return true;
       }catch(err){
@@ -34826,7 +35797,7 @@ function bindPlatformLayoutEvents(scope){
         const reason = isAbort
           ? "TIMEOUT(180s) - 보드 Wi-Fi 연결 또는 192.168.4.1 접근 상태를 확인하세요"
           : ((err && err.message) ? err.message : String(err || "unknown"));
-        showToast("SPI Flash BIN 다운로드 실패: " + reason, "error", {key:"spi-flash-dump-fail"});
+        showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-fail"});
         
         return false;
       }finally{
@@ -35326,9 +36297,6 @@ function bindPlatformLayoutEvents(scope){
       if(isStatusMapViewportExpanded()){
         setStatusMapViewportExpanded(false);
       }
-      if(isGyroViewportExpanded()){
-        setGyroViewportExpanded(false);
-      }
       closeIgnitionModals();
       hideMobileControlsPanel();
       document.documentElement.classList.add("settings-open");
@@ -35393,9 +36361,9 @@ function bindPlatformLayoutEvents(scope){
     }
     function missionEditUnavailableMessage(){
       if(missionFirmwareLocked){
-        return "이 보드에는 미션 코드가 내장되어 있어 미션을 수정할 수 없습니다.";
+        return "이 보드의 미션은 수정할 수 없습니다\n미션이 펌웨어에 들어 있습니다.";
       }
-      return "미션 수정은 IDLE(시퀀스 전)에서만 가능합니다.";
+      return "지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.";
     }
     function setMissionFirmwareCapability(locked, source, reason){
       const nextLocked = !!locked;
@@ -37975,7 +38943,7 @@ function bindPlatformLayoutEvents(scope){
         if(removeBtn){
           removeBtn.addEventListener("click",()=>{
             if(!isMissionEditableNow()){
-              showToast("시퀀스 중에는 블럭을 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+              showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
               return;
             }
             const current = buildMissionBlocksFromUi();
@@ -38030,7 +38998,7 @@ function bindPlatformLayoutEvents(scope){
     }
     function addMissionBlock(kind){
       if(!isMissionEditableNow()){
-        showToast("시퀀스 중에는 블럭을 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
         return;
       }
       const current = buildMissionBlocksFromUi();
@@ -38040,7 +39008,7 @@ function bindPlatformLayoutEvents(scope){
     }
     function clearMissionBlocks(){
       if(!isMissionEditableNow()){
-        showToast("시퀀스 중에는 블럭을 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
         return;
       }
       missionBlocksState = [];
@@ -38257,14 +39225,14 @@ function bindPlatformLayoutEvents(scope){
         return false;
       }
       if(missionBoardSavePending){
-        showToast("보드 저장 중입니다. 완료될 때까지 기다리세요.", "notice", {
+        showToast("미션을 저장하는 중입니다\n끝날 때까지 기다리세요.", "notice", {
           key:"mission-board-save-pending",
           forceToast:true
         });
         return false;
       }
       if(!isMissionEditableNow()){
-        showToast("미션 수정은 IDLE(시퀀스 전)에서만 가능합니다.", "notice", {
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.", "notice", {
           key:"mission-edit-lock",
           forceToast:true
         });
@@ -38278,20 +39246,20 @@ function bindPlatformLayoutEvents(scope){
         body = JSON.stringify(payload);
         bodyBytes = new TextEncoder().encode(body).length;
       }catch(err){
-        showToast("보드 저장 실패: 미션 컴파일 오류 (" + (err && err.message ? err.message : err) + ")", "error", {key:"mission-board-save-fail"});
+        showToast("미션을 저장하지 못했습니다\n미션 내용에 잘못된 부분이 있습니다. (" + (err && err.message ? err.message : err) + ")", "error", {key:"mission-board-save-fail"});
         return false;
       }
       const boardMissionMaxBytes = 24576;
       if(bodyBytes > boardMissionMaxBytes){
         showToast(
-          "보드 저장 실패: 미션 JSON 크기 초과 (" + bodyBytes + " / " + boardMissionMaxBytes + " bytes)",
+          "미션을 저장하지 못했습니다\n미션이 너무 큽니다(" + Math.ceil(bodyBytes / 1024) + "KB, 최대 " + (boardMissionMaxBytes / 1024) + "KB). 블록을 줄이세요.",
           "error",
           {key:"mission-board-save-fail"}
         );
         return false;
       }
       missionBoardSavePending = true;
-      showToast("보드에 미션 저장 요청 중...", "info", {
+      showToast("미션을 보드에 저장하는 중입니다", "info", {
         key:"mission-board-save-progress",
         forceToast:true,
         duration:1800
@@ -38306,7 +39274,7 @@ function bindPlatformLayoutEvents(scope){
           const loadedMatch = String(serialRes.reason || "").match(/\bblocks=(\d+)/i);
           const loadedBlocks = loadedMatch ? Number(loadedMatch[1]) : null;
           if(expectedRuntimeBlocks > 0 && loadedBlocks === 0){
-            showToast("보드 저장 실패: 런타임 블록이 로드되지 않았습니다.", "error", {
+            showToast("미션을 저장하지 못했습니다\n보드가 미션 내용을 읽지 못했습니다. 다시 저장하세요.", "error", {
               key:"mission-board-save-fail",
               forceToast:true
             });
@@ -38314,7 +39282,7 @@ function bindPlatformLayoutEvents(scope){
             return false;
           }
           missionProfileDoc = payload;
-          showToast("미션이 보드 플래시에 저장되었습니다.", "success", {key:"mission-board-save"});
+          showToast("미션을 보드에 저장했습니다", "success", {key:"mission-board-save"});
           missionBoardSavePending = false;
           return true;
         }
@@ -38328,7 +39296,7 @@ function bindPlatformLayoutEvents(scope){
           return false;
         }
         addLogLine("Mission save via SERIAL failed: " + serialRes.reason, "ERR");
-        showToast("시리얼 저장 실패 → HTTP 저장 재시도: " + (serialRes.reason || "SERIAL_FAIL"), "notice", {
+        showToast("USB로 저장하지 못했습니다\nWi-Fi로 다시 저장하는 중입니다.", "notice", {
           key:"mission-board-save-serial-fallback",
           forceToast:true
         });
@@ -38362,7 +39330,7 @@ function bindPlatformLayoutEvents(scope){
           return false;
         }
         if(res.status === 409){
-          showToast("시퀀스 진행 중에는 저장할 수 없습니다.", "notice", {key:"mission-edit-lock"});
+          showToast("지금은 미션을 저장할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
           return false;
         }
         if(!res.ok){
@@ -38387,22 +39355,22 @@ function bindPlatformLayoutEvents(scope){
         if(expectedRuntimeBlocks > 0 &&
            saveResult &&
            Number(saveResult.runtime_blocks) === 0){
-          throw new Error("보드 런타임에 미션 블록이 로드되지 않았습니다.");
+          throw new Error("보드가 미션 내용을 읽지 못했습니다. 다시 저장하세요.");
         }
         missionProfileDoc = payload;
-        showToast("미션이 보드 플래시에 저장되었습니다.", "success", {key:"mission-board-save"});
+        showToast("미션을 보드에 저장했습니다", "success", {key:"mission-board-save"});
         return true;
       }catch(err){
         if(abortTimer){ clearTimeout(abortTimer); abortTimer = null; }
         const isAbort = !!(err && (err.name === "AbortError" || String(err).indexOf("AbortError") >= 0));
         if(isAbort){
-          showToast("보드 저장 실패: 응답 시간 초과(연결 확인 필요)", "error", {
+          showToast("미션을 저장하지 못했습니다\n보드가 응답하지 않았습니다. 연결을 확인하고 다시 저장하세요.", "error", {
             key:"mission-board-save-fail",
             forceToast:true
           });
           return false;
         }
-        showToast("보드 저장 실패: " + (err && err.message ? err.message : err), "error", {
+        showToast("미션을 저장하지 못했습니다\n" + noticeReason(err && err.message ? err.message : err), "error", {
           key:"mission-board-save-fail",
           forceToast:true
         });
@@ -38428,7 +39396,7 @@ function bindPlatformLayoutEvents(scope){
         URL.revokeObjectURL(link.href);
         link.remove();
       }, 0);
-      showToast("미션 JSON을 내보냈습니다.", "success", {key:"mission-export"});
+      showToast("미션을 파일로 저장했습니다", "success", {key:"mission-export"});
     }
     function importMissionProfileFromFile(file){
       if(!file) return;
@@ -38438,7 +39406,7 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       if(!isMissionEditableNow()){
-        showToast("미션 수정은 IDLE(시퀀스 전)에서만 가능합니다.", "notice", {key:"mission-edit-lock"});
+        showToast("지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.", "notice", {key:"mission-edit-lock"});
         return;
       }
       const reader = new FileReader();
@@ -38452,15 +39420,15 @@ function bindPlatformLayoutEvents(scope){
           if(!applyMissionProfileDoc(doc)){
             throw new Error("apply failed");
           }
-          showToast("미션 JSON을 불러왔습니다.", "success", {key:"mission-import"});
+          showToast("미션을 불러왔습니다", "success", {key:"mission-import"});
         }catch(err){
-          showToast("미션 JSON 형식 오류: " + (err && err.message ? err.message : err), "error", {key:"mission-import-fail"});
+          showToast("미션 파일을 불러오지 못했습니다\n이 앱에서 저장한 미션 파일인지 확인하세요.", "error", {key:"mission-import-fail"});
         }finally{
           if(el.missionImportInput) el.missionImportInput.value = "";
         }
       };
       reader.onerror = ()=>{
-        showToast("파일 읽기 실패", "error", {key:"mission-import-read-fail"});
+        showToast("파일을 읽지 못했습니다\n파일을 다시 고르세요.", "error", {key:"mission-import-read-fail"});
         if(el.missionImportInput) el.missionImportInput.value = "";
       };
       reader.readAsText(file);
@@ -38484,7 +39452,7 @@ function bindPlatformLayoutEvents(scope){
         el.missionOpenBtn.setAttribute("aria-hidden", missionProfileAvailable ? "false" : "true");
         el.missionOpenBtn.setAttribute("aria-disabled", (missionProfileAvailable && editable) ? "false" : "true");
         el.missionOpenBtn.title = !missionProfileAvailable
-          ? "Flight 모드에서는 미션 프로필을 사용할 수 없습니다."
+          ? "Flight 모드에서는 이 기능을 사용할 수 없습니다"
           : (editable ? "" : lockMessage);
       }
       
@@ -38507,7 +39475,7 @@ function bindPlatformLayoutEvents(scope){
         el.mobileMissionWideBtn.setAttribute("aria-hidden", missionProfileAvailable ? "false" : "true");
         el.mobileMissionWideBtn.setAttribute("aria-disabled", missionProfileAvailable ? "false" : "true");
         el.mobileMissionWideBtn.title = !missionProfileAvailable
-          ? "Flight 모드에서는 미션 프로필을 사용할 수 없습니다."
+          ? "Flight 모드에서는 이 기능을 사용할 수 없습니다"
           : "";
       }
       updateMobileArmLockWideButton();
@@ -38570,7 +39538,7 @@ function bindPlatformLayoutEvents(scope){
     }
     function showMission(){
       if(isFlightModeUi()){
-        showToast("Flight 모드에서는 미션 프로필을 사용할 수 없습니다.", "notice", {key:"mission-profile-flight-disabled"});
+        showToast("Flight 모드에서는 이 기능을 사용할 수 없습니다", "notice", {key:"mission-profile-flight-disabled"});
         return;
       }
       if(missionFirmwareLocked){
@@ -38581,7 +39549,7 @@ function bindPlatformLayoutEvents(scope){
       }
       if(!isMissionEditableNow()){
         if(!missionFirmwareLocked){
-          showToast("시퀀스 중에는 미션 편집만 잠깁니다.", "notice", {key:"mission-edit-lock"});
+          showToast("미션을 볼 수만 있습니다\n시퀀스 중에는 수정할 수 없습니다.", "notice", {key:"mission-edit-lock"});
         }
       }
       const missionViewActive = !!(el.missionView && !el.missionView.classList.contains("hidden"));
@@ -38766,11 +39734,11 @@ function bindPlatformLayoutEvents(scope){
       if(result && result.ok){
         findingBuzzerActiveByStage[stage] = nextActive;
         showToast(
-          "STAGE " + stage + " 파인딩 버저 " + (nextActive ? "작동" : "정지"),
+          stage + "단 위치 찾기 버저를 " + (nextActive ? "켰습니다" : "껐습니다"),
           nextActive ? "info" : "success"
         );
       }else{
-        showToast("파인딩 버저 명령을 전송하지 못했습니다.", "error");
+        showToast("위치 찾기 버저를 바꾸지 못했습니다\n기체 보드의 연결을 확인하세요.", "error");
       }
       updateFindingBuzzerUi();
     }
@@ -39482,10 +40450,10 @@ function bindPlatformLayoutEvents(scope){
         clearLocalGyroZeroReference();
         if(hpa != null){
           if(status) status.textContent = "완료 · GPS " + lat.toFixed(5) + ", " + lon.toFixed(5) + " · 기준기압 " + hpa.toFixed(1) + " hPa · 자이로 0°";
-          showToast("인텔리전트 캘리브레이션 완료", "success");
+          showToast("센서 기준을 맞췄습니다\n자세, GPS 위치, 기압 기준을 저장했습니다.", "success");
         }else{
           if(status) status.textContent = "자이로 영점 완료 · " + baroSkippedReason + " 해면기압 기준을 저장하지 못해 고도 데이터의 신뢰도가 낮아질 수 있습니다.";
-          showToast("자이로 영점 완료 · GPS/기압 기준 없음", "warn");
+          showToast("자세만 0°로 맞췄습니다\n기압 기준을 저장하지 못해 고도가 부정확할 수 있습니다.", "warn");
         }
       }catch(e){
         if(status) status.textContent = "실패 · " + (e && e.message ? e.message : "UNKNOWN");
@@ -39553,7 +40521,7 @@ function bindPlatformLayoutEvents(scope){
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_COMPLETE);
       }else{
         addLogLine("Loadcell calibration failed: " + result.reason, "ERR");
-        showToast(t("loadcellSaveFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellSaveFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     async function saveLoadcellNoiseZero(){
@@ -39574,7 +40542,7 @@ function bindPlatformLayoutEvents(scope){
         if(el.loadcellWeightInput) el.loadcellWeightInput.focus();
       }else{
         addLogLine("Loadcell noise zero failed: " + result.reason, "ERR");
-        showToast(t("loadcellNoiseSaveFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellNoiseSaveFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     async function saveLoadcellZero(){
@@ -39598,7 +40566,7 @@ function bindPlatformLayoutEvents(scope){
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_NOISE);
       }else{
         addLogLine("Loadcell zero failed: " + result.reason, "ERR");
-        showToast(t("loadcellZeroSaveFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellZeroSaveFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     async function resetLoadcellCalibration(){
@@ -39629,7 +40597,7 @@ function bindPlatformLayoutEvents(scope){
         await sendCommand({http:"/reset", ser:"/reset"}, true);
       }else{
         addLogLine("Loadcell reset failed: " + result.reason, "ERR");
-        showToast(t("loadcellResetFailToast") + " (" + result.reason + ")", "error");
+        showToast(t("loadcellResetFailToast") + "\n" + noticeReason(result.reason), "error");
       }
     }
     function setForceSlidePosition(x){
@@ -39975,7 +40943,7 @@ function bindPlatformLayoutEvents(scope){
         ){
           rebootRecoveryReloaded = true;
           addLogLine("재부팅 후 자동 복구: UI 새로고침 차단, 연결 재시도 유지", "NET");
-          showToast("UI 새로고침 없이 보드 재연결을 계속 시도합니다.", "info", {key:"reboot-no-reload", duration:5000});
+          showToast("보드에 다시 연결하는 중입니다\n새로고침하지 않아도 됩니다.", "info", {key:"reboot-no-reload", duration:5000});
           scheduleRebootRecoveryLoop(REBOOT_RECOVERY_POLL_MS);
           return;
         }
@@ -40505,7 +41473,7 @@ function bindPlatformLayoutEvents(scope){
           const msg = String((err && err.message) || err || "");
           if(msg.toLowerCase().indexOf("cancel") >= 0) return;
           reportSilentException("native-report-share", err);
-          showToast("네이티브 저장을 열 수 없어 브라우저 다운로드로 전환합니다.", "notice", {key:"native-report-fallback"});
+          showToast("저장 창을 열지 못했습니다\n브라우저 다운로드로 저장합니다.", "notice", {key:"native-report-fallback"});
           triggerBrowserDownload(blob, filename);
         }
       })();
@@ -42580,6 +43548,7 @@ function bindPlatformLayoutEvents(scope){
 
       el.toastContainer = document.getElementById("toastContainer");
       el.criticalAlertStack = document.getElementById("criticalAlertStack");
+      mountNotificationRail();
       el.alarmHistoryToggle = document.getElementById("alarmHistoryToggle");
       el.alarmHistoryPanel = document.getElementById("alarmHistoryPanel");
       el.controlCenterToggle = document.getElementById("controlCenterToggle");
@@ -42751,9 +43720,6 @@ function bindPlatformLayoutEvents(scope){
       el.gyro3dHudMetricSecondaryCard = document.getElementById("gyro3dHudMetricSecondaryCard");
       el.gyro3dHudMetricSecondaryLabel = document.getElementById("gyro3dHudMetricSecondaryLabel");
       el.gyro3dHudMetricSecondaryValue = document.getElementById("gyro3dHudMetricSecondaryValue");
-      el.cameraHudFlightGauges = document.getElementById("cameraHudFlightGauges");
-      el.cameraSequenceDock = document.getElementById("cameraSequenceDock");
-      el.cameraSequenceMissionName = document.getElementById("cameraSequenceMissionName");
       
       el.cameraControlMenuLayer = document.getElementById("cameraControlMenuLayer");
       el.cameraControlMenu = document.getElementById("cameraControlMenu");
@@ -42776,7 +43742,7 @@ function bindPlatformLayoutEvents(scope){
       el.cameraSystemClock = document.getElementById("cameraSystemClock");
       el.cameraNotificationsBtn = document.getElementById("cameraNotificationsBtn");
       el.cameraControlsBtn = document.getElementById("cameraControlsBtn");
-      ["Status", "Name", "Link", "State", "Arm", "Storage", "Temp", "Rate"].forEach((suffix)=>{
+      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct", "BatteryFill"].forEach((suffix)=>{
         el["cameraStage" + suffix] = document.getElementById("cameraStage" + suffix);
       });
       
@@ -43462,7 +44428,7 @@ function bindPlatformLayoutEvents(scope){
         ).filter(Boolean);
         if(!files.length) return;
         if(files.length > 2){
-          showToast("리플레이 파일은 최대 2개까지 함께 선택할 수 있습니다.", "notice", {key:"replay-file-limit"});
+          showToast("비행 기록은 2개까지만 고를 수 있습니다", "notice", {key:"replay-file-limit"});
           return;
         }
         setReplayFileSelectionMode(files.length === 2 ? "dual" : "single", {
@@ -43515,10 +44481,8 @@ function bindPlatformLayoutEvents(scope){
           
           showToast(
             (selection.synchronized
-              ? "1·2단 비행 데이터 자동 동기화 완료"
-              : "리플레이 파일 로딩 완료") +
-              " (" + selection.parserLabel + "): " + samples.length +
-              " samples · 리플레이 진행 준비 완료",
+              ? "1단과 2단 비행 기록을 불러왔습니다\n시간을 맞춰 두었습니다. 이제 재생할 수 있습니다."
+              : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다."),
             "success",
             {key:"replay-load"}
           );
@@ -43539,7 +44503,7 @@ function bindPlatformLayoutEvents(scope){
           updateReplayModeUi();
           updateExportButtonState();
           
-          notifyAlarm("REPLAY_FORMAT", {reason});
+          notifyAlarm("REPLAY_FORMAT", {reason:noticeReason(reason)});
         }finally{
           if(el.replayFileInput) el.replayFileInput.value = "";
         }
@@ -43598,14 +44562,14 @@ function bindPlatformLayoutEvents(scope){
         const selected = Array.isArray(files) ? files : [];
         if(mode === "dual" && selected.length !== 2){
           showToast(
-            "2단부 운용 리플레이는 1단과 2단 비행 데이터 2개를 함께 선택해야 합니다.",
+            "비행 기록이 하나 더 필요합니다\n1단 기록과 2단 기록을 함께 고르세요.",
             "notice",
             {key:"replay-dual-file-count"}
           );
           return false;
         }
         if(mode === "single" && selected.length !== 1){
-          showToast("단일 비행 데이터 1개를 선택하세요.", "notice", {key:"replay-single-file-count"});
+          showToast("비행 기록을 1개만 고르세요", "notice", {key:"replay-single-file-count"});
           return false;
         }
         return true;
@@ -43695,7 +44659,7 @@ function bindPlatformLayoutEvents(scope){
       if(el.replayRestartBtn){
         el.replayRestartBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           seekReplayToIndex(0, false);
@@ -43705,7 +44669,7 @@ function bindPlatformLayoutEvents(scope){
       if(el.replayEndBtn){
         el.replayEndBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           const last = Math.max(0, replayState.samples.length - 1);
@@ -43737,7 +44701,7 @@ function bindPlatformLayoutEvents(scope){
       if(el.replayConvertBtn){
         el.replayConvertBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           if(el.exportCsvBtn) el.exportCsvBtn.click();
@@ -43746,7 +44710,7 @@ function bindPlatformLayoutEvents(scope){
       if(el.replayDocxBtn){
         el.replayDocxBtn.addEventListener("click",()=>{
           if(!replayState.samples.length){
-            showToast("리플레이 파일(.xlsx/.csv/.bin)을 먼저 선택하세요.", "notice", {key:"replay-no-file"});
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
             return;
           }
           if(el.exportCsvBtn){
@@ -43983,12 +44947,12 @@ function bindPlatformLayoutEvents(scope){
           saveSettings();
           if(!uiSettings.cameraEnabled){
             stopWebcam({preserveSim:cameraSimSourceActive});
-            showToast("카메라가 꺼졌습니다.", "info", {key:"camera-enabled-toggle"});
+            showToast("카메라를 껐습니다", "info", {key:"camera-enabled-toggle"});
             return;
           }
           syncCameraEnabledState();
           showToast(
-            cameraSimSourceActive ? "SIM 카메라 화면을 사용 중입니다." : "카메라를 켰습니다. 영상 권한을 허용해주세요.",
+            cameraSimSourceActive ? "시뮬레이션 카메라 화면을 보여줍니다" : "카메라를 켰습니다\n브라우저가 물어보면 카메라 사용을 허용하세요.",
             "info",
             {key:"camera-enabled-toggle"}
           );
@@ -44020,7 +44984,7 @@ function bindPlatformLayoutEvents(scope){
           setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
           updateControlAccessUI(currentSt);
           showToast(
-            requested ? "안전 모드 적용 확인 중" : "안전 모드 해제 확인 중",
+            requested ? "안전 모드를 켜는 중입니다\n보드의 응답을 기다리고 있습니다." : "안전 모드를 끄는 중입니다\n보드의 응답을 기다리고 있습니다.",
             "info",
             {key:"safety-mode-toggle", duration:2600}
           );
@@ -44054,7 +45018,7 @@ function bindPlatformLayoutEvents(scope){
           updateTogglePill(el.armLockPill, armLockEnabled);
           updateMobileArmLockWideButton();
           showToast(
-            armLockEnabled ? "ARM ON LOCK 적용 확인 중" : "ARM ON LOCK 해제 확인 중",
+            armLockEnabled ? "ARM 잠금을 켜는 중입니다\n보드의 응답을 기다리고 있습니다." : "ARM 잠금을 푸는 중입니다\n보드의 응답을 기다리고 있습니다.",
             "info",
             {key:"arm-lock-toggle", duration:2600}
           );
@@ -44100,7 +45064,7 @@ function bindPlatformLayoutEvents(scope){
           saveSettings();
           sendCommand({http:"/set?mute="+(muteEnabled?1:0), ser:"/set?mute="+(muteEnabled?1:0)}, true);
           showToast(
-            muteEnabled ? "무음 모드 켜짐. 버저 출력이 차단됩니다." : "무음 모드 꺼짐. 버저 출력이 활성화됩니다.",
+            muteEnabled ? "무음 모드를 켰습니다\n버저 소리가 나지 않습니다." : "무음 모드를 껐습니다\n버저 소리가 납니다.",
             "info",
             {key:"mute-mode-toggle"}
           );
@@ -44117,7 +45081,7 @@ function bindPlatformLayoutEvents(scope){
             ser:"/set?roll_control="+(enabled?1:0)
           }, true);
           showToast(
-            enabled ? "롤 제어가 활성화되었습니다." : "롤 제어가 비활성화되었습니다.",
+            enabled ? "롤 제어를 켰습니다" : "롤 제어를 껐습니다",
             "info",
             {key:"roll-control-toggle"}
           );
@@ -44135,7 +45099,7 @@ function bindPlatformLayoutEvents(scope){
           applySettingsToUI();
           if(acknowledgeWelcomeMissionLocalSave()) return;
           showToast(
-            BUILTIN_MISSION_PROFILES[selectedMission].name + " 미션을 선택했습니다.",
+            BUILTIN_MISSION_PROFILES[selectedMission].name + " 미션을 골랐습니다",
             "info",
             {key:"mission-profile-select"}
           );
@@ -44160,7 +45124,7 @@ function bindPlatformLayoutEvents(scope){
             neutral:Number(card.querySelector('[data-field="neutral"]')?.value)
           }));
           if(!params.channels.some((channel)=>channel.enabled)){
-            showToast("롤 제어 출력 채널을 하나 이상 선택하세요.", "warn", {key:"roll-control-channel"});
+            showToast("롤 제어를 켤 수 없습니다\n출력 채널을 하나 이상 고르세요.", "warn", {key:"roll-control-channel"});
             return;
           }
           uiSettings.rollControlParams = params;
@@ -44168,7 +45132,7 @@ function bindPlatformLayoutEvents(scope){
           saveSettings();
           applySettingsToUI();
           if(acknowledgeWelcomeMissionLocalSave()) return;
-          showToast("롤 제어 파라미터를 UI에 저장했습니다.", "success", {key:"roll-control-params"});
+          showToast("롤 제어 설정을 이 화면에 저장했습니다\n보드에는 아직 저장되지 않았습니다.", "success", {key:"roll-control-params"});
         });
       }
       if(el.rollControlResetBtn){
@@ -44177,7 +45141,7 @@ function bindPlatformLayoutEvents(scope){
           uiSettings.rollControlSavedAt = 0;
           saveSettings();
           applySettingsToUI();
-          showToast("롤 제어 파라미터를 기본값으로 되돌렸습니다.", "info", {key:"roll-control-reset"});
+          showToast("롤 제어 설정을 기본값으로 되돌렸습니다", "info", {key:"roll-control-reset"});
         });
       }
       
@@ -44321,6 +45285,11 @@ function bindPlatformLayoutEvents(scope){
         window.addEventListener("resize",()=>{
           requestAnimationFrame(updateDesktopNavAbortButton);
         }, {passive:true});
+        // Opening, closing and page changes all resize these panels.
+        if(typeof ResizeObserver === "function"){
+          const panelWatch = new ResizeObserver(()=>positionDesktopNavAbortButton());
+          [el.controlCenterPanel, el.alarmHistoryPanel].forEach(panel=>{ if(panel) panelWatch.observe(panel); });
+        }
         updateDesktopNavAbortButton();
       }
 
@@ -44422,23 +45391,34 @@ function bindPlatformLayoutEvents(scope){
       }
 
       const welcomeSimConnectBtn=document.getElementById("welcomeSimConnectBtn");
+      const welcomeSimulationChoices=document.getElementById("welcomeSimulationChoices");
       const welcomeFlightBtn=document.getElementById("welcomeFlightBtn");
       if(welcomeFlightBtn) listenApp(welcomeFlightBtn,"click",selectWelcomeFlight);
+      listenApp(document.getElementById("welcomeSimulationClearBtn"),"click",clearWelcomeSimulation);
       if(welcomeSimConnectBtn) listenApp(welcomeSimConnectBtn,"click",()=>{
-        const choices=document.getElementById("welcomeSimulationChoices");
-        setWelcomeSimulationChoicesVisible(choices && choices.hidden);
+        setWelcomeSimulationChoicesVisible(welcomeSimulationChoices?.hidden);
+      });
+      listenApp(document,"pointerdown",event=>{
+        if(!welcomeSimulationChoices || welcomeSimulationChoices.hidden) return;
+        if(welcomeSimConnectBtn?.contains(event.target) || welcomeSimulationChoices.contains(event.target)) return;
+        setWelcomeSimulationChoicesVisible(false,false);
       });
       listenApp(document,"keydown",event=>{
         if(event.defaultPrevented || event.key!=="Escape" || !isWelcomeStartVisible()) return;
+        if(welcomeSimulationChoices?.hidden===false){
+          event.preventDefault();
+          setWelcomeSimulationChoicesVisible(false);
+          return;
+        }
         const view=el.welcomeConnectScreen.dataset.welcomeView;
         if(view==="flight") return;
         event.preventDefault();
         if(view==="replay") setReplayDataPickerVisible(false);
         else if(view==="mission") finishWelcomeMissionSettings();
-        else setWelcomeSimulationChoicesVisible(false);
+        else setWelcomeStartView("flight");
       });
       document.querySelectorAll("[data-simulation-mode]").forEach((button)=>{
-        listenApp(button,"click",()=>startWelcomeSimulation(button.dataset.simulationMode));
+        listenApp(button,"click",()=>selectWelcomeSimulation(button.dataset.simulationMode));
       });
       document.querySelectorAll("[data-simulation-switch-mode]").forEach((button)=>{
         listenApp(button,"click",()=>switchSimulationDisplayMode(button.dataset.simulationSwitchMode));
@@ -45110,7 +46090,7 @@ function bindPlatformLayoutEvents(scope){
           const usingReplayExport = !!(replayUiActive && replayState && Array.isArray(replayState.samples) && replayState.samples.length > 0);
           const sourceExportRows = usingReplayExport ? buildReplayExportRows() : (Array.isArray(logData) ? logData.slice() : []);
           if(!sourceExportRows.length){
-            showToast("내보낼 데이터가 없습니다. (실시간 로그 또는 Replay 파일 필요)", "warn");
+            showToast("저장할 데이터가 없습니다\n보드를 연결하거나 비행 기록을 먼저 불러오세요.", "warn");
             return;
           }
           const replayExportMode = usingReplayExport
@@ -45132,11 +46112,11 @@ function bindPlatformLayoutEvents(scope){
           const flightRecordWindow = flightExportMode ? selectFlightRecordWindow(sourceExportRows) : null;
           const exportRows = flightExportMode ? flightRecordWindow.rows : sourceExportRows;
           if(flightExportMode && !exportRows.length){
-            showToast("ARM OFF 또는 실제 비행 시작 시점을 찾지 못해 보고서를 만들 수 없습니다.", "warn", {key:"flight-export-window"});
+            showToast("보고서를 만들 수 없습니다\n데이터에서 비행이 시작된 시점을 찾지 못했습니다.", "warn", {key:"flight-export-window"});
             return;
           }
           if(flightExportMode && !flightRecordWindow.landed){
-            showToast("LANDED 상태가 없어 마지막 수신 데이터까지 포함합니다.", "notice", {key:"flight-export-incomplete"});
+            showToast("착지 기록이 없습니다\n마지막으로 받은 데이터까지 보고서에 넣습니다.", "notice", {key:"flight-export-incomplete"});
           }
           const exportStartMs = Date.parse(exportRows[0].time);
           const exportEndMs = Date.parse(exportRows[exportRows.length - 1].time);
@@ -45886,7 +46866,7 @@ function bindPlatformLayoutEvents(scope){
               reportExportedOnce = true;
               updateExportGuardUi();
               addLogLine("Flight DOCX export: " + filenameDocx, "INFO");
-              showToast("Flight 데이터를 Word 보고서로 내보냈습니다.", "success");
+              showToast("비행 보고서를 Word 파일로 저장했습니다", "success");
               return;
             }
             const xlsxBytes = buildXlsxBytes([
@@ -45904,12 +46884,12 @@ function bindPlatformLayoutEvents(scope){
             reportExportedOnce = true;
             updateExportGuardUi();
             addLogLine("Flight XLSX export: " + filenameXlsx, "INFO");
-            showToast("Flight 데이터를 XLSX로 내보냈습니다.", "success");
+            showToast("비행 데이터를 엑셀 파일로 저장했습니다", "success");
             return;
           }
 
           if(requestedReportFormat === "docx"){
-            showToast("Word 보고서는 Flight 모드 데이터에서 내보낼 수 있습니다.", "notice", {key:"docx-flight-only"});
+            showToast("Word 보고서를 만들 수 없습니다\nFlight 모드의 비행 데이터가 필요합니다.", "notice", {key:"docx-flight-only"});
             return;
           }
 
@@ -46175,6 +47155,8 @@ function bindPlatformLayoutEvents(scope){
           navBtns.forEach(b=>b.classList.remove("active"));
           btn.classList.add("active");
           panels.forEach(p=>p.classList.toggle("active",p.dataset.panel===target));
+          const list=btn.closest(".settings-body")?.querySelector(".settings-panels");
+          if(list) list.scrollTop=0;
           if(target === "communication") scheduleFlashLinkChartRender();
         });
       });
@@ -46354,7 +47336,6 @@ function bindPlatformLayoutEvents(scope){
           }
           // Dashboard is gyro-first; Shift+C only opens the camera temporarily.
           activateNavItem("Dashboard");
-          ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
           syncCameraGyroPreviewMount();
           return;
         }
@@ -46432,7 +47413,7 @@ function bindPlatformLayoutEvents(scope){
         const targets = gyroZeroCommandTargets();
         const failures = [];
         showToast(
-          targets[0].label + " 자이로 영점을 저장합니다.",
+          targets[0].label + "의 자세를 0°로 맞추는 중입니다\n기체를 움직이지 마세요.",
           "info",
           {key:"gyro-zero-progress"}
         );
@@ -46452,7 +47433,7 @@ function bindPlatformLayoutEvents(scope){
             const gyroNotReady = failures.some((entry)=>entry.reason.indexOf("GYRO_NOT_READY") >= 0);
             const summary = failures.map((entry)=>entry.label).join(" · ");
             showToast(
-              summary + (gyroNotReady ? " 자이로 데이터가 준비되지 않았습니다." : " 영점 저장에 실패했습니다."),
+              summary + "의 자세를 0°로 맞추지 못했습니다\n" + (gyroNotReady ? "아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요." : noticeReason(failures[0].reason)),
               "error",
               {key:"gyro-zero-result"}
             );
@@ -46462,7 +47443,7 @@ function bindPlatformLayoutEvents(scope){
           // additional local replay/reference offset neutral.
           clearLocalGyroZeroReference();
           showToast(
-            targets[0].label + " 자이로 영점 저장 완료",
+            targets[0].label + "의 현재 자세를 0°로 맞췄습니다",
             "success",
             {key:"gyro-zero-result"}
           );
@@ -46473,7 +47454,7 @@ function bindPlatformLayoutEvents(scope){
           setOverlayVisible(el.gyroZeroOverlay, false);
         }catch(err){
           const msg = (err && err.message) ? err.message : "UNKNOWN";
-          showToast("자이로 영점 저장 실패: " + msg, "error", {key:"gyro-zero-result"});
+          showToast("자세를 0°로 맞추지 못했습니다\n" + noticeReason(msg), "error", {key:"gyro-zero-result"});
         }finally{
           gyroZeroCommandBusy = false;
           setHardwareControlTargetDisabled(false, el.gyroZeroOverlay);
@@ -47009,7 +47990,7 @@ function bindPlatformLayoutEvents(scope){
         const missionName = String(name || "").trim();
         if(!missionName) return;
         if(missionName === "motor-support"){
-          showToast("모터 프리셋 추가 문의: ybb1833@naver.com", "info", {key:"mission-motor-support"});
+          showToast("원하는 모터가 없나요?\nybb1833@naver.com으로 추가를 요청하세요.", "info", {key:"mission-motor-support"});
           setMissionPresetSelectionUi("");
           return;
         }
@@ -47044,7 +48025,7 @@ function bindPlatformLayoutEvents(scope){
         }
         const label = missionName === "no-motor" ? "메타데이터 없음" : missionName;
         if(opts.showToast !== false){
-          showToast("미션 지정: " + label, "success", {key:"mission-set"});
+          showToast("미션을 정했습니다\n" + label, "success", {key:"mission-set"});
         }
       };
       const missionQuickButtons = document.querySelectorAll("[data-mission-quick]");
@@ -47114,7 +48095,7 @@ function bindPlatformLayoutEvents(scope){
             if(missionName){
               assignMissionQuick(missionName, {keepMissionOpen:true, showToast:false});
               const label = missionName === "no-motor" ? "메타데이터 없음" : missionName;
-              showToast("프리셋 적용: " + label, "success", {key:"mission-preset-apply"});
+              showToast("모터 설정을 적용했습니다\n" + label, "success", {key:"mission-preset-apply"});
               return;
             }
             if(btn.id === "missionCustomBtn"){
@@ -47372,7 +48353,7 @@ function bindPlatformLayoutEvents(scope){
                 "<div id=\"pyroConfirmTitle\" class=\"disconnect-title\">파이로 동작 확인</div>" +
                 "<div id=\"pyroConfirmDesc\" class=\"disconnect-text\">CH1 동작을 실행할까요?</div>" +
                 "<div class=\"ignition-warning-illustration pyro-control-confirm-illustration\" aria-hidden=\"true\"><img src=\"img/pyro-lipo-safety.png\" alt=\"\"></div>" +
-                "<div id=\"pyroConfirmHint\" class=\"confirm-note\">지속시간: 500 ms\n긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>" +
+                "<div id=\"pyroConfirmHint\" class=\"confirm-note\">지속시간: 500 ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>" +
                 "<div class=\"reboot-actions wifi-connect-actions\">" +
                   "<button id=\"pyroConfirmOkBtn\" class=\"disconnect-ok reboot-confirm pyro-hold-button\" type=\"button\"><span>3초간 길게 누르기</span></button>" +
                   "<button id=\"pyroConfirmCancelBtn\" class=\"confirm-cancel\" type=\"button\">취소</button>" +
@@ -47389,12 +48370,12 @@ function bindPlatformLayoutEvents(scope){
         const okBtn = pyroConfirmOkBtnEl || document.getElementById("pyroConfirmOkBtn");
         const cancelBtn = pyroConfirmCancelBtnEl || document.getElementById("pyroConfirmCancelBtn");
         if(!overlay || !titleEl || !descEl || !hintEl || !okBtn || !cancelBtn){
-          showToast("확인 모달을 열 수 없습니다.", "error", {key:"pyro-confirm-open-fail"});
+          showToast("파이로를 테스트할 수 없습니다\n확인 창이 열리지 않았습니다. 새로고침 후 다시 시도하세요.", "error", {key:"pyro-confirm-open-fail"});
           return Promise.resolve(false);
         }
         titleEl.textContent = "파이로 동작 확인";
         descEl.textContent = "파이로 제어는 고위험 동작 입니다! STAGE " + targetStage + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
-        hintEl.textContent = "지속시간: " + durMs + " ms - 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
+        hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
         setOverlayVisible(overlay, true);
         return new Promise((resolve)=>{
           let settled = false;
@@ -47435,7 +48416,7 @@ function bindPlatformLayoutEvents(scope){
         const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
         if(!ok) return;
         const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-        showToast("STAGE " + targetStage + " 파이로 CH" + ch + " 테스트: " + durMs + "ms", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+        showToast("파이로 테스트 명령을 보냅니다\n" + targetStage + "단 CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
         await sendCommand({http:path, ser:path}, true);
         addLogLine("STAGE " + targetStage + " Hardware PYRO CH" + ch + " → ON " + durMs + "ms", "CMD");
       };
@@ -47670,7 +48651,7 @@ function bindPlatformLayoutEvents(scope){
         if(acknowledgeWelcomeMissionLocalSave()) return;
         syncDaqSequencePyroChannelToBoard(false);
         if(before !== next){
-          showToast("DAQ 시퀀스 채널: PYRO" + next, "info", {key:"daq-sequence-pyro-channel"});
+          showToast("점화 채널을 바꿨습니다\nDAQ 시퀀스에서 파이로 CH" + next + "을 사용합니다.", "info", {key:"daq-sequence-pyro-channel"});
           addLogLine("DAQ sequence pyro -> CH" + next, "CFG");
         }
       };
@@ -47710,7 +48691,7 @@ function bindPlatformLayoutEvents(scope){
           "&mission_s1_eject_angle_deg=" + s1EjectionAngle +
           "&mission_s2_eject_angle_deg=" + s2EjectionAngle;
         const result = await sendCommand({http:"/set?" + query, ser:"/set?" + query}, false);
-        showToast(result && result.ok ? "내장 미션 설정을 보드에 저장했습니다." : "미션 설정 저장 응답을 확인하지 못했습니다.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
+        showToast(result && result.ok ? "미션 설정을 보드에 저장했습니다" : "미션 설정이 저장됐는지 확인하지 못했습니다\n보드 연결을 확인하고 다시 저장하세요.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
       };
 
       if(el.ignTimeSave){
@@ -47955,7 +48936,7 @@ function bindPlatformLayoutEvents(scope){
           flashLinkStage2MismatchSuppressUntil = Date.now() + 60000;
           hideFlashLinkStage2MismatchPrompt(false);
           showToast(
-            "지상국 물리 버튼을 6회 누른 뒤 길게 눌러 2단 운용 설정을 여세요.",
+            "2단 운용 설정이 잠겨 있습니다\n지상국 보드의 버튼을 6번 누른 뒤 길게 누르세요.",
             "warning",
             {key:"flash-link-role-hardware-unlock", duration:6200}
           );
@@ -47977,7 +48958,7 @@ function bindPlatformLayoutEvents(scope){
           if(before !== next){
             syncFlashLinkDataModeToBoard(false);
             const modeLabel = next === "flight" ? t("flashLinkDataModeFlight") : t("flashLinkDataModeDaq");
-            showToast("ALTIS INTELLIGENT LINK1 data: " + modeLabel, "info");
+            showToast("무선 데이터 모드를 바꿨습니다\n" + modeLabel, "info");
           }
         });
       }
@@ -47987,9 +48968,6 @@ function bindPlatformLayoutEvents(scope){
           uiSettings.gyroPreview = normalizeGyroPreviewMode(el.gyroPreviewSelect.value || "3d");
           saveSettings();
           applySettingsToUI();
-          if(uiSettings.gyroPreview === "3d"){
-            ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
-          }
           renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         });
       }
@@ -48188,21 +49166,28 @@ function bindPlatformLayoutEvents(scope){
           if(!event.target.closest("[data-split-action]")) event.stopPropagation();
         });
       });
+      if(el.controlCenterPanel) el.controlCenterPanel.querySelectorAll("[data-control-tab-target]").forEach(button=>{
+        button.addEventListener("click", ()=>setControlCenterTab(button.dataset.controlTabTarget));
+      });
       if(el.alarmControlButtons && el.alarmControlButtons.length){
         el.alarmControlButtons.forEach((button)=>{
           button.addEventListener("click", (event)=>{
             event.preventDefault();
             event.stopPropagation();
             const action = String(button.dataset.controlCenterAction || "").toLowerCase();
-            if(action === "back"){ navigateControlCenterBack(); return; }
+            if(action === "close" && hasControlCenterSurface()){ closeControlCenterSurface(); return; }
             if(action === "more"){
               setAlarmControlMoreOpen(!(el.alarmControlMorePanel && !el.alarmControlMorePanel.classList.contains("hidden")));
               return;
             }
             if(action === "storage"){ void showDataListOverlay(); return; }
-            else if(action === "settings"){ showSettings(); return; }
+            else if(action === "settings"){
+              // The top-bar button both opens and closes it.
+              if(isControlCenterSurface(el.settingsOverlay)) setControlCenterOpen(false);
+              else showSettings();
+              return;
+            }
             else if(action === "dashboard") activateNavItem("Dashboard");
-            else if(action === "mission") activateNavItem("Mission");
             else if(action === "terminal") activateNavItem("Terminal");
             setControlCenterOpen(false);
           });
@@ -48212,6 +49197,14 @@ function bindPlatformLayoutEvents(scope){
       if(araeaSimLaunchBtn) listenApp(araeaSimLaunchBtn,"click",event=>{
         event.preventDefault();event.stopPropagation();startAraeaFlightSimulation();
       });
+      // The switches in the open control center follow their source buttons, including a change the board rejects.
+      if(typeof MutationObserver === "function" && el.alarmControlProxyButtons){
+        const proxyWatch = new MutationObserver(()=>{ if(controlCenterIsOpen()) syncAlarmControlButtons(); });
+        el.alarmControlProxyButtons.forEach(button=>{
+          const source = document.getElementById(String(button.dataset.controlCenterProxy || ""));
+          if(source) proxyWatch.observe(source, {attributes:true, attributeFilter:["class","disabled","aria-pressed","aria-disabled"]});
+        });
+      }
       let controlCenterProxyDispatching = false;
       if(el.alarmControlProxyButtons && el.alarmControlProxyButtons.length){
         el.alarmControlProxyButtons.forEach((button)=>{
@@ -48226,6 +49219,8 @@ function bindPlatformLayoutEvents(scope){
           });
         });
       }
+      mountStatusDetails();
+      document.getElementById("alarmHistoryClose")?.addEventListener("click", ()=>setAlarmHistoryOpen(false));
       if(el.alarmHistoryClear){
         el.alarmHistoryClear.addEventListener("click", ()=>{
           alarmHistory = [];
@@ -48233,8 +49228,9 @@ function bindPlatformLayoutEvents(scope){
           renderAlarmHistory();
         });
       }
-      listenApp(document, "click", ()=>{
-        if(controlCenterProxyDispatching) return;
+      listenApp(document, "click", (event)=>{
+        // Answering a modal that opened over a docked tool must not close the tool too.
+        if(controlCenterProxyDispatching || event.target?.closest?.('[id$="Overlay"]')) return;
         if(alarmHistoryIsOpen()) setAlarmHistoryOpen(false);
         if(controlCenterIsOpen()) setControlCenterOpen(false);
       });
@@ -48242,7 +49238,7 @@ function bindPlatformLayoutEvents(scope){
         if(event.key === "Escape" && hasControlCenterSurface()){
           event.preventDefault();
           event.stopImmediatePropagation();
-          navigateControlCenterBack();
+          closeControlCenterSurface();
         }
       }, true);
       listenApp(document, "keydown", (event)=>{
@@ -48354,6 +49350,7 @@ function bindPlatformLayoutEvents(scope){
         window.__flashBoot.phase = "app_ready";
       }
       bootBeacon("app_ready");
+      finishSplashIntro();
       }catch(err){
         const msg = (err && err.message) ? err.message : String(err || "dom_ready_error");
         bootBeacon("dom_ready_fail", msg);

@@ -17,18 +17,17 @@
   box-shadow:var(--center-shadow) !important;
 }
 #controlCenterPanel > *{flex-shrink:0;min-width:0}
+/* Scrolls without a visible bar. */
+#controlCenterPanel:not(#_),#controlCenterPanel:not(#_) :is(#controlCenterHome,#controlCenterContent,.settings-panels){scrollbar-width:none}
+#controlCenterPanel::-webkit-scrollbar,#controlCenterPanel :is(#controlCenterHome,#controlCenterContent,.settings-panels)::-webkit-scrollbar{display:none}
 .control-center-home{display:flex;flex-direction:column;gap:10px;min-width:0}
-#controlCenterPanel :is(#controlCenterHome,#controlCenterContent,.control-center-back)[hidden]{display:none !important}
+#controlCenterPanel :is(#controlCenterHome,#controlCenterContent)[hidden]{display:none !important}
 #controlCenterPanel.is-detail{width:min(var(--control-center-detail-width,620px),calc(100vw - 24px))}
 #controlCenterPanel.is-detail > .alarm-history-header{
   position:sticky;top:-14px;z-index:20;min-height:38px;
   background:var(--center-bg);border-radius:var(--center-card-radius);
 }
 #controlCenterPanel.is-detail > .alarm-history-header > strong{display:none}
-#controlCenterPanel .control-center-back{
-  padding:6px 4px;border:0;background:none;color:#d3d7dd;
-  font:500 12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;
-}
 #controlCenterContent{min-width:0}
 /* Keep each original dialog's contents and bindings; remove its fullscreen shell. */
 #controlCenterPanel #controlCenterContent > .control-center-surface{
@@ -65,10 +64,8 @@
   color:#bfc3c8;font-size:11px;cursor:pointer;
 }
 #controlCenterPanel .control-center-close:hover{color:#fff}
-.control-center-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
-.control-center-shortcuts{display:grid;gap:10px}
-body:not(.camera-view-active) .control-center-overview{grid-template-columns:minmax(0,1fr)}
-body:not(.camera-view-active) .control-center-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* The way back is only listed while another view is open. */
+body[data-active-view="dashboard"] #controlCenterPanel:not(#_):not(#_) .control-center-back{display:none}
 #controlCenterPanel :is(.alarm-control-button,.control-center-display,.scene3d-controls,.alarm-control-more-toggle){
   border:1px solid var(--center-border);
   border-radius:var(--center-card-radius);
@@ -91,9 +88,6 @@ body:not(.camera-view-active) .control-center-shortcuts{grid-template-columns:re
   flex:0 0 auto;width:22px;height:22px;fill:none;stroke:currentColor;
   stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;
 }
-.control-center-shortcut-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
-.control-center-shortcut-copy strong{font-size:12px;font-weight:600}
-.control-center-shortcut-copy small{font-size:10px;color:#b2b6bc;white-space:nowrap}
 #controlCenterPanel .control-center-display{
   display:none;flex-direction:column;align-items:flex-start;justify-content:center;
   width:100%;gap:5px;margin:0;padding:16px;
@@ -136,12 +130,13 @@ body:not(.camera-view-active) .control-center-shortcuts{grid-template-columns:re
 #controlCenterPanel .control-center-scene > summary{list-style:none}
 #controlCenterPanel .control-center-scene > summary::-webkit-details-marker{display:none}
 #controlCenterPanel .control-center-scene[open] > summary{margin-bottom:8px}
-#controlCenterPanel .control-center-scene:not([open]) > .scene3d-controls{display:none}
 #controlCenterPanel .alarm-control-more-toggle:hover{background:var(--center-hover)}
 #controlCenterPanel .alarm-control-more{padding:0 2px 2px;border:0;background:transparent}
 .alarm-control-more.hidden{display:none !important}
 .control-center-command-group + .control-center-command-group{margin-top:12px}
 .control-center-command-group h3{margin:1px 0 7px;padding:0 3px;font-size:10px;font-weight:500;color:#acb2ba}
+/* Row titles, notes and headings belong to the desktop drawer (ui/desktop/control-center-drawer.css). */
+#controlCenterPanel :is(.control-center-tabs,.control-center-heading,.control-center-row-label,.control-center-long,[data-control-center-proxy]>small,.control-center-back small,.alarm-control-grid small){display:none}
 .alarm-control-more-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .alarm-control-more-grid button{
   display:flex;align-items:center;min-width:0;min-height:38px;gap:8px;padding:8px 10px;
@@ -155,10 +150,6 @@ body:not(.camera-view-active) .control-center-shortcuts{grid-template-columns:re
 #controlCenterPanel :is(button,a):focus-visible{outline:2px solid #d9dde3;outline-offset:2px}
 @media(min-width:768px) and (pointer:fine){
   body.camera-view-active #controlCenterPanel .control-center-display{display:flex}
-}
-@media(max-width:767px),(pointer:coarse){
-  .control-center-overview{grid-template-columns:minmax(0,1fr)}
-  .control-center-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
 #controlCenterPanel .control-center-sim-start{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px;padding:12px 14px;border:1px solid var(--center-border);border-radius:var(--center-card-radius);background:var(--center-surface);color:#edf1f4;text-align:left;cursor:pointer}

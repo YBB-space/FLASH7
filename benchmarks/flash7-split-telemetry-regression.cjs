@@ -58,6 +58,10 @@ assert.equal(vm.runInContext('formatFlashLinkChartValue(null,{unit:"dBm",digits:
 const simulatedSample={simulation_profile:"araea_i_10000ft",flight_phase:"COASTING",st:0};
 Object.assign(context,{window:{Flash7:{telemetryStore:{getSnapshot:()=>({sample:simulatedSample,derived:{},receivedAt:now})}}},simEnabled:true,replaySourceActive:false,replayUiActive:false,connOk:false,serialConnected:false,wsConnected:false,cameraHudActiveStageId:1,buildCameraHudStageValues:values=>values,readCameraGyroRates:()=>[0,0,0]});
 context.el.statusPill={textContent:"SEQUENCE"};
+Object.assign(context,{selectedMotorName:"MOTOR A",DEFAULT_MISSION_NAME:"DEFAULT MISSION"});
+assert.equal(vm.runInContext('buildDesktopSplitSnapshot().mission',context),"MOTOR A");
+context.el.missionName={value:" ARAEA-I MISSION "};
+assert.equal(vm.runInContext('buildDesktopSplitSnapshot().mission',context),"ARAEA-I MISSION","companion keeps the mission name without the 3D view label");
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"COASTING","companion shows simulated phase instead of legacy sequence state");
 simulatedSample.st=1;
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"COUNTDOWN");

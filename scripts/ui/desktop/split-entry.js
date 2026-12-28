@@ -1,4 +1,4 @@
-/* Desktop entry gate and host for a lightweight, read-only companion display. */
+/* Desktop display setup and host for a lightweight, read-only companion display. */
 const desktopSplitEntry = {scope:null, discovery:null, popup:null, mode:"intro", allowed:false, link:null, peer:null, seenAt:0, session:"", url:"", returnFocus:null};
 
 function syncDesktopSplitEntry(){
@@ -6,16 +6,17 @@ function syncDesktopSplitEntry(){
   if(!root) return;
   const show = isDesktopLayout() && document.body.classList.contains("camera-view-active") &&
     !document.body.classList.contains("welcome-connect-active") &&
+    !document.body.classList.contains("welcome-vehicle-transition") &&
     !!(welcomeDashboardEntered || simEnabled || replayUiActive || replaySourceActive) && !desktopSplitEntry.allowed;
   const changed = root.classList.contains("hidden") === show;
+  const focusInside = root.contains(document.activeElement);
   root.classList.toggle("hidden", !show);
   root.setAttribute("aria-hidden", String(!show));
-  document.body.classList.toggle("desktop-split-entry-active", show);
   if(changed && show){
     desktopSplitEntry.returnFocus = document.activeElement;
     const target = root.querySelector(desktopSplitEntry.mode === "waiting" ? "h2" : "h1");
     if(target) target.focus({preventScroll:true});
-  }else if(changed && !show && desktopSplitEntry.returnFocus?.isConnected){
+  }else if(changed && !show && focusInside && desktopSplitEntry.returnFocus?.isConnected && desktopSplitEntry.returnFocus.getClientRects().length){
     desktopSplitEntry.returnFocus.focus({preventScroll:true});
   }
 }
@@ -137,7 +138,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
       snapshot.sample && snapshot.sample.simulation_profile === "araea_i_10000ft"
       ? snapshot.sample.simulation_airbrake : null,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
-    mission:el.cameraSequenceMissionName?.textContent || "FLASH7 MISSION",
+    mission:(el.missionName?.value || selectedMotorName || DEFAULT_MISSION_NAME).trim(),
     state:values.stateText || "--", countdown:(el.cameraHudTimerTag?.textContent || "T-") + " " + (el.cameraHudCountdown?.textContent || "00:00"),
     altitude:finite(values.altitudeM), speed:finite(values.speedMps), gforce:finite(values.gforceG),
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
@@ -253,13 +254,6 @@ function initDesktopSplitEntry(){
       setDesktopSplitMode(desktopSplitEntry.link ? "waiting" : "intro");
       syncDesktopSplitEntry();
     }
-  });
-  scope.listen(root, "keydown", event=>{
-    if(event.key !== "Tab") return;
-    const focusable = Array.from(root.querySelectorAll("button,input")).filter(node=>node.getClientRects().length);
-    const first = focusable[0], last = focusable[focusable.length - 1];
-    if(event.shiftKey && (document.activeElement === first || !focusable.includes(document.activeElement))){ event.preventDefault();last?.focus(); }
-    else if(!event.shiftKey && (document.activeElement === last || !focusable.includes(document.activeElement))){ event.preventDefault();first?.focus(); }
   });
   let lastSample = 0, lastSentAt = 0;
   scope.interval(()=>{

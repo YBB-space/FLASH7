@@ -984,7 +984,7 @@
         updateFirmwareProgress(buffer.byteLength, buffer.byteLength, "업데이트 완료 · 보드 재부팅 중");
         if(el.firmwareUpdateProgressEta) el.firmwareUpdateProgressEta.textContent = "재연결 대기";
         showToast(
-          "펌웨어 업데이트가 완료되었습니다. 보드를 재부팅하고 있습니다.",
+          "펌웨어를 업데이트했습니다\n보드가 다시 켜지는 중입니다. 전원을 끄지 마세요.",
           "success",
           {key:"firmware-update-complete", duration:5200});
         setTimeout(()=>{
@@ -1052,7 +1052,7 @@
           el.firmwareUpdateStatus.classList.add("is-error");
         }
         showToast(
-          firmwareUpdateValidationError,
+          "펌웨어를 업데이트하지 못했습니다\n" + firmwareUpdateValidationError,
           "error",
           {key:"firmware-update-failed", duration:6500});
         updateFirmwareUpdateUi();

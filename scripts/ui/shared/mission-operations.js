@@ -59,8 +59,9 @@ function initMissionOperations(appScope){
   }
   all('[data-mission-end]',node=>scope.listen(node,'click',stop));
   scope.interval(()=>{
-    if(disposed)return;const next=packet();if(!next)return;
+    if(disposed)return;const next=packet();if(!next){setGyroLandingEstimate(null);return;}
     if(next.telemetry.receivedAt!==lastSample){lastSample=next.telemetry.receivedAt;recovery?.update(next);}
+    setGyroLandingEstimate(recovery?.snapshot());
     if(onlineEnabled&&publisher&&Date.now()-lastSent>=100){lastSent=Date.now();publisher.send(next);}
   },100);
   scope.listen(window,'pagehide',event=>{if(!event.persisted){disposed=true;scope.dispose();}else{publisher?.close();publisher=null;}});

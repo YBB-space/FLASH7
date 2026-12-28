@@ -40,10 +40,17 @@
         // Ignore splash preload errors and continue boot.
       }finally{
         if(preloadTimeout !== null) clearTimeout(preloadTimeout);
-        splash.classList.add("hide");
         app.classList.add("ready");
-        setTimeout(()=>{ try{ splash.remove(); }catch(e){} }, 350);
       }
+    }
+
+    async function finishSplashIntro(){
+      const splash = document.getElementById("splash");
+      if(!splash) return;
+      // Let initialization run behind the intro and reveal the finished home screen.
+      await window.__flashBoot?.introReady;
+      splash.classList.add("hide");
+      setTimeout(()=>splash.remove(), 350);
     }
 
     // =====================
@@ -661,12 +668,12 @@
         return true;
       }
       if(!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function"){
-        showToast("이 환경에서는 웹캠을 사용할 수 없습니다.", "warn");
+        showToast("카메라를 사용할 수 없습니다\n이 기기나 브라우저가 카메라를 지원하지 않습니다.", "warn");
         setWebcamStatus("웹캠 API를 사용할 수 없음", false);
         return false;
       }
       if(window.isSecureContext === false){
-        showToast("웹캠은 HTTPS, localhost, 앱 환경에서만 사용할 수 있습니다.", "warn");
+        showToast("이 주소에서는 카메라를 사용할 수 없습니다\nHTTPS 주소나 앱으로 접속하세요.", "warn");
         setWebcamStatus("보안 컨텍스트 필요", false);
         return false;
       }
@@ -701,7 +708,7 @@
         selectedWebcamDeviceId = String((activeSettings && activeSettings.deviceId) || requestedDeviceId || "");
         setWebcamStatus("웹캠 연결됨", true);
         refreshWebcamDeviceOptions();
-        showToast("웹캠이 켜졌습니다.", "success");
+        showToast("카메라를 켰습니다", "success");
         return true;
       }catch(err){
         if(requestGeneration !== webcamRequestGeneration) return false;
@@ -709,7 +716,7 @@
         const name = err && err.name ? String(err.name) : "";
         const denied = name === "NotAllowedError" || name === "SecurityError";
         setWebcamStatus(denied ? t("cameraPermissionTitle") : "웹캠 연결 실패", false, denied ? "permission" : "error");
-        showToast(denied ? "카메라 권한이 필요합니다." : "웹캠을 열 수 없습니다.", "warn");
+        showToast(denied ? "카메라 권한이 없습니다\n브라우저 설정에서 카메라 사용을 허용하세요." : "카메라를 켜지 못했습니다\n다른 프로그램이 카메라를 쓰고 있는지 확인하세요.", "warn");
         return false;
       }
     }
@@ -1338,7 +1345,6 @@
 
     function setCameraStageSeparating(active){
       if(el.cameraHudAttitudeGroup) el.cameraHudAttitudeGroup.classList.toggle("is-stage-separating", !!active);
-      if(el.cameraHudFlightGauges) el.cameraHudFlightGauges.classList.toggle("is-stage-separating", !!active);
     }
 
     function getMissionAlarmEvents(data){
@@ -1512,7 +1518,7 @@
         return;
       }
       if(cameraStageSeparationTriggerAt > Date.now() || cameraStageSeparationManualAt > 0){
-        showToast("단 분리 카운트다운 진행 중", "info", {key:"camera-stage-separation-preview"});
+        showToast("이미 단 분리 미리보기가 진행 중입니다", "info", {key:"camera-stage-separation-preview"});
         return;
       }
       if(cameraStageSeparationCountdownTimer){
@@ -1521,7 +1527,7 @@
       }
       cameraStageSeparationCountdownUntil = Date.now() + 10000;
       cameraStageSeparationTriggerAt = cameraStageSeparationCountdownUntil + 5000;
-      showToast("단 분리 테스트 T-10 시작", "info", {key:"camera-stage-separation-preview"});
+      showToast("10초 뒤 단 분리를 미리 보여줍니다\n실제 기체는 움직이지 않습니다.", "info", {key:"camera-stage-separation-preview"});
 
       const tick = ()=>{
         if(!document.body.classList.contains("camera-view-active")){
@@ -1536,7 +1542,7 @@
           cameraStageSeparationTriggerAt = 0;
           cameraStageSeparationCountdownTimer = 0;
           triggerCameraStageSeparationPreview();
-          showToast("단 분리 프리뷰", "info", {key:"camera-stage-separation-preview"});
+          showToast("단 분리 미리보기입니다", "info", {key:"camera-stage-separation-preview"});
           return;
         }
         if(remainMs > 0){
@@ -1544,15 +1550,11 @@
           const instrumentsReady = remainMs <= 3000;
           if(el.cameraHudTimerTag) el.cameraHudTimerTag.textContent = "T-";
           if(el.cameraHudCountdown) el.cameraHudCountdown.textContent = "00:" + String(remainSec).padStart(2, "0");
-          if(el.cameraSequenceDock) el.cameraSequenceDock.classList.remove("is-tplus");
-          if(el.cameraHudFlightGauges) el.cameraHudFlightGauges.classList.toggle("hidden", !instrumentsReady);
           if(el.cameraHudAttitudeGroup) el.cameraHudAttitudeGroup.classList.toggle("hidden", !instrumentsReady);
         }else{
           const elapsedSec = Math.min(5, Math.floor((now - cameraStageSeparationCountdownUntil) / 1000));
           if(el.cameraHudTimerTag) el.cameraHudTimerTag.textContent = "T+";
           if(el.cameraHudCountdown) el.cameraHudCountdown.textContent = "00:" + String(elapsedSec).padStart(2, "0");
-          if(el.cameraSequenceDock) el.cameraSequenceDock.classList.add("is-tplus");
-          if(el.cameraHudFlightGauges) el.cameraHudFlightGauges.classList.remove("hidden");
           if(el.cameraHudAttitudeGroup) el.cameraHudAttitudeGroup.classList.remove("hidden");
         }
         cameraStageSeparationCountdownTimer = setTimeout(tick, 100);
@@ -1568,6 +1570,18 @@
       cameraEventStateUntil = Date.now() + 2200;
     }
 
+    const CAMERA_STATUS_STATE_KEYS = Object.freeze({
+      "PRE FLIGHT":"statusBarPreFlight", STANDBY:"statusBarStandby", READY:"statusBarStandby",
+      COUNTDOWN:"statusBarCountdown", "POWERED FLIGHT":"statusBarPowered", COASTING:"statusBarCoasting",
+      DESCENT:"statusBarDescent", LANDED:"statusBarLanded", "SEQUENCE END":"statusBarSequenceEnd",
+      IGNITION:"statusBarIgnition", "NOT ARMED":"statusBarNoIgniter", LOCKOUT:"statusBarLockout",
+      PARACHUTE:"statusBarParachute", DISCONNECTED:"statusBarOffline"
+    });
+    function cameraStatusStateText(value){
+      const text = String(value || "--").replace(/_/g, " ").trim().toUpperCase();
+      return CAMERA_STATUS_STATE_KEYS[text] ? t(CAMERA_STATUS_STATE_KEYS[text]) : text;
+    }
+
     function syncCameraStageSystemStatus(stageId, fallbackData, fallbackConnected, fallbackStateText, fallbackStateTone){
       const id = Number(stageId) === 2 ? 2 : 1;
       const stageState = stageTelemetryModeActive ? stageTelemetryStore[id] : null;
@@ -1578,23 +1592,9 @@
       const connected = available
         ? !!stageState.connected
         : (!stageTelemetryModeActive ? !!fallbackConnected : false);
-      const statusNode = el.cameraStageStatus;
-      const linkNode = el.cameraStageLink;
-      const stateNode = el.cameraStageState;
-      if(el.cameraStageName) el.cameraStageName.textContent = "STAGE " + id;
-      if(statusNode){
-        statusNode.dataset.stage = String(id);
-        statusNode.classList.toggle("is-online", connected);
-      }
-      if(linkNode) linkNode.textContent = connected ? "ONLINE" : (data ? "STALE" : "OFFLINE");
       const stageStateText = data
         ? String(data.stateText || data.flight_state_text || data.flightStateText || stageTelemetryPhaseLabel(data) || "--")
         : (!stageTelemetryModeActive ? (fallbackStateText || "--") : "--");
-      if(stateNode){
-        stateNode.textContent = stageStateText.replace(/_/g, " ").toUpperCase();
-        stateNode.classList.toggle("is-warn", (fallbackStateTone === "warn") || (!connected && !!data));
-        stateNode.classList.toggle("is-bad", (fallbackStateTone === "bad") || !data);
-      }
 
       const armRaw = data && (data.swOn ?? data.s ?? data.sw);
       const armText = armRaw == null ? "--" : (Number(armRaw) ? "ON" : "OFF");
@@ -1635,14 +1635,51 @@
         }
       }
 
-      const setValue = (suffix, value)=>{
+      let batteryV = Number(data && (data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv ?? NaN));
+      let batteryPct = Number(data && (data.bp ?? data.batt_pct ?? data.battery_pct ?? NaN));
+      if(!stageTelemetryModeActive && connected){
+        if(!isFinite(batteryV) && lastBatteryV != null) batteryV = Number(lastBatteryV);
+        if(!isFinite(batteryPct) && lastBatteryPct != null) batteryPct = Number(lastBatteryPct);
+      }
+      const hasVolts = !!data && isFinite(batteryV) && batteryV > 0;
+      const hasPct = !!data && isFinite(batteryPct);
+      const pct = hasPct ? Math.round(Math.max(0, Math.min(100, batteryPct))) : 0;
+      const tempC = data && tempOk && isFinite(tempRaw) ? tempRaw : NaN;
+      const hasRate = connected && isFinite(linkRate);
+
+      const setValue = (suffix, value, tone = "")=>{
         const node = el["cameraStage" + suffix];
-        if(node) node.textContent = value;
+        if(!node) return;
+        if(node.textContent !== value) node.textContent = value;
+        const item = node.closest(".camera-status-item");
+        if(item && item.dataset.tone !== tone) item.dataset.tone = tone;
       };
-      setValue("Arm", armText);
-      setValue("Storage", isFinite(storagePercent) ? storagePercent.toFixed(1) + "%" : "--");
-      setValue("Temp", data && tempOk && isFinite(tempRaw) ? tempRaw.toFixed(1) + "°C" : "--");
-      setValue("Rate", connected && isFinite(linkRate) ? String(Math.max(0, Math.round(linkRate))) : "--");
+      const linkTone = connected ? "" : (data ? "warn" : "bad");
+      setValue("Link", t(connected ? "statusBarReceiving" : (data ? "statusBarStale" : "statusBarNoSignal")), linkTone);
+      setValue("Rate", hasRate ? Math.max(0, Math.round(linkRate)) + " Hz" : "-- Hz", linkTone);
+      const batteryTone = hasPct ? (pct < 20 ? "bad" : (pct < 40 ? "warn" : "")) : "";
+      setValue("BatteryPct", hasPct ? pct + "%" : "--%", batteryTone);
+      setValue("Battery", hasVolts ? batteryV.toFixed(2) + " V" : "-- V", batteryTone);
+      if(el.cameraStageBatteryFill) el.cameraStageBatteryFill.setAttribute("width", (13 * pct / 100).toFixed(1));
+      setValue("Arm", armText, armText === "ON" ? "warn" : "");
+      setValue("State", cameraStatusStateText(stageStateText), !data || fallbackStateTone === "bad" ? "bad" : (fallbackStateTone === "warn" || !connected ? "warn" : ""));
+      setValue("Temp", isFinite(tempC) ? tempC.toFixed(1) + "°C" : "--", tempC >= 75 ? "bad" : (tempC >= 60 ? "warn" : ""));
+      const known = value=>value == null ? null : !!Number(value);
+      const rssi = Number(data && (data.stage_rssi_dbm ?? data.fl_rssi_dbm ?? NaN));
+      const loss = Number(data && (data.stage_loss_permille ?? data.fl_loss_permille ?? NaN));
+      recordStatusTrend({
+        stage:id, connected:!!connected, rate:hasRate ? linkRate : NaN, volts:hasVolts ? batteryV : NaN,
+        pct:hasPct ? Math.max(0, Math.min(100, batteryPct)) : NaN, temp:tempC, storage:storagePercent,
+        arm:armRaw == null ? NaN : (Number(armRaw) ? 1 : 0), storageInfo,
+        flags:{
+          route:!connected ? "" : simEnabled ? "시뮬레이션" : stageTelemetryModeActive ? "A.I LINK" : serialConnected ? "USB" : (wsConnected || connOk) ? "Wi-Fi" : "",
+          rssi:rssi > -126 && rssi < 0 ? rssi : NaN, loss:loss >= 0 ? loss / 10 : NaN,
+          igniter:known(data && (data.ic ?? data.icOn)),
+          safety:data ? known(data.sm ?? (stageTelemetryModeActive ? null : safetyModeEnabled)) : null,
+          lockout:data ? known(data.lko ?? data.lockout ?? data.rf ?? (stageTelemetryModeActive ? null : lockoutLatched)) : null
+        }
+      });
+      setValue("Storage", isFinite(storagePercent) ? storagePercent.toFixed(1) + "%" : "--", storagePercent >= 90 ? "warn" : "");
     }
 
     function syncCameraSystemStatusBar(data, linkOk, stateText, stateTone){
@@ -1674,13 +1711,6 @@
         ? !!(connOk || wsConnected || serialConnected)
         : !!data.connected;
       syncCameraSystemStatusBar(data, linkOk, cleanStateText, statusTone);
-      const cameraMissionName = (
-        (el.missionName && el.missionName.value) ||
-        selectedMotorName ||
-        DEFAULT_MISSION_NAME ||
-        "SEQUENCE"
-      ).trim() || "SEQUENCE";
-      setText(el.cameraSequenceMissionName, cameraMissionName);
       
       setText(null, cleanStateText);
       setText(null, cleanStateText);
@@ -1730,12 +1760,8 @@
         testTminusInstrumentsReady || sequenceTplusActive || manualSeparationActive;
       setText(el.cameraHudTimerTag, separationCountdownActive ? "T-" : (sequenceTplusActive ? "T+" : (countdownMatch ? countdownMatch[1] : "T-")));
       setText(el.cameraHudCountdown, separationCountdownActive ? separationCountdownText : (separationTestTplusActive ? separationTplusText : compactCountdown));
-      if(el.cameraSequenceDock) el.cameraSequenceDock.classList.toggle("is-tplus", sequenceTplusActive);
       if(el.cameraHudAttitudeGroup){
         el.cameraHudAttitudeGroup.classList.toggle("hidden", !flightInstrumentsVisible);
-      }
-      if(el.cameraHudFlightGauges){
-        el.cameraHudFlightGauges.classList.toggle("hidden", !flightInstrumentsVisible);
       }
       const stage1Telemetry = data.stage1Telemetry || data;
       const altitudeValue = Number(stage1Telemetry.altitudeM);
@@ -1952,6 +1978,7 @@
       if(el.missionProfileSelect) el.missionProfileSelect.value = selectedMission;
       const welcomeMissionName = document.getElementById("welcomeMissionName");
       if(welcomeMissionName) welcomeMissionName.textContent = BUILTIN_MISSION_PROFILES[selectedMission].name;
+      if(welcomeSimulationMode) syncWelcomePrimaryAction();
       syncAraeaSimulationAction();
       if(el.pioneerMissionSettings) el.pioneerMissionSettings.hidden = selectedMission !== "pioneer_i";
       if(el.remeetMissionSettings) el.remeetMissionSettings.hidden = selectedMission !== "remeet";
@@ -2191,11 +2218,14 @@
         node.setAttribute("aria-hidden", "true");
       }
       if(visible){
-        if(!mountWelcomeConnectionSurface(node)) mountControlCenterSurface(node);
+        const docked = mountWelcomeConnectionSurface(node) || mountControlCenterSurface(node);
+        setSideModal(node, !docked);
       }else{
         releaseControlCenterSurface(node);
         releaseWelcomeConnectionSurface(node);
+        setSideModal(node, false);
       }
+      placeNotificationRail();
     }
     function isDesktopWelcomeLayout(){
       return !isMobileLayout();
@@ -2243,6 +2273,15 @@
     }
     function syncWelcomePrimaryAction(busyLabel){
       if(!el.welcomeBoardSearchBtn || !el.welcomeBoardSearchLabel) return;
+      if(welcomeSimulationMode){
+        el.welcomeBoardSearchBtn.classList.toggle("is-ready",true);
+        el.welcomeBoardSearchBtn.setAttribute("data-welcome-action","simulation");
+        el.welcomeBoardSearchLabel.textContent="시작하기";
+        const mission=BUILTIN_MISSION_PROFILES[normalizeSelectedMission(uiSettings?.selectedMission)];
+        const device=welcomeSimulationMode==="daq"?"DAQ":"FC";
+        if(el.welcomeConnectDescription) el.welcomeConnectDescription.textContent=mission.name+" "+device+" (시뮬)에 연결되었습니다.";
+        return;
+      }
       const ready = isWelcomeConnectionReady();
       const fcReady = ready && isWelcomeAvionicsConnected();
       el.welcomeBoardSearchBtn.classList.toggle("is-ready", ready);
@@ -2270,13 +2309,13 @@
     }
     function setWelcomeConnectStatus(stage, text){
       if(!el.welcomeConnectScreen) return;
-      const mode = String(stage || "idle");
+      const mode = welcomeSimulationMode ? "connected" : String(stage || "idle");
       el.welcomeConnectScreen.classList.toggle("is-connecting", mode === "connecting" || mode === "searching");
       el.welcomeConnectScreen.classList.toggle("is-connected", mode === "connected");
       const state = el.welcomeConnectScreen.querySelector("[data-welcome-state]");
-      if(state) state.textContent = mode === "connected" ? "ONLINE" : mode === "connecting" || mode === "searching" ? "SEARCHING" : "STANDBY";
+      if(state) state.textContent = welcomeSimulationMode ? "SIMULATION" : mode === "connected" ? "ONLINE" : mode === "connecting" || mode === "searching" ? "SEARCHING" : "STANDBY";
       if(el.welcomeConnectStatus){
-        el.welcomeConnectStatus.textContent = text || (
+        el.welcomeConnectStatus.textContent = welcomeSimulationMode ? "연결 완료" : text || (
           mode === "connected" ? "연결 완료" :
           mode === "connecting" ? "연결 확인중" :
           "지상국 연결 대기"
@@ -2292,6 +2331,8 @@
         el.welcomeConnectScreen.setAttribute("aria-hidden", "false");
         document.body.classList.add("welcome-connect-active");
       }else{
+        if(welcomeSimulationMode) setWelcomeSimulationMode(null);
+        setWelcomeSimulationChoicesVisible(false,false);
         if(el.welcomeConnectScreen.dataset.welcomeView!=="flight" || welcomeMissionSettingsState || welcomeReplayPickerState) setWelcomeStartView("flight");
         for(const node of welcomeConnectionSurfaces.keys()) releaseWelcomeConnectionSurface(node);
         el.welcomeConnectScreen.classList.add("hidden");
@@ -2306,6 +2347,11 @@
       if(simEnabled || replayUiActive || replaySourceActive){
         setWelcomeConnectVisible(false);
         if(isMobileLayout()) hideDisconnectOverlay();
+        return;
+      }
+      if(welcomeSimulationMode){
+        setWelcomeConnectVisible(true);
+        setWelcomeConnectStatus("connected","연결 완료");
         return;
       }
       if(isMobileLayout()){
@@ -2349,6 +2395,9 @@
       welcomeBoardSearchBusy = !!busy;
       const missionButton=document.getElementById("welcomeMissionBtn");
       if(missionButton) missionButton.disabled=welcomeBoardSearchBusy;
+      const simulationButton=document.getElementById("welcomeSimConnectBtn");
+      if(simulationButton) simulationButton.disabled=welcomeBoardSearchBusy;
+      if(welcomeBoardSearchBusy) setWelcomeSimulationChoicesVisible(false,false);
       if(el.welcomeBoardSearchBtn){
         el.welcomeBoardSearchBtn.disabled = welcomeBoardSearchBusy;
         el.welcomeBoardSearchBtn.setAttribute("aria-busy", welcomeBoardSearchBusy ? "true" : "false");
@@ -2367,10 +2416,14 @@
       requestAnimationFrame(()=>{
         try{ window.dispatchEvent(new Event("resize")); }catch(_e){}
       });
-      showToast("FLASH7 시작", "success", {key:"welcome-enter"});
+      showToast("FLASH7을 시작했습니다", "success", {key:"welcome-enter"});
       return true;
     }
     async function handleWelcomePrimaryAction(){
+      if(welcomeSimulationMode){
+        enterWelcomeSimulationWithPreview(welcomeSimulationMode);
+        return;
+      }
       if(isWelcomeConnectionReady()){
         if(isWelcomeAvionicsConnected()) enterWelcomeDashboard();
         else openWelcomeFcGuide();
@@ -2396,7 +2449,7 @@
           markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", connectedBoardRoleLabel() + " 연결 완료");
           syncWelcomeConnectScreen(true);
-          showToast("FLASH7 보드 연결 감지됨", "success", {key:"welcome-board-search"});
+          showToast("보드를 찾았습니다", "success", {key:"welcome-board-search"});
           return;
         }
         await setConnectTransportMode("wifi", {toast:false});
@@ -2407,7 +2460,7 @@
             markWelcomeConnectionReady();
             setWelcomeConnectStatus("connected", "Wi-Fi 연결 완료");
             syncWelcomeConnectScreen(true);
-            showToast("Wi-Fi 연결 감지됨", "success", {key:"welcome-board-search"});
+            showToast("Wi-Fi로 보드를 찾았습니다", "success", {key:"welcome-board-search"});
             return;
           }
         }catch(e){
@@ -2421,7 +2474,7 @@
         if(!grantedPorts.length){
           openSerialConnectWizard({requireGround:false});
           setWelcomeConnectStatus("idle", "USB 보드를 선택하세요");
-          showToast("USB 보드를 선택한 뒤 연결을 눌러주세요.", "notice", {key:"welcome-usb-permission"});
+          showToast("연결할 보드를 고르세요\n목록에서 보드를 선택하고 연결을 누르세요.", "notice", {key:"welcome-usb-permission"});
           return;
         }
         for(const port of grantedPorts){
@@ -2440,12 +2493,12 @@
           markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", "USB 연결 완료");
           syncWelcomeConnectScreen(true);
-          showToast("USB 시리얼 연결 완료", "success", {key:"welcome-board-search"});
+          showToast("USB로 보드와 연결됐습니다", "success", {key:"welcome-board-search"});
           return;
         }
         openSerialConnectWizard({requireGround:false});
         setWelcomeConnectStatus("idle", "보드를 찾지 못했습니다");
-        showToast("허용된 USB 장치에서 FLASH7 보드를 찾지 못했습니다. 보드를 직접 선택하세요.", "error", {key:"welcome-board-search"});
+        showToast("보드를 찾지 못했습니다\nUSB 케이블을 확인하고 보드를 직접 고르세요.", "error", {key:"welcome-board-search"});
       }finally{
         setWelcomeBoardSearchBusy(false);
       }
@@ -2466,12 +2519,13 @@
         resetDaqMockState();
         appendDaqMockLog("DAQ console selected · P&ID mock online", "INFO");
       }
-      showToast(next === "daq" ? "DAQ 시뮬레이션으로 전환했습니다." : "FLIGHT 시뮬레이션으로 전환했습니다.", "info", {key:"simulation-display-mode"});
+      showToast(next === "daq" ? "DAQ 시뮬레이션으로 바꿨습니다" : "비행 시뮬레이션으로 바꿨습니다", "info", {key:"simulation-display-mode"});
     }
     function startWelcomeSimulation(mode){
       const requested = String(mode || (getDisplayOperationModeValue() === "daq" ? "daq" : "flight")).toLowerCase();
       if(requested !== "flight" && requested !== "daq") return;
-      setWelcomeSimulationChoicesVisible(false);
+      setWelcomeSimulationMode(null);
+      setWelcomeStartView("flight");
       welcomeConnectAttempted = true;
       markWelcomeConnectionReady();
       if(uiSettings){
@@ -2489,14 +2543,9 @@
         window.__flashSetActiveView("Dashboard");
       }
       if(requested === "daq"){
-        const toastContainer = document.getElementById("toastContainer");
-        if(toastContainer){
-          Array.from(toastContainer.children).forEach((toast)=>{
-            if(!toast.dataset || toast.dataset.sticky !== "1") dismissToast(toast);
-          });
-        }
+        dismissTransientNotices();
       }else{
-        showToast("FLIGHT 시뮬레이션이 시작되었습니다.", "info", {key:"sim-toggle"});
+        showToast("비행 시뮬레이션을 시작했습니다\n화면의 값은 실제 기체 데이터가 아닙니다.", "info", {key:"sim-toggle"});
       }
     }
     function startWelcomeReplay(){
@@ -3262,7 +3311,7 @@
       const ok = await probeWifiBoardReachable();
       if(ok){
         setWifiConnectWizardStage("success");
-        showToast(t("connectWifiSuccessText"), "success", {key:"wifi-connect-success"});
+        showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
         if(welcomeConnectAttempted){
           markWelcomeConnectionReady();
           syncWelcomeConnectScreen(true);
@@ -3425,13 +3474,13 @@
       if(simEnabled){
         setSimEnabled(false);
         syncMobileBoardHeader();
-        showToast("시뮬레이션 연결 해제", "info", {key:"mobile-disconnect"});
+        showToast("시뮬레이션을 껐습니다", "info", {key:"mobile-disconnect"});
         return;
       }
       if(serialConnected || serialEnabled){
         await serialDisconnect({silent:true});
         syncMobileBoardHeader();
-        showToast("시리얼 연결 해제", "info", {key:"mobile-disconnect"});
+        showToast("USB 연결을 끊었습니다", "info", {key:"mobile-disconnect"});
         return;
       }
       if(wsRetryTimer){
@@ -3445,7 +3494,7 @@
       updateConnectionUI(false);
       
       syncMobileBoardHeader();
-      showToast("연결 해제", "info", {key:"mobile-disconnect"});
+      showToast("보드 연결을 끊었습니다", "info", {key:"mobile-disconnect"});
     }
     async function startConnectMethod(mode){
       welcomeDiscoveryEpoch++;
@@ -3464,7 +3513,7 @@
       await startSerialConnectFromWizard();
     }
     async function runAutoWifiConnect(reason){
-      if(simEnabled || replayUiActive || replaySourceActive) return;
+      if(simEnabled || replayUiActive || replaySourceActive || welcomeSimulationMode) return;
       // The discovery loop belongs to the welcome screen only. Once the
       // operator enters the dashboard, each transport's own reconnect logic
       // must retain ownership instead of an 1.8 s loop switching Wi-Fi/USB.
@@ -3476,7 +3525,7 @@
       const epoch = welcomeDiscoveryEpoch;
       const isCurrent = ()=>epoch === welcomeDiscoveryEpoch &&
         !welcomeDashboardEntered && !welcomeBoardSearchBusy &&
-        !simEnabled && !replayUiActive && !replaySourceActive;
+        !simEnabled && !replayUiActive && !replaySourceActive && !welcomeSimulationMode;
       autoWifiConnectBusy = true;
       try{
         if(serialEnabled){
@@ -3590,8 +3639,8 @@
         ? pending.previous
         : pending.lastObserved;
       applyBoardControlUiValue(kind, fallback);
-      const label = kind === "safety" ? "안전 모드" : "ARM";
-      showToast(label + " 적용 실패: " + (reason || "보드 응답 시간 초과"), "error", {
+      const label = kind === "safety" ? "안전 모드" : "ARM 잠금";
+      showToast(label + " 설정을 바꾸지 못했습니다\n" + noticeReason(reason), "error", {
         key:"board-control-" + kind,
         duration:4200
       });
@@ -3604,8 +3653,8 @@
       const enabled = !!value;
       pending.lastObserved = enabled;
       applyBoardControlUiValue(kind, enabled);
-      const label = kind === "safety" ? "안전 모드" : "ARM ON LOCK";
-      showToast(label + (enabled ? " 켜짐" : " 꺼짐"), enabled ? "info" : "warn", {
+      const label = kind === "safety" ? "안전 모드를" : "ARM 잠금을";
+      showToast(label + (enabled ? " 켰습니다" : " 껐습니다"), enabled ? "info" : "warn", {
         key:"board-control-" + kind,
         duration:2200
       });
@@ -3697,6 +3746,8 @@
       if(!simEnabled) stopCountdownAudio();
       document.documentElement.classList.toggle("sim-active", simEnabled);
       resetParachuteDeployState();
+      // Never leave the simulated launch site on the map as if it were a real fix.
+      resetStatusMapToHome();
       if(simEnabled){
         setCameraSimSource(true);
         resetSimState();
@@ -3753,10 +3804,12 @@
         const remain = Math.max(0, total - (now - simState.countdownStartMs));
         simState.cdMs = remain;
         if(remain <= 0){
+          // T-0 is where the countdown really ended, however late this tick runs.
+          const liftoffMs = Math.min(now, simState.countdownStartMs + total);
           simState.st = 2;
-          simState.ignStartMs = now;
+          simState.ignStartMs = liftoffMs;
           if(simState.flightStartMs == null){
-            simState.flightStartMs = now;
+            simState.flightStartMs = liftoffMs;
             simState.physicsLastMs = 0;
             resetGyroPathTracking();
           }
@@ -3780,9 +3833,9 @@
       }
 
       const tSec = now / 1000;
-      const baseLat = STATUS_MAP_DEFAULT.lat;
-      const baseLon = STATUS_MAP_DEFAULT.lon;
-      const baseAlt = 55;
+      const baseLat = SIM_LAUNCH_SITE.lat;
+      const baseLon = SIM_LAUNCH_SITE.lon;
+      const baseAlt = SIM_LAUNCH_SITE.altM;
       const metersPerLon = 111320 * Math.cos(baseLat * DEG_TO_RAD);
       const burnSec = parachuteMode
         ? 0
@@ -3791,7 +3844,7 @@
       let hasFlight = (simState.flightStartMs != null);
       const padHeadingDeg = 34;
       const padPitchDeg = araeaFlight ? GYRO_LAUNCH_RAIL.pitchDeg : 88.6;
-      const mainDeployAltM = 120;
+      const mainDeployAltM = araeaFlight ? 500 : 120;
       const simTargetApogeeM = 500;
       const coastGravityMps2 = 9.7;
       const burnSecSq = Math.max(0.6, burnSec * burnSec);
@@ -3824,7 +3877,7 @@
 
       if(hasFlight){
         if(simState.physicsLastMs <= 0){
-          simState.physicsLastMs = now;
+          simState.physicsLastMs = Math.min(now, simState.flightStartMs);
           simState.posE = 0;
           simState.posN = 0;
           simState.altM = parachuteMode ? parachuteDropAltM : Math.max(0, simState.altM || 0);
@@ -3837,6 +3890,7 @@
           simState.apogeeMs = parachuteMode ? now : null;
           simState.drogueDeployed = !!parachuteMode;
           simState.mainDeployed = !!parachuteMode;
+          simState.drogueDeployedMs = simState.mainDeployedMs = parachuteMode ? now : null;
           simState.landed = false;
           simState.landedMs = null;
           simState.gpsNextMs = 0;
@@ -3857,8 +3911,10 @@
         }
         const prevPhysicsMs = simState.physicsLastMs || now;
         const rawDtSec = (now - prevPhysicsMs) / 1000;
-        const dtSec = clampLocal(isFinite(rawDtSec) ? rawDtSec : 0.02, 0.005, 0.12);
-        const steps = clampLocal(Math.ceil(dtSec / 0.02), 1, 6);
+        // Browsers slow the timers of a background tab to one tick per second or per minute. Integrate the whole
+        // gap in the same 20 ms steps, or the vehicle would hang in the air while T+ keeps counting.
+        const dtSec = clampLocal(isFinite(rawDtSec) ? rawDtSec : 0.02, 0.005, 600);
+        const steps = Math.max(1, Math.ceil(dtSec / 0.02));
         const stepDt = dtSec / steps;
         const rollStart = simState.rollDeg;
         const pitchStart = simState.pitchDeg;
@@ -3875,9 +3931,11 @@
           }
           if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= 900){
             simState.drogueDeployed = true;
+            simState.drogueDeployedMs = stepMs;
           }
           if(simState.drogueDeployed && !simState.mainDeployed && simState.altM <= mainDeployAltM){
             simState.mainDeployed = true;
+            simState.mainDeployedMs = stepMs;
           }
 
           const headingTarget = padHeadingDeg;
@@ -4045,6 +4103,11 @@
             simState.rollDeg = normalizeAngleDeg(simState.rollDeg + (rollRateDps * stepDt));
           }
           if(araeaFlight)constrainAraeaLaunchRail(simState,stepMs,stepDt,previousAltitude,previousVerticalVelocity);
+          const track = simState.groundTrack;
+          if(!track.length || stepMs - track[track.length - 1].ms >= 40){
+            track.push({ms:stepMs, east:simState.posE, north:simState.posN});
+            if(track.length > 12000) track.shift();
+          }
         }
         simState.physicsLastMs = now;
 
@@ -4183,7 +4246,7 @@
         if(!simState.stageSeparationAnnounced){
           simState.stageSeparationAnnounced = true;
           latchCameraEventState("단분리 · T+2.0 S");
-          showToast("T+2.0초 단분리", "info", {key:"sim-stage-separation"});
+          showToast("단이 분리됐습니다\n시뮬레이션 이륙 2초 후입니다.", "info", {key:"sim-stage-separation"});
         }
       }else if(!cameraStageSeparationManualAt){
         cameraStageSeparationProgress = 0;

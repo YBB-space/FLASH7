@@ -560,13 +560,13 @@
     function pauseSequenceFromMobileCard(){
       if(lockoutLatched) return;
       if(currentSt === 2 || currentSt === 3 || localTplusActive){
-        showToast("T+ 진행 중에는 일시중지 대신 중단만 가능합니다.", "notice");
+        showToast("이륙 후에는 일시정지할 수 없습니다\n멈추려면 중단을 누르세요.", "notice");
         return;
       }
       const cdMs = Math.max(3000, Math.min(60000, ((uiSettings ? uiSettings.countdownSec : 10) * 1000)));
       userWaitingLocal = true;
       sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
-      showToast("시퀀스 일시중지 요청 전송됨", "info", {key:"mobile-sequence-pause"});
+      showToast("보드에 일시정지를 요청했습니다", "info", {key:"mobile-sequence-pause"});
     }
 
     function stopSequenceFromMobileCard(){
@@ -581,5 +581,5 @@
         hideConfirm();
         return;
       }
-      showToast("진행 중인 시퀀스 없음", "notice", {key:"mobile-sequence-stop-idle"});
+      showToast("진행 중인 시퀀스가 없습니다", "notice", {key:"mobile-sequence-stop-idle"});
     }

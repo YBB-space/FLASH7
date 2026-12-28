@@ -9,7 +9,24 @@
              lon >= STATUS_MAP_KR_BOUNDS.west &&
              lon <= STATUS_MAP_KR_BOUNDS.east;
     }
-    function clampStatusMapToKorea(lat, lon){
+    function getStatusMapRegion(lat, lon){
+      return STATUS_MAP_REGIONS.find(area=>lat >= area.south && lat <= area.north && lon >= area.west && lon <= area.east) || STATUS_MAP_KR_BOUNDS;
+    }
+    function getStatusMapRegionBounds(){
+      const area = getStatusMapRegion(statusMapState.lat, statusMapState.lon);
+      return [[area.south, area.west], [area.north, area.east]];
+    }
+    // Where the map rests without a live fix: the simulated launch site, or home.
+    function getStatusMapHome(){
+      return isSimulatedLaunchSite() ? SIM_LAUNCH_SITE : STATUS_MAP_DEFAULT;
+    }
+    function resetStatusMapToHome(){
+      const home = getStatusMapHome();
+      statusMapState.hasLiveFix = false;
+      statusMapSetMarker(home.lat, home.lon, {recenter:true, zoom:home.zoom});
+    }
+    function clampStatusMapPosition(lat, lon){
+      if(getStatusMapRegion(lat, lon) !== STATUS_MAP_KR_BOUNDS) return {lat, lon};
       return {
         lat: Math.max(STATUS_MAP_KR_BOUNDS.south, Math.min(STATUS_MAP_KR_BOUNDS.north, lat)),
         lon: Math.max(STATUS_MAP_KR_BOUNDS.west, Math.min(STATUS_MAP_KR_BOUNDS.east, lon))
@@ -22,13 +39,14 @@
       }
     }
     function getStatusMapOfflineMarkerPosition(){
-      const lonRange = STATUS_MAP_KR_BOUNDS.east - STATUS_MAP_KR_BOUNDS.west;
-      const latRange = STATUS_MAP_KR_BOUNDS.north - STATUS_MAP_KR_BOUNDS.south;
+      const area = getStatusMapRegion(statusMapState.lat, statusMapState.lon);
+      const lonRange = area.east - area.west;
+      const latRange = area.north - area.south;
       if(!(lonRange > 0) || !(latRange > 0)){
         return {left: 50, top: 50};
       }
-      const lonNorm = (statusMapState.lon - STATUS_MAP_KR_BOUNDS.west) / lonRange;
-      const latNorm = (STATUS_MAP_KR_BOUNDS.north - statusMapState.lat) / latRange;
+      const lonNorm = (statusMapState.lon - area.west) / lonRange;
+      const latNorm = (area.north - statusMapState.lat) / latRange;
       return {
         left: Math.max(8, Math.min(92, lonNorm * 100)),
         top: Math.max(8, Math.min(92, latNorm * 100))
@@ -64,6 +82,8 @@
       if(!layer) return;
       const marker = layer.querySelector(".status-map-offline-marker");
       if(!marker) return;
+      const inKorea = getStatusMapRegion(statusMapState.lat, statusMapState.lon) === STATUS_MAP_KR_BOUNDS;
+      layer.querySelectorAll(".status-map-offline-kr,.status-map-offline-jeju").forEach(shape=>{ shape.hidden = !inKorea; });
       const pos = getStatusMapOfflineMarkerPosition();
       marker.style.left = pos.left.toFixed(2) + "%";
       marker.style.top = pos.top.toFixed(2) + "%";
@@ -110,7 +130,7 @@
       if(idx < 0 || idx >= STATUS_MAP_TILE_SOURCES.length) return null;
       return STATUS_MAP_TILE_SOURCES[idx];
     }
-    function attachStatusMapTileLayer(map, koreaBounds, sourceIndex){
+    function attachStatusMapTileLayer(map, sourceIndex){
       if(!map || typeof window.L === "undefined") return false;
       const source = getStatusMapTileSource(sourceIndex);
       if(!source) return false;
@@ -133,7 +153,7 @@
       statusMapState.tileCycleErrorCount = 0;
       statusMapState.tileSourceIndex = sourceIndex;
       const layerOptions = {
-        bounds: koreaBounds,
+        bounds: window.L.latLngBounds(getStatusMapRegionBounds()),
         noWrap: true,
         minZoom: 6,
         maxZoom: 19,
@@ -151,7 +171,7 @@
         const nextSource = getStatusMapTileSource(nextIndex);
         if(!nextSource) return false;
         console.warn("[MAP] tile source fallback -> " + nextSource.id);
-        return attachStatusMapTileLayer(map, koreaBounds, nextIndex);
+        return attachStatusMapTileLayer(map, nextIndex);
       };
       tileLayer.on("loading", ()=>{
         statusMapState.tileCycleLoadCount = 0;
@@ -494,8 +514,7 @@
       if(el.statusMapRecenterBtn){
         el.statusMapRecenterBtn.addEventListener("click",(ev)=>{
           ev.preventDefault();
-          statusMapState.hasLiveFix = false;
-          statusMapSetMarker(STATUS_MAP_DEFAULT.lat, STATUS_MAP_DEFAULT.lon, {recenter:true, zoom:STATUS_MAP_DEFAULT.zoom});
+          resetStatusMapToHome();
         });
       }
       if(el.statusMapCopyBtn){
@@ -800,7 +819,7 @@
       lastConfirmedOperationMode = null;
       markOperationModeConfirmPending(next);
       applySettingsToUI();
-      showToast("보드 모드 적용 중: " + getOperationModeToastLabel(next), "info", {
+      showToast(getOperationModeToastLabel(next) + " 모드로 바꾸는 중입니다", "info", {
         key:"operation-mode-change",
         duration:3000
       });
@@ -818,8 +837,8 @@
           uiSettings.opMode = before;
           
           saveSettings();
-          showToast("보드 모드 변경 실패 · 기존 모드를 유지합니다. (" +
-            String((result && result.reason) || "NO_CONFIRM") + ")", "error", {
+          showToast("보드 모드를 바꾸지 못했습니다\n기존 모드를 유지합니다. " +
+            noticeReason(result && result.reason), "error", {
             key:"operation-mode-change",
             duration:5200
           });
@@ -835,7 +854,7 @@
         
         resetQuickFlightMetricsState();
         saveSettings();
-        showToast("보드 모드 적용 완료: " + getOperationModeToastLabel(next), "success", {
+        showToast(getOperationModeToastLabel(next) + " 모드로 바꿨습니다", "success", {
           key:"operation-mode-change",
           duration:3600
         });
@@ -907,7 +926,7 @@
           "보드 물리 버튼을 6회 누른 뒤 길게 누르면 변경 창이 열립니다.";
       }
       showToast(
-        "보드 역할 변경: 물리 버튼 6회 입력 후 길게 누르세요.",
+        "보드 역할이 잠겨 있습니다\n보드의 버튼을 6번 누른 뒤 길게 누르세요.",
         "info",
         {key:"flash-link-role-hardware-unlock", duration:4200}
       );
@@ -1093,7 +1112,7 @@
       if(flashLinkIdentityResetBusy) return false;
       flashLinkIdentityResetBusy = true;
       syncFlashLinkIdentityResetBusy();
-      showToast("기기 S/N과 바인드 정보를 초기화하는 중입니다.", "info", {
+      showToast("기기 번호와 연결 정보를 지우는 중입니다", "info", {
         key:"flash-link-identity-reset",
         duration:3200
       });
@@ -1101,7 +1120,7 @@
         const result = await requestFlashLinkIdentityReset();
         if(!result.ok){
           showToast(
-            "S/N 초기화 실패 · " + String(result.reason || "NO_RESPONSE"),
+            "기기 번호를 지우지 못했습니다\n" + noticeReason(result.reason),
             "error",
             {key:"flash-link-identity-reset", duration:5200}
           );
@@ -1112,7 +1131,7 @@
         setOverlayVisible(el.flashLinkRoleConfigOverlay, false);
         flashLinkRoleConfigDraft = null;
         showToast(
-          "초기화 완료 · 재부팅 후 새 S/N이 생성됩니다.",
+          "기기 번호와 연결 정보를 지웠습니다\n보드가 다시 켜지면 새 번호가 만들어집니다.",
           "success",
           {key:"flash-link-identity-reset", duration:5200}
         );
@@ -1224,7 +1243,7 @@
       }
       if(el.flashLinkStage2MismatchCancel) el.flashLinkStage2MismatchCancel.disabled = true;
       syncFlashLinkRoleConfigModal();
-      showToast("보드 운용 모드 적용 중…", "info", {key:"flash-link-role-config", duration:3200});
+      showToast("보드 역할을 바꾸는 중입니다", "info", {key:"flash-link-role-config", duration:3200});
       let result = null;
       let confirmed = false;
       try{
@@ -1235,8 +1254,8 @@
         }
         if(!confirmed){
           showToast(
-            "보드 운용 모드 변경 실패 · 기존 설정을 유지합니다. (" +
-              String((result && result.reason) || "NO_CONFIRM") + ")",
+            "보드 역할을 바꾸지 못했습니다\n기존 설정을 유지합니다. " +
+              noticeReason(result && result.reason),
             "error",
             {key:"flash-link-role-config", duration:5200}
           );
@@ -1259,8 +1278,8 @@
         }
         showToast(
           next.role === "ground"
-            ? ("지상국 · " + (next.stage2Mode ? "2단 운용 적용 완료" : "1단 전용 적용 완료"))
-            : ("에비오닉스 · STAGE " + next.nodeId + " 적용 완료"),
+            ? ("지상국으로 설정했습니다\n" + (next.stage2Mode ? "1단과 2단을 함께 운용합니다." : "1단만 운용합니다."))
+            : (next.nodeId + "단 기체 보드로 설정했습니다"),
           "success",
           {key:"flash-link-role-config", duration:3800}
         );
@@ -1455,12 +1474,12 @@
         );
         if(!payload) throw new Error("INVALID_DEVICE_LIST");
         renderFlashLinkDevices(payload);
-        if(showFeedback) showToast("주변 A.I LINK 기기 목록을 갱신했습니다.", "success");
+        if(showFeedback) showToast("주변 기기 목록을 새로 불러왔습니다", "success");
         return true;
       }catch(err){
         if(showFeedback){
-          showToast("주변 기기를 찾지 못했습니다. (" +
-            String((err && err.message) || "NO_RESPONSE") + ")", "error");
+          showToast("주변 기기를 찾지 못했습니다\n" +
+            noticeReason(err && err.message), "error");
         }
         return false;
       }finally{
@@ -1495,14 +1514,14 @@
           if(!response.ok) throw new Error(text || ("HTTP " + response.status));
         }
         showToast(
-          "STAGE " + nodeId + (action === "bind" ? " 기기를 등록했습니다." : " 바인드를 삭제했습니다."),
+          nodeId + "단" + (action === "bind" ? " 기기를 등록했습니다" : " 기기 등록을 지웠습니다"),
           "success"
         );
         flashLinkDeviceRequestBusy = false;
         return await refreshFlashLinkDevices(false);
       }catch(err){
-        showToast("기기 바인드 변경 실패 · " +
-          String((err && err.message) || "NO_RESPONSE"), "error");
+        showToast("기기 등록을 바꾸지 못했습니다\n" +
+          noticeReason(err && err.message), "error");
         return false;
       }finally{
         flashLinkDeviceRequestBusy = false;
@@ -1913,7 +1932,7 @@
       flashLinkReportState.samples = [];
       updateFlashLinkReportUi();
       hideFlashLinkReportOverlay();
-      showToast(currentLang === "ko" ? "통신 보고서 측정 취소됨" : "Communication report capture canceled.", "notice", {key:"flash-link-report"});
+      showToast(currentLang === "ko" ? "통신 측정을 취소했습니다" : "Communication report capture canceled.", "notice", {key:"flash-link-report"});
     }
     function startFlashLinkReportCountdown(){
       clearFlashLinkReportTimer();
@@ -1971,7 +1990,7 @@
         updateFlashLinkReportUi();
       }, 180);
       addLogLine("ALTIS INTELLIGENT LINK1 communication report capture started.", "INFO");
-      showToast(currentLang === "ko" ? "통신 보고서 측정 시작. 60초 동안 기기를 움직이지 마세요." : "Communication report capture started. Keep both devices still for 60 seconds.", "info", {key:"flash-link-report"});
+      showToast(currentLang === "ko" ? "60초 동안 통신 상태를 측정합니다\n두 기기를 움직이지 마세요." : "Measuring the link for 60 seconds\nKeep both devices still.", "info", {key:"flash-link-report"});
       updateFlashLinkReportUi();
     }
     function finishFlashLinkReportCapture(){
@@ -1984,7 +2003,7 @@
           exportFlashLinkCommunicationReport(flashLinkReportState.samples.slice());
         }catch(err){
           reportSilentException("flash-link-report-export", err);
-          showToast(currentLang === "ko" ? "통신 보고서 생성 실패" : "Communication report export failed. Check the console log.", "error", {key:"flash-link-report"});
+          showToast(currentLang === "ko" ? "통신 보고서를 만들지 못했습니다\n다시 측정하세요." : "Could not create the link report\nMeasure again.", "error", {key:"flash-link-report"});
         }finally{
           flashLinkReportState.phase = "idle";
           flashLinkReportState.startedAtMs = 0;
@@ -2249,7 +2268,7 @@
       );
       flashLinkReportState.lastExportName = filename;
       addLogLine("ALTIS INTELLIGENT LINK1 communication report XLSX export: " + filename, "INFO");
-      showToast(currentLang === "ko" ? "통신 보고서 내보내기 완료" : "Communication report exported as XLSX.", "success", {key:"flash-link-report"});
+      showToast(currentLang === "ko" ? "통신 보고서를 엑셀 파일로 저장했습니다" : "Communication report exported as XLSX.", "success", {key:"flash-link-report"});
     }
     function setDashboardCommunicationNodeState(name, state, statusText, current){
       if(!el.dashboardCommunicationCard) return;
@@ -2653,7 +2672,7 @@
               userWaitingLocal = false;
               missionStandbyUiActive = false;
               updateMissionStandbyButtonUi();
-              showToast("미션 대기 거부: " + (resultKo[result] || ("ERR " + result)), "error", {
+              showToast("기체가 미션 대기를 거부했습니다\n" + (["", "안전 모드가 켜져 있습니다.", "지금은 처리할 수 없습니다. 잠시 후 다시 시도하세요.", "보낸 설정이 올바르지 않습니다.", "이 펌웨어는 미션 대기를 지원하지 않습니다.", "ARM 상태가 안전하지 않습니다.", "이 보드에는 권한이 없습니다."][result] || ("알 수 없는 이유입니다. (" + result + ")")), "error", {
                 key:"mission-standby-remote-rejected",
                 duration:4500
               });
@@ -2718,23 +2737,24 @@
       const latNum = Number(lat);
       const lonNum = Number(lon);
       if(!isFinite(latNum) || !isFinite(lonNum)) return;
-      const clamped = clampStatusMapToKorea(latNum, lonNum);
+      const clamped = clampStatusMapPosition(latNum, lonNum);
+      const map = statusMapState.map;
+      const regionChanged = getStatusMapRegion(clamped.lat, clamped.lon) !== getStatusMapRegion(statusMapState.lat, statusMapState.lon);
       statusMapState.lat = clamped.lat;
       statusMapState.lon = clamped.lon;
-      if(gyroPathState.originLat == null &&
-         (!latestTelemetryGeo ||
-          !isFinite(Number(latestTelemetryGeo.lat)) ||
-          !isFinite(Number(latestTelemetryGeo.lon)))){
-        ensureGyroTerrainForGeo(clamped);
-      }
       if(statusMapState.marker){
         statusMapState.marker.setLatLng([clamped.lat, clamped.lon]);
       }
       updateStatusMapOfflineMarker();
-      if(opt && opt.recenter && statusMapState.map){
-        const zoomVal = isFinite(Number(opt.zoom)) ? Number(opt.zoom) : statusMapState.map.getZoom();
-        statusMapState.map.setView([clamped.lat, clamped.lon], zoomVal, {animate:false});
+      if(map && regionChanged){
+        map.setMaxBounds(null);
+        if(statusMapState.tileLayer) statusMapState.tileLayer.options.bounds = window.L.latLngBounds(getStatusMapRegionBounds());
       }
+      if(map && (regionChanged || (opt && opt.recenter))){
+        const zoomVal = opt && isFinite(Number(opt.zoom)) ? Number(opt.zoom) : map.getZoom();
+        map.setView([clamped.lat, clamped.lon], zoomVal, {animate:false});
+      }
+      if(map && regionChanged) map.setMaxBounds(getStatusMapRegionBounds());
       updateStatusMapHud();
     }
     async function copyTextSafe(text){
@@ -3441,16 +3461,12 @@
       if(!expanded && tileCount > 0) return;
       if(expanded && tileCount > 0) return;
       try{
-        const koreaBounds = window.L.latLngBounds(
-          [STATUS_MAP_KR_BOUNDS.south, STATUS_MAP_KR_BOUNDS.west],
-          [STATUS_MAP_KR_BOUNDS.north, STATUS_MAP_KR_BOUNDS.east]
-        );
         const sourceIndex = statusMapState.tileSourceIndex >= 0 ? statusMapState.tileSourceIndex : 0;
-        attachStatusMapTileLayer(statusMapState.map, koreaBounds, sourceIndex);
+        attachStatusMapTileLayer(statusMapState.map, sourceIndex);
         if(statusMapState.hasLiveFix){
           statusMapSetMarker(statusMapState.lat, statusMapState.lon, {recenter:true});
         }else{
-          statusMapSetMarker(STATUS_MAP_DEFAULT.lat, STATUS_MAP_DEFAULT.lon, {recenter:true, zoom:STATUS_MAP_DEFAULT.zoom});
+          resetStatusMapToHome();
         }
         requestAnimationFrame(()=>{
           refreshStatusMapSize();
@@ -3508,14 +3524,10 @@
       clearStatusMapTileProbeTimer();
       setStatusMapTileOffline(false);
       el.statusMap.innerHTML = "";
-      const koreaBounds = [
-        [STATUS_MAP_KR_BOUNDS.south, STATUS_MAP_KR_BOUNDS.west],
-        [STATUS_MAP_KR_BOUNDS.north, STATUS_MAP_KR_BOUNDS.east]
-      ];
       const map = window.L.map(el.statusMap, {
         zoomControl:false,
         attributionControl:true,
-        maxBounds:koreaBounds,
+        maxBounds:getStatusMapRegionBounds(),
         maxBoundsViscosity:1.0,
         minZoom:6,
         maxZoom:19,
@@ -3529,7 +3541,7 @@
         statusMapState.zoom
       );
       if(map.attributionControl) map.attributionControl.setPrefix(false);
-      if(!attachStatusMapTileLayer(map, koreaBounds, 0)){
+      if(!attachStatusMapTileLayer(map, 0)){
         setStatusMapTileOffline(true);
       }
       const rocketIcon = window.L.divIcon({
@@ -3782,7 +3794,7 @@
           updateServoInfoUI(null);
           if(!servoInfoWarned){
             servoInfoWarned = true;
-            showToast("서보 응답 없음. 펌웨어와 업로드 상태를 확인하세요.", "warn", {
+            showToast("서보 정보를 받지 못했습니다\n보드 연결과 펌웨어를 확인하세요.", "warn", {
               key:"servo-api-offline",
               duration:2800
             });
@@ -3907,7 +3919,7 @@
       if(!result.ok){
         if(showFeedback){
           const reason = String(result.reason || "UNKNOWN");
-          showToast("PWM" + channel + " 전송 실패: " + reason, "error", {
+          showToast("서보 CH" + channel + "을 움직이지 못했습니다\n" + noticeReason(reason), "error", {
             key:"servo-set-fail-" + channel,
             duration:3200
           });
@@ -3923,7 +3935,7 @@
       }
       if(showFeedback){
         const stage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
-        showToast("STAGE " + stage + " · PWM" + channel + " 각도 " + appliedDeg + "° 적용", "info", {
+        showToast(stage + "단 서보 CH" + channel + "을 " + appliedDeg + "°로 움직였습니다", "info", {
           key:"servo-set-" + channel,
           duration:1800
         });
@@ -4007,10 +4019,7 @@
           '</div>' +
         '</div>';
       document.body.appendChild(overlay);
-      const close = ()=>{
-        overlay.classList.add("hidden");
-        overlay.style.display = "none";
-      };
+      const close = ()=>setOverlayVisible(overlay, false);
       const closeBtn = overlay.querySelector("#sequenceInfoCloseBtn");
       if(closeBtn) closeBtn.addEventListener("click", close);
       overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) close(); });
@@ -4040,8 +4049,7 @@
           '</div>';
         }).join("");
       }
-      overlay.classList.remove("hidden");
-      overlay.style.display = "flex";
+      setOverlayVisible(overlay, true);
     }
 
     function syncMobileSequenceStatus(){
@@ -4115,6 +4123,7 @@
       if(!force && flashLinkGroundBlanked) return;
       flashLinkGroundBlanked = true;
       lastThrustKgf = null;
+      lastBatteryV = null;
       lastBatteryPct = null;
       lastChipTempC = null;
       lastPerfLoadPct = null;
@@ -4403,12 +4412,6 @@
       return raw;
     }
 
-    function normalizeToastTitleType(type){
-      const raw = String(type || "info").toLowerCase();
-      if(raw === "warn") return "warning";
-      return raw;
-    }
-
     function alarmHistoryIsOpen(){
       return !!(el.alarmHistoryPanel && !el.alarmHistoryPanel.classList.contains("hidden"));
     }
@@ -4437,13 +4440,15 @@
           ));
           button.disabled = disabled;
           button.classList.toggle("is-active", active);
+          if("rowToggle" in button.dataset) button.setAttribute("aria-pressed", String(active));
         });
       }
     }
 
     function setAlarmControlMoreOpen(open){
       if(!el.alarmControlMorePanel) return;
-      const next = !!open;
+      // The desktop drawer lists every control; only the compact panel folds them.
+      const next = !!open || isDesktopLayout();
       el.alarmControlMorePanel.classList.toggle("hidden", !next);
       el.alarmControlMorePanel.setAttribute("aria-hidden", next ? "false" : "true");
       const trigger = el.controlCenterPanel && el.controlCenterPanel.querySelector('[data-control-center-action="more"]');
@@ -4459,6 +4464,7 @@
     function renderAlarmHistory(){
       if(!el.alarmHistoryList) return;
       if(el.alarmHistoryCount) el.alarmHistoryCount.textContent = String(alarmHistory.length);
+      if(el.alarmHistoryClear) el.alarmHistoryClear.disabled = !alarmHistory.length;
       [el.alarmHistoryToggle, el.cameraNotificationsBtn, el.daqNotificationsBtn].forEach(button=>{
         if(button) button.classList.toggle("has-unread", alarmHistoryUnreadCount > 0);
       });
@@ -4466,13 +4472,15 @@
       if(!alarmHistory.length){
         const empty = document.createElement("div");
         empty.className = "alarm-history-empty";
-        empty.textContent = "알람 기록이 없습니다.";
+        empty.textContent = "지난 알림이 없습니다.";
         el.alarmHistoryList.appendChild(empty);
         return;
       }
       for(const entry of alarmHistory){
         const item = document.createElement("article");
-        item.className = "alarm-history-item tone-" + normalizeToastType(entry.type);
+        const tone = normalizeToastType(entry.type);
+        item.className = "alarm-history-item tone-" + tone;
+        item.appendChild(createNoticeIcon("alarm-history-icon", tone));
 
         const meta = document.createElement("div");
         meta.className = "alarm-history-item-meta";
@@ -4484,17 +4492,19 @@
         meta.appendChild(title);
         meta.appendChild(time);
 
-        const message = document.createElement("p");
-        message.textContent = entry.message;
         item.appendChild(meta);
-        item.appendChild(message);
+        if(entry.message){
+          const message = document.createElement("p");
+          message.textContent = entry.message;
+          item.appendChild(message);
+        }
         el.alarmHistoryList.appendChild(item);
       }
     }
 
     function recordAlarmHistory(message, type, title, key){
       const text = String(message || "").trim();
-      if(!text) return;
+      if(!text && !title) return;
       const token = key ? String(key) : "";
       const now = Date.now();
       const existingIndex = token
@@ -4541,8 +4551,9 @@
         button.setAttribute("aria-expanded", String(next));
         button.setAttribute("aria-label", next ? "Close control" : "Open control");
       });
-      if(next) syncAlarmControlButtons();
-      else{
+      if(next){
+        setAlarmControlMoreOpen(false);
+      }else{
         setAlarmControlMoreOpen(false);
         el.controlCenterPanel.querySelectorAll(".control-center-scene").forEach(scene=>{ scene.open = false; });
       }
@@ -4569,279 +4580,6 @@
       }
     }
 
-    function dismissToast(toast){
-      if(!toast || toast._dismissed) return;
-      toast._dismissed = true;
-      if(toast._timer){ clearTimeout(toast._timer); toast._timer = null; }
-      if(toast._expandTimer){ clearTimeout(toast._expandTimer); toast._expandTimer = null; }
-      toast.classList.remove("toast-show");
-      toast.classList.add("toast-hide");
-      setTimeout(()=>{ if(toast && toast.parentNode) toast.parentNode.removeChild(toast); }, 220);
-    }
-
-    function dismissCriticalAlert(alert){
-      if(!alert || alert._dismissed) return;
-      alert._dismissed = true;
-      if(alert._dismissTimer){
-        clearTimeout(alert._dismissTimer);
-        alert._dismissTimer = null;
-      }
-      alert.classList.remove("is-visible");
-      alert.classList.add("is-leaving");
-      alert._dismissTimer = setTimeout(()=>{
-        if(alert && alert.parentNode) alert.parentNode.removeChild(alert);
-        if(alert) alert._dismissTimer = null;
-      }, 220);
-    }
-
-    function dismissToastByKey(key){
-      if(!key) return;
-      const token = String(key);
-      if(el.toastContainer){
-        for(const node of Array.from(el.toastContainer.children)){
-          if(node && node.dataset && node.dataset.key === token){
-            dismissToast(node);
-          }
-        }
-      }
-      if(el.criticalAlertStack){
-        for(const node of Array.from(el.criticalAlertStack.children)){
-          if(node && node.dataset && node.dataset.key === token){
-            dismissCriticalAlert(node);
-          }
-        }
-      }
-    }
-
-    function ensureCriticalAlertStack(){
-      let stack = el.criticalAlertStack || document.getElementById("criticalAlertStack");
-      if(!stack && document.body){
-        stack = document.createElement("aside");
-        stack.id = "criticalAlertStack";
-        stack.className = "critical-alert-stack";
-        stack.setAttribute("aria-label", "Critical alerts");
-        stack.setAttribute("aria-live", "assertive");
-        document.body.appendChild(stack);
-      }
-      if(stack) el.criticalAlertStack = stack;
-      return stack;
-    }
-
-    function showCriticalAlert(message, opts, titleText){
-      const alertStack = ensureCriticalAlertStack();
-      if(!alertStack) return false;
-      const text = String(message || "");
-      const key = (opts && opts.key) ? String(opts.key) : ("critical:" + text);
-      let alert = null;
-      for(const node of alertStack.children){
-        if(node && node.dataset && node.dataset.key === key){
-          alert = node;
-          break;
-        }
-      }
-
-      if(alert){
-        const title = alert.querySelector(".critical-alert-title");
-        const body = alert.querySelector(".critical-alert-text");
-        const repeat = alert.querySelector(".critical-alert-repeat");
-        const nextCount = Math.max(1, Number(alert.dataset.count) || 1) + 1;
-        alert.dataset.count = String(nextCount);
-        if(alert._dismissTimer){
-          clearTimeout(alert._dismissTimer);
-          alert._dismissTimer = null;
-        }
-        if(title) title.textContent = String(titleText || t("toastTitleCritical"));
-        if(body) body.textContent = text;
-        if(repeat){
-          repeat.textContent = "×" + nextCount;
-          repeat.hidden = false;
-        }
-        alert.classList.remove("is-leaving");
-        alert._dismissed = false;
-        void alert.offsetWidth;
-        alert.classList.add("is-visible", "is-updated");
-        setTimeout(()=>{ if(alert) alert.classList.remove("is-updated"); }, 360);
-        return true;
-      }
-
-      alert = document.createElement("article");
-      alert.className = "critical-alert";
-      alert.dataset.key = key;
-      alert.dataset.count = "1";
-      alert.setAttribute("role", "alert");
-
-      const body = document.createElement("div");
-      body.className = "critical-alert-body";
-
-      const meta = document.createElement("div");
-      meta.className = "critical-alert-meta";
-      const label = document.createElement("span");
-      label.className = "critical-alert-label";
-      label.textContent = "CRITICAL";
-      const title = document.createElement("div");
-      title.className = "critical-alert-title";
-      title.textContent = String(titleText || t("toastTitleCritical"));
-      const repeat = document.createElement("span");
-      repeat.className = "critical-alert-repeat";
-      repeat.hidden = true;
-      meta.appendChild(label);
-      meta.appendChild(title);
-      meta.appendChild(repeat);
-
-      const textNode = document.createElement("div");
-      textNode.className = "critical-alert-text";
-      textNode.textContent = text;
-
-      body.appendChild(meta);
-      body.appendChild(textNode);
-
-      alert.appendChild(body);
-      alertStack.appendChild(alert);
-      requestAnimationFrame(()=>alert.classList.add("is-visible"));
-      return true;
-    }
-
-    function getToastTitle(type, message){
-      const msg = String(message || "");
-      const lower = msg.toLowerCase();
-      const rules = [
-        {re:/lockout|락아웃/i, title:"LOCKOUT 경고"},
-        {re:/abort|중단/i, title:"시퀀스 중단"},
-        {re:/점화|ignition|ignite|thrust/i, title:"점화 상태"},
-        {re:/카운트다운|countdown/i, title:"카운트다운"},
-        {re:/시퀀스|sequence/i, title:"시퀀스 상태"},
-        {re:/메타데이터|미지정/i, title:"메타데이터 없음"},
-        {re:/미션|mission/i, title:"미션 설정"},
-        {re:/점검|inspection/i, title:"설비 점검"},
-        {re:/시리얼|serial/i, title:"시리얼 상태"},
-        {re:/연결|connect|disconnected|connected|link/i, title:"연결 상태"},
-        {re:/로드셀|loadcell/i, title:"로드셀"},
-        {re:/복사|copy|clipboard/i, title:"복사 결과"},
-        {re:/저장|save|saved/i, title:"저장"},
-        {re:/설정|setting|변경|changed/i, title:"설정 변경"},
-        {re:/안전|safety/i, title:"안전 모드"},
-        {re:/스위치|switch/i, title:"스위치 상태"},
-        {re:/이그나이터|igniter/i, title:"이그나이터 상태"},
-        {re:/배터리|battery/i, title:"배터리 상태"},
-        {re:/대시보드|dashboard/i, title:"대시보드"},
-        {re:/강제|force/i, title:"강제 점화"}
-      ];
-      for(const rule of rules){
-        if(rule.re.test(msg) || rule.re.test(lower)){
-          return rule.title;
-        }
-      }
-      if(type==="notice") return t("toastTitleNotice");
-      if(type==="success") return t("toastTitleSuccess");
-      if(type==="warning" || type==="warn") return t("toastTitleWarn");
-      if(type==="critical") return t("toastTitleCritical");
-      if(type==="error") return t("toastTitleError");
-      if(type==="ignite") return t("toastTitleIgnite");
-      return t("toastTitleInfo");
-    }
-
-    function showToast(message, type, opts){
-      if(!el.toastContainer) el.toastContainer = document.getElementById("toastContainer");
-      const rawType = type || "info";
-      const rawTypeName = String(rawType).toLowerCase();
-      const isCritical = rawTypeName === "critical" || !!(opts && opts.critical);
-      const toastType = normalizeToastType(rawType);
-      const titleType = isCritical ? "critical" : normalizeToastTitleType(rawType);
-      const duration = (opts && opts.duration) ? opts.duration : 3000;
-      const key = (opts && opts.key) ? String(opts.key) : null;
-      const titleText = (opts && opts.title) ? String(opts.title) : getToastTitle(titleType, message);
-      const sticky = !!(opts && opts.sticky);
-      recordAlarmHistory(message, rawType, titleText, key);
-
-      if(isCritical && showCriticalAlert(message, opts, titleText)) return;
-      if(!el.toastContainer) return;
-
-      const keepExisting = opts && opts.keep;
-      if(!keepExisting){
-        for(const node of Array.from(el.toastContainer.children)){
-          if(node && node.dataset && node.dataset.sticky === "1") continue;
-          dismissToast(node);
-        }
-      }
-
-      let existingToast = null;
-      if(key){
-        for(const node of el.toastContainer.children){
-          if(node && node.dataset && node.dataset.key === key){
-            existingToast = node;
-            break;
-          }
-        }
-      }
-
-      if(existingToast){
-        existingToast.className = "toast toast-" + toastType;
-        const titleDiv = existingToast.querySelector(".toast-title");
-        if(titleDiv) titleDiv.textContent = titleText;
-        const textDiv = existingToast.querySelector(".toast-text");
-        if(textDiv) textDiv.textContent = message;
-        existingToast.dataset.full = message;
-        existingToast.classList.remove("toast-expanded");
-        if(existingToast._timer){ clearTimeout(existingToast._timer); }
-        if(existingToast._expandTimer){ clearTimeout(existingToast._expandTimer); }
-        existingToast.classList.remove("toast-hide");
-        if(sticky) existingToast.dataset.sticky = "1";
-        else if(existingToast.dataset && existingToast.dataset.sticky) delete existingToast.dataset.sticky;
-        requestAnimationFrame(()=>existingToast.classList.add("toast-show"));
-        existingToast._timer = setTimeout(()=>dismissToast(existingToast), duration);
-        return;
-      }
-
-      const toast = document.createElement("div");
-      toast.className = "toast toast-" + toastType;
-      toast.setAttribute("role","status");
-      toast.setAttribute("aria-live","polite");
-      if(key) toast.dataset.key = key;
-      if(sticky) toast.dataset.sticky = "1";
-
-      const bodyDiv = document.createElement("div");
-      bodyDiv.className = "toast-body";
-
-      const titleDiv = document.createElement("div");
-      titleDiv.className = "toast-title";
-      titleDiv.textContent = titleText;
-
-      const textDiv = document.createElement("div");
-      textDiv.className = "toast-text";
-      textDiv.textContent = message;
-
-      toast.dataset.full = message;
-      bodyDiv.appendChild(titleDiv);
-      bodyDiv.appendChild(textDiv);
-
-      toast.appendChild(bodyDiv);
-
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "toast-close";
-      closeBtn.setAttribute("aria-label","Dismiss");
-      closeBtn.textContent = "×";
-      closeBtn.addEventListener("click",(ev)=>{
-        ev.stopPropagation();
-        dismissToast(toast);
-      });
-      toast.appendChild(closeBtn);
-
-      toast.addEventListener("click", ()=>{
-        if(!toast.classList.contains("toast-expanded")){
-          toast.classList.add("toast-expanded");
-          textDiv.textContent = toast.dataset.full || message;
-          if(toast._timer){ clearTimeout(toast._timer); toast._timer = null; }
-          if(toast._expandTimer){ clearTimeout(toast._expandTimer); toast._expandTimer = null; }
-          return;
-        }
-        dismissToast(toast);
-      });
-      el.toastContainer.appendChild(toast);
-      requestAnimationFrame(()=>toast.classList.add("toast-show"));
-      toast._timer = setTimeout(()=>dismissToast(toast), duration);
-    }
-
     function addDebugLog(message){
       addLogLine(String(message || ""), "DBG");
     }
@@ -4863,13 +4601,6 @@
       if(level === ALERT_LEVEL.WARNING) return "warning";
       if(level === ALERT_LEVEL.NOTICE) return "notice";
       return "info";
-    }
-
-    function alarmLevelTitle(level){
-      if(level === ALERT_LEVEL.CRITICAL) return t("toastTitleCritical");
-      if(level === ALERT_LEVEL.WARNING) return t("toastTitleWarn");
-      if(level === ALERT_LEVEL.NOTICE) return t("toastTitleNotice");
-      return t("toastTitleInfo");
     }
 
     function alarmLogTag(level){
@@ -4896,16 +4627,14 @@
         : (def.textKey ? t(def.textKey, params || {}) : String(code));
 
       runtime.lastNotifyMs = now;
-      addLogLine("[ALARM][" + code + "] " + message, alarmLogTag(def.level));
+      addLogLine("[ALARM][" + code + "] " + message.replace("\n", " · "), alarmLogTag(def.level));
 
       if(opts && opts.toast === false) return;
 
       showToast(message, alarmLevelToToastType(def.level), {
         key: "alarm-" + code,
-        keep: !!def.sticky,
         sticky: !!def.sticky,
-        duration: (opts && opts.duration) ? opts.duration : (def.level === ALERT_LEVEL.CRITICAL ? 12000 : 7000),
-        title: alarmLevelTitle(def.level)
+        duration: (opts && opts.duration) ? opts.duration : (def.level === ALERT_LEVEL.CRITICAL ? 12000 : 7000)
       });
     }
 
@@ -5124,7 +4853,7 @@
     }
     function showTabletPanelBlockedToast(mode){
       const label = mode === "launcher" ? "발사대" : "리플레이";
-      showToast("시퀀스 진행 중에는 " + label + "를 열 수 없습니다.", "notice", {key:"tablet-panel-lock-" + mode});
+      showToast(label + "를 열 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"tablet-panel-lock-" + mode});
     }
     function canOperateLauncher(){
       const relayOn = latestTelemetry && latestTelemetry.rly === 1;
@@ -5264,7 +4993,6 @@
       const layers = [
         el.cameraGyroPlusStage,
         el.webcamPanel,
-        el.cameraSequenceDock,
         el.cameraControlMenuLayer,
         el.cameraHud
       ];
@@ -5287,11 +5015,6 @@
         gyroCameraState.pitchDeg = GYRO_CAMERA_DEFAULT.pitchDeg;
       }
 
-      if(gyroTerrainState.status === "ready" && gyroTerrainState.mesh &&
-         gyroGl && gyroGl.terrain && gyroGl.terrain.count <= 0){
-        applyGyroTerrainMeshToGl(gyroTerrainState.mesh);
-      }
-      ensureGyroTerrainForGeo(getGyroTerrainReferenceGeo());
       [0, 80, 240, 700].forEach((delay)=>{
         setTimeout(()=>{
           if(!document.body.classList.contains("camera-gyro-plus-layout")) return;
@@ -5302,6 +5025,7 @@
     }
     function syncCameraGyroPreviewMount(){
       if(!el.gyro3dViewport || !el.cameraGyroPreviewMount) return;
+      if(el.gyro3dViewport.classList.contains("is-welcome-preview-mounted")) return;
       if(isStatusMapViewportExpanded() && gyroViewportPortalState.mountedToBody) return;
       normalizeCameraLayerDom();
       const gyroPlusLayout = document.body.classList.contains("camera-gyro-plus-layout");
@@ -6005,7 +5729,7 @@
         ser:"/set?safe=1&arm_lock=1&inspection=0"
       }, true);
       if(!result || !result.ok){
-        showToast("안전 명령 응답을 확인하지 못했습니다. 기체에 접근하지 말고 전원을 차단하세요.", "error", {
+        showToast("기체가 안전 상태인지 확인하지 못했습니다\n절대 접근하지 말고 전원을 차단하세요.", "error", {
           key:"mission-standby-safety-failed",
           duration:7000
         });
@@ -6125,7 +5849,7 @@
           await enforceMissionStandbySafety([]);
           return;
         }
-        showToast("미션 대기 진입 실패: " + (reason || "보드 응답 없음"), "error", {
+        showToast("미션 대기를 시작하지 못했습니다\n" + noticeReason(reason), "error", {
           key:"mission-standby-failed",
           duration:4500
         });
@@ -6136,7 +5860,7 @@
       updateMissionStandbyButtonUi();
       setButtonsFromState(currentSt, lockoutLatched, true);
       addLogLine("미션 대기 · 1단 ARM 해제 시 즉시 T+ 및 미션 제어권 획득", "MISSION");
-      showToast("미션 대기 중 · 1단 ARM 해제를 감시합니다.", "success", {
+      showToast("미션 대기를 시작했습니다\n1단 ARM이 풀리면 이륙으로 판단합니다. 접근하지 마세요.", "success", {
         key:"mission-standby-active",
         duration:4200
       });
@@ -6158,20 +5882,20 @@
       }
       if(lockoutLatched || safetyModeEnabled || !isControlUnlocked()){
         showToast(!isControlUnlocked()
-          ? "설비 점검을 완료한 뒤 미션 대기를 시작하세요."
-          : "안전 모드 또는 제어 제한을 해제한 뒤 다시 시도하세요.", "notice", {
+          ? "먼저 설비 점검을 해야 합니다\n점검을 통과하면 미션 대기를 시작할 수 있습니다."
+          : "지금은 미션 대기를 시작할 수 없습니다\n안전 모드나 제어 잠금을 풀고 다시 시도하세요.", "notice", {
           key:"mission-standby-blocked"
         });
         return;
       }
       if(!(connOk || serialConnected || simEnabled)){
-        showToast("에비오닉스 연결 후 미션 대기를 시작하세요.", "notice", {key:"mission-standby-link"});
+        showToast("기체 보드가 연결되지 않았습니다\n연결한 뒤 미션 대기를 시작하세요.", "notice", {key:"mission-standby-link"});
         return;
       }
       hideMobileControlsPanel();
       const settingsReady = await refreshMissionTimingFromBoard();
       if(!settingsReady){
-        showToast("보드에 저장된 미션 타이머를 확인할 수 없어 미션 대기를 중단했습니다.", "error", {
+        showToast("미션 대기를 시작하지 않았습니다\n보드에 저장된 미션 시간을 확인하지 못했습니다. 연결을 확인하세요.", "error", {
           key:"mission-settings-unavailable",
           duration:5200
         });
@@ -6200,7 +5924,7 @@
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
           addLogLine("강제 미션 CH2 시점 도달 · T+3.000 s", "MISSION");
-          showToast("T+3.0초 · 펌웨어 CH2 서보 구동 시점", "info", {key:"virtual-mission-ch2"});
+          showToast("이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
       }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
         statusText = "강제 CH1 · 단분리 시퀀스";
@@ -6208,7 +5932,7 @@
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
           addLogLine("강제 미션 CH1 시점 도달 · T+2.000 s", "MISSION");
-          showToast("T+2.0초 · 펌웨어 CH1 서보 구동 시점", "info", {key:"virtual-mission-ch1"});
+          showToast("이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
 
@@ -6270,16 +5994,16 @@
       }
       if(completed){
         addLogLine("시간 기반 강제 미션 타임라인 완료", "MISSION");
-        showToast("강제 미션 타임라인이 완료되었습니다.", "success", {key:"virtual-mission-complete"});
+        showToast("강제 미션이 끝났습니다", "success", {key:"virtual-mission-complete"});
       }else if(reason === "failed"){
         addLogLine("강제 미션 명령 전송 실패", "ERR");
-        showToast("강제 미션 명령을 전달하지 못했습니다.", "error", {key:"forced-mission-failed"});
+        showToast("강제 미션을 시작하지 못했습니다\n보드 연결을 확인하고 다시 시도하세요.", "error", {key:"forced-mission-failed"});
       }else if(reason === "board"){
         addLogLine("실제 보드 시퀀스 감지 · 가상 미션 자동 종료", "VIRTUAL");
-        showToast("실제 보드 시퀀스를 감지해 가상 미션을 종료했습니다.", "notice", {key:"virtual-mission-board"});
+        showToast("가상 미션을 멈췄습니다\n보드에서 실제 시퀀스가 시작됐습니다. 접근하지 마세요.", "notice", {key:"virtual-mission-board"});
       }else{
         addLogLine("강제 미션 사용자 중단 · 대기 중인 서보 동작 취소", "MISSION");
-        showToast("강제 미션을 중단했습니다.", "notice", {key:"virtual-mission-stop"});
+        showToast("강제 미션을 멈췄습니다", "notice", {key:"virtual-mission-stop"});
       }
     }
 
@@ -6304,8 +6028,8 @@
       hideMobileControlsPanel();
       if(!canStartForcedTimedMission()){
         const message = safetyModeEnabled
-          ? "안전 모드에서는 강제 미션을 실행할 수 없습니다."
-          : "다른 시퀀스가 진행 중이거나 현재 제어가 잠겨 있습니다.";
+          ? "안전 모드에서는 강제 미션을 할 수 없습니다\n안전 모드를 끈 뒤 다시 시도하세요."
+          : "지금은 강제 미션을 할 수 없습니다\n다른 시퀀스가 진행 중이거나 제어가 잠겨 있습니다.";
         showToast(message, lockoutLatched ? "error" : "notice", {key:"forced-mission-blocked"});
         return;
       }
@@ -6314,7 +6038,7 @@
         return;
       }
       if(!(connOk || serialConnected || simEnabled)){
-        showToast("에비오닉스 연결 후 강제 미션을 실행하세요.", "notice", {key:"forced-mission-link"});
+        showToast("기체 보드가 연결되지 않았습니다\n연결한 뒤 강제 미션을 시작하세요.", "notice", {key:"forced-mission-link"});
         return;
       }
       updateMissionStandbyReviewValues();
@@ -6328,7 +6052,7 @@
       }
       if(!canStartForcedTimedMission()){
         hideMissionForceConfirm();
-        showToast("현재 상태가 변경되어 강제 미션을 시작하지 않았습니다.", "notice", {key:"forced-mission-state-changed"});
+        showToast("강제 미션을 시작하지 않았습니다\n확인하는 사이에 기체 상태가 바뀌었습니다. 다시 확인하세요.", "notice", {key:"forced-mission-state-changed"});
         return;
       }
       hideMissionForceConfirm();
@@ -6336,7 +6060,7 @@
         !isControlUnlocked() ||
         !(connOk || serialConnected || simEnabled)
       ){
-        showToast("설비 점검과 에비오닉스 연결 상태를 다시 확인하세요.", "notice", {key:"forced-mission-preflight"});
+        showToast("강제 미션을 시작할 수 없습니다\n설비 점검과 기체 보드 연결을 다시 확인하세요.", "notice", {key:"forced-mission-preflight"});
         return;
       }
       virtualMissionActive = true;
@@ -6344,7 +6068,7 @@
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
       addLogLine("펌웨어 시간 기반 강제 미션 요청 · 파이로 출력 없음", "MISSION");
-      showToast("강제 미션 요청 · T+2초/3초에 실제 서보가 동작합니다.", "warn", {key:"forced-mission-start"});
+      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 서보가 움직입니다. 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);

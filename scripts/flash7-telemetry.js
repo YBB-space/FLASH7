@@ -44,7 +44,7 @@
       const result = await sendCommand({http:path, ser:path}, true);
       if(result && result.ok){
         if(button) button.textContent = "강제 사출 명령 전송됨";
-        showToast("2단 강제 사출 명령을 전송했습니다. 서보 작동 결과를 확인하세요.", "warn", {
+        showToast("2단 강제 사출 명령을 보냈습니다\n서보가 움직였는지 확인하세요.", "warn", {
           key:"stage2-early-apogee-force-sent",
           duration:6000
         });
@@ -65,7 +65,7 @@
         (result && result.httpResult && result.httpResult.reason) ||
         "보드 응답 없음"
       );
-      showToast("2단 강제 사출 명령 실패: " + reason, "error", {
+      showToast("2단 강제 사출 명령을 보내지 못했습니다\n" + noticeReason(reason), "error", {
         key:"stage2-early-apogee-force-failed",
         duration:7000
       });
@@ -78,106 +78,106 @@
       const title = normalizeMissionAlarmTitle(rawTitle);
       const message = normalizeMissionAlarmMessage(rawMessage);
       const titles = {
-        "Launch detected":"발사 감지",
-        "Early coasting":"조기 코스팅 감지",
-        "Coasting confirmed":"코스팅 감지 완료",
-        "Coasting detect fail":"코스팅 감지 실패",
-        "Backup deployment":"백업 단분리 실행",
-        "Servo 1 failed":"서보 1 작동 실패",
-        "Secondary deployment":"2차 사출 실행",
-        "Servo 2 failed":"서보 2 작동 실패",
-        "ARM contact fault":"ARM 신호 불안정",
-        "ARM unsafe":"ARM 해제 상태 감지",
-        "Launch detection fault":"발사 감지 비정상",
-        "Launch validation fault":"발사 검증 실패",
-        "ARM authority confirmed":"발사 권한 확인",
-        "T+ started":"T+ 시작",
-        "Stage separation fault":"단분리 작동 실패",
-        "Forced separation":"강제 단분리",
-        "Coasting backup":"코스팅 백업 단분리",
-        "Stage-1 ejection":"1단 사출",
-        "Stage-1 ejection fault":"1단 사출 실패",
-        "Stage-2 ignition":"2단 점화",
-        "Stage-2 ejection":"2단 사출",
-        "Stage-2 apogee ejection":"2단 어포지 사출",
-        "Stage-2 ejection backup":"2단 백업 사출",
-        "Stage-2 ejection fault":"2단 사출 실패",
-        "Stage-2 early apogee ignored":"2단 조기 어포지 무시",
-        "Stage-2 forced ejection":"2단 강제 사출",
-        "Stage-2 separation":"2단 분리 감지",
-        "Forced timed mission":"미션 강제 구동",
-        "Mission standby":"미션 대기",
-        "Interstage link lost":"단간 통신 단절"
+        "Launch detected":"발사가 감지됐습니다",
+        "Early coasting":"연소가 예상보다 일찍 끝났습니다",
+        "Coasting confirmed":"연소가 끝난 것을 확인했습니다",
+        "Coasting detect fail":"연소가 끝났는지 확인하지 못했습니다",
+        "Backup deployment":"예비 시간이 되어 단 분리를 실행했습니다",
+        "Servo 1 failed":"서보 1을 움직이지 못했습니다",
+        "Secondary deployment":"2차 사출을 실행했습니다",
+        "Servo 2 failed":"서보 2를 움직이지 못했습니다",
+        "ARM contact fault":"ARM 신호가 불안정합니다",
+        "ARM unsafe":"ARM이 풀려 있습니다",
+        "Launch detection fault":"발사 감지에 문제가 있습니다",
+        "Launch validation fault":"발사됐는지 확인하지 못했습니다",
+        "ARM authority confirmed":"발사가 확인됐습니다",
+        "T+ started":"비행 시간을 재기 시작했습니다",
+        "Stage separation fault":"단 분리에 실패했습니다",
+        "Forced separation":"강제 단 분리를 실행했습니다",
+        "Coasting backup":"예비 시간이 되어 단 분리를 실행했습니다",
+        "Stage-1 ejection":"1단 사출을 실행했습니다",
+        "Stage-1 ejection fault":"1단 사출에 실패했습니다",
+        "Stage-2 ignition":"2단 점화를 실행했습니다",
+        "Stage-2 ejection":"2단 사출을 실행했습니다",
+        "Stage-2 apogee ejection":"최고점에서 2단 사출을 실행했습니다",
+        "Stage-2 ejection backup":"예비 시간이 되어 2단 사출을 실행했습니다",
+        "Stage-2 ejection fault":"2단 사출에 실패했습니다",
+        "Stage-2 early apogee ignored":"너무 이른 2단 최고점 신호를 무시했습니다",
+        "Stage-2 forced ejection":"2단 강제 사출을 실행했습니다",
+        "Stage-2 separation":"2단 분리가 감지됐습니다",
+        "Forced timed mission":"강제 미션을 시작했습니다",
+        "Mission standby":"발사를 기다리는 중입니다",
+        "Interstage link lost":"1단과 2단의 통신이 끊겼습니다"
       };
       let localizedTitle = titles[title] || "";
       // Firmware alarm fields are fixed-size and a long title may arrive
       // truncated. Match that known prefix instead of exposing it in English.
       if(!localizedTitle && /^Stage-2 separation con/i.test(title)){
-        localizedTitle = "2단 분리 확인";
+        localizedTitle = "2단 분리가 확인됐습니다";
       }
       let localizedMessage = message;
       const delayMatch = message.match(/^ARM released\. Ignition delay (\d+) ms\.$/i);
       if(delayMatch){
-        localizedMessage = "ARM 분리 감지 · 점화 지연 " + delayMatch[1] + "ms";
+        localizedMessage = "ARM이 풀렸습니다. " + delayMatch[1] + "ms 뒤에 점화합니다.";
       }else if(/^ARM input is unstable during flight\./i.test(message)){
-        localizedMessage = "비행 중 ARM 접점 불안정 감지 · 복구 시퀀스는 계속 실행됩니다.";
+        localizedMessage = "비행 중이라 회수 동작은 그대로 계속됩니다.";
       }else if(/^ARM input is unstable\./i.test(message)){
-        localizedMessage = "ARM 입력 불안정 감지 · 커넥터·센서·배선을 점검하세요.";
+        localizedMessage = "커넥터, 센서, 배선을 확인하세요.";
       }else if(/^Stage-1 physical ARM released/i.test(message)){
-        localizedMessage = "1단 물리 ARM 해제 감지 · 해당 시각으로 T+를 확정했습니다.";
+        localizedMessage = "1단 ARM이 풀린 시각을 이륙 시각(T+0)으로 정했습니다.";
       }else if(/^Thrust flight detected; waiting up to 1 s/i.test(message)){
-        localizedMessage = "추력 비행 감지 시각으로 T+ 시작 · 1초 동안 물리 ARM 해제를 확인합니다.";
+        localizedMessage = "추력이 감지됐습니다. 1초 안에 ARM이 풀리는지 확인합니다.";
       }else if(/^Thrust flight preceded ARM release/i.test(message)){
-        localizedMessage = "추력 비행이 ARM 해제보다 먼저 감지되어 해당 시각으로 T+를 설정했습니다.";
+        localizedMessage = "추력이 먼저 감지되어 그 시각을 이륙 시각(T+0)으로 정했습니다.";
       }else if(/^Physical ARM release confirmed the thrust-detected T\+\./i.test(message)){
-        localizedMessage = "물리 ARM 해제를 확인해 추력 감지 T+의 미션 실행 권한을 승인했습니다.";
+        localizedMessage = "ARM이 풀린 것을 확인했습니다. 미션을 계속합니다.";
       }else if(/^No ARM release within 1 s of thrust/i.test(message)){
-        localizedMessage = "추력 비행 감지 후 1초 안에 물리 ARM 해제가 확인되지 않아 미션 대기로 복귀했습니다.";
+        localizedMessage = "추력이 감지됐지만 1초 안에 ARM이 풀리지 않아 다시 미션 대기로 돌아갔습니다.";
       }else if(/^Stage-1 T\+ event received\./i.test(message)){
-        localizedMessage = "1단 T+ 이벤트를 수신했습니다.";
+        localizedMessage = "1단에서 이륙 신호를 받았습니다.";
       }else if(/^Stage-1 separation event recovered/i.test(message)){
-        localizedMessage = "1단 분리 이벤트로 누락된 T+를 복구했습니다.";
+        localizedMessage = "놓친 이륙 시각을 1단 분리 신호로 다시 계산했습니다.";
       }else if(/^Stage link lost; local powered-flight fallback/i.test(message)){
-        localizedMessage = "단간 통신 단절 · 로컬 추력 비행 감지로 T+를 설정했습니다.";
+        localizedMessage = "1단과 통신이 끊겨 2단이 직접 감지한 추력으로 이륙 시각을 정했습니다.";
       }else if(/^Virtual T\+ started\. No pyro output/i.test(message)){
-        localizedMessage = "가상 T+ 시작 · 파이로 출력 없이 서보 시퀀스를 실행합니다.";
+        localizedMessage = "점화는 하지 않고 서보만 실제로 움직입니다.";
       }else if(/^Mission standby rejected\. (?:Physical ARM|ARM\/separation mechanism) is released/i.test(message)){
-        localizedMessage = "ARM 또는 단분리 장치가 해제된 상태라 미션 대기가 거부되었습니다 · 안전 모드를 적용했습니다.";
+        localizedMessage = "ARM이나 단 분리 장치가 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.";
       }else if(/^Hall sensor confirmed magnet departure\./i.test(message)){
-        localizedMessage = "홀센서에서 자석 이탈을 확인했습니다 · 2단 단분리로 판정합니다.";
+        localizedMessage = "분리 감지 센서가 2단이 떨어진 것을 확인했습니다.";
       }else if(/^Apogee before 8\.0 s was rejected/i.test(message)){
-        localizedMessage = "단분리 후 8초 이전 어포지 검출을 무시했습니다 · 설정된 백업 사출은 계속 대기합니다.";
+        localizedMessage = "단 분리 후 8초가 지나지 않았습니다. 예비 사출은 설정한 시간에 실행됩니다.";
       }else if(/^Operator confirmed early-apogee ejection/i.test(message)){
-        localizedMessage = "운영자 확인으로 조기 어포지 사출을 실행했습니다 · 서보 CH1 작동 결과를 확인하세요.";
+        localizedMessage = "서보 CH1이 움직였는지 확인하세요.";
       }else if(/^Ignition ended without stage-1 ARM release/i.test(message)){
-        localizedMessage = "점화 종료 후에도 1단 ARM 해제가 감지되지 않았습니다 · 발사체에 접근하지 마세요.";
+        localizedMessage = "점화가 끝났는데 1단 ARM이 풀리지 않았습니다. 기체에 접근하지 마세요.";
       }else{
         const messages = {
-          "Stage-1 ARM released.":"1단 ARM 해제를 감지했습니다.",
-          "SERVO CH1 80 degree command failed.":"서보 CH1 80° 명령이 실패했습니다.",
-          "SERVO CH1 command failed.":"서보 CH1 명령이 실패했습니다.",
-          "Backup time reached. SERVO CH1 set to 80 degrees.":"백업 시간 도달 · 서보 CH1을 80°로 작동했습니다.",
-          "Backup time reached. SERVO CH1 moved to configured angle.":"백업 시간 도달 · 서보 CH1을 설정 각도로 작동했습니다.",
-          "No coasting by configured backup time. Separation executed.":"설정된 백업 시간까지 코스팅 미감지 · 단분리를 실행했습니다.",
-          "SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 작동했습니다.",
-          "SERVO CH1 moved to configured angle.":"서보 CH1을 설정 각도로 작동했습니다.",
-          "SERVO CH2 set to 80 degrees.":"서보 CH2를 80°로 작동했습니다.",
-          "SERVO CH2 moved to configured angle.":"서보 CH2를 설정 각도로 작동했습니다.",
-          "SERVO CH2 command failed.":"서보 CH2 명령이 실패했습니다.",
-          "PYRO CH1 ignition output started.":"파이로 CH1 점화 출력을 시작했습니다.",
-          "Apogee detected. SERVO CH1 moved to configured angle.":"어포지 통과를 확인해 서보 CH1을 설정 각도로 작동했습니다.",
-          "Apogee backup time reached. SERVO CH1 moved.":"어포지 미검출 상태로 백업 시간이 되어 서보 CH1을 작동했습니다.",
-          "SERVO CH1 set to 0 degrees.":"서보 CH1을 0°로 작동했습니다.",
-          "SERVO CH1 command failed.":"서보 CH1 명령이 실패했습니다.",
-          "Virtual T+ started. No pyro output; CH1/CH2 servo schedule is active.":"가상 T+ 시작 · 파이로 출력 없이 서보 시퀀스를 실행합니다.",
-          "Mission standby rejected. Physical ARM is released; safety mode enabled.":"물리 ARM 해제 상태로 미션 대기가 거부되었습니다 · 안전 모드를 적용했습니다.",
-          "Mission standby rejected. ARM/separation mechanism is released; safety mode enabled.":"ARM 또는 단분리 장치가 해제된 상태라 미션 대기가 거부되었습니다 · 안전 모드를 적용했습니다.",
-          "Waiting for stable stage-1 physical ARM release.":"안정적인 1단 물리 ARM 해제를 기다리는 중입니다.",
-          "Waiting for physical ARM release or thrust-flight detection.":"물리 ARM 해제 또는 추력 비행 감지를 기다리는 중입니다.",
-          "Remote ARM release received.":"원격 ARM 해제 신호를 수신했습니다.",
-          "Local ARM release confirmed.":"로컬 ARM 해제를 확인했습니다.",
-          "Hall sensor confirmed magnet departure.":"홀센서에서 자석 이탈을 확인했습니다 · 2단 단분리로 판정합니다.",
-          "Ignition ended without stage-1 ARM release. Keep clear of the vehicle.":"점화 종료 후에도 1단 ARM 해제가 감지되지 않았습니다 · 발사체에 접근하지 마세요.",
+          "Stage-1 ARM released.":"1단 ARM이 풀렸습니다.",
+          "SERVO CH1 80 degree command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
+          "SERVO CH1 command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
+          "Backup time reached. SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 움직였습니다.",
+          "Backup time reached. SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
+          "No coasting by configured backup time. Separation executed.":"설정한 시간까지 연소가 끝난 것을 감지하지 못했습니다.",
+          "SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 움직였습니다.",
+          "SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
+          "SERVO CH2 set to 80 degrees.":"서보 CH2를 80°로 움직였습니다.",
+          "SERVO CH2 moved to configured angle.":"서보 CH2를 설정한 각도로 움직였습니다.",
+          "SERVO CH2 command failed.":"서보 CH2가 명령을 처리하지 못했습니다.",
+          "PYRO CH1 ignition output started.":"파이로 CH1에 점화 전류를 보내기 시작했습니다.",
+          "Apogee detected. SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
+          "Apogee backup time reached. SERVO CH1 moved.":"최고점을 감지하지 못해 예비 시간에 서보 CH1을 움직였습니다.",
+          "SERVO CH1 set to 0 degrees.":"서보 CH1을 0°로 움직였습니다.",
+          "SERVO CH1 command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
+          "Virtual T+ started. No pyro output; CH1/CH2 servo schedule is active.":"점화는 하지 않고 서보만 실제로 움직입니다.",
+          "Mission standby rejected. Physical ARM is released; safety mode enabled.":"ARM이 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.",
+          "Mission standby rejected. ARM/separation mechanism is released; safety mode enabled.":"ARM이나 단 분리 장치가 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.",
+          "Waiting for stable stage-1 physical ARM release.":"1단 ARM이 완전히 풀리기를 기다립니다. 접근하지 마세요.",
+          "Waiting for physical ARM release or thrust-flight detection.":"ARM이 풀리거나 추력이 감지되면 이륙으로 판단합니다. 접근하지 마세요.",
+          "Remote ARM release received.":"다른 단에서 ARM이 풀렸다는 신호를 받았습니다.",
+          "Local ARM release confirmed.":"이 단의 ARM이 풀린 것을 확인했습니다.",
+          "Hall sensor confirmed magnet departure.":"분리 감지 센서가 2단이 떨어진 것을 확인했습니다.",
+          "Ignition ended without stage-1 ARM release. Keep clear of the vehicle.":"점화가 끝났는데 1단 ARM이 풀리지 않았습니다. 기체에 접근하지 마세요.",
           "Remote telemetry confirms physical ARM release.":"원격 텔레메트리에서 물리 ARM 해제를 확인했습니다.",
           "Stage-1 ejection fallback uses separation time.":"단간 통신 단절 · 단분리 시각 기준으로 1단 사출 백업을 실행합니다.",
           "CH1 command failed. CH2 remains scheduled.":"서보 1 작동 실패 · 서보 2는 예정대로 실행합니다.",
@@ -225,7 +225,7 @@
         }
         const localized = localizeFirmwareMissionAlarm(event.title, event.message);
         const stagePrefix = eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
-        const title = stagePrefix + localized.title;
+        const title = (/[12]단/.test(localized.title) ? "" : stagePrefix) + localized.title;
         const message = localized.message;
         const rawTitle = normalizeMissionAlarmTitle(event.title);
         if(!isReplaySample && rawTitle === "ARM contact fault"){
@@ -247,7 +247,6 @@
             key:"hardware-mission-alarm-" + eventKey,
             title,
             duration:9000,
-            keep:true,
             forceToast:false
           });
         }
@@ -373,7 +372,8 @@
         if(!isFastReplaySeek){
           updateConnectionUI(true);
           addLogLine(t("linkEstablished", {src:srcTag}), "NET");
-          showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
+          // A simulation announces itself; it must not claim that a board is connected.
+          if(!simEnabled) showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
         }
       }
       if(!isReplaySample){
@@ -857,6 +857,7 @@
         localTplusActive = true;
       }
       updateParachuteDeployState(st, relayMask, !!ab, timeMs);
+      updateGyroRecoverySignals(data);
       latestTelemetry = {
         sw: swOn ? 1 : 0,
         swPhysical: physicalArmKnown ? (physicalArmOn ? 1 : 0) : null,

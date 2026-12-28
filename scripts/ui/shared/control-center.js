@@ -1,6 +1,6 @@
 /* Dock existing tool surfaces without replacing their controls or command lifecycle. */
 const controlCenterSurfaceSpecs = Object.freeze({
-  daqValveUnlockOverlay:{title:"밸브 제어 잠금 해제", close:"#daqValveUnlockCancel", width:400, contextual:true},
+  daqValveUnlockOverlay:{title:"밸브 제어 잠금 해제", close:"#daqValveUnlockCancel", width:400, contextual:true, returnHome:true},
   settingsOverlay:{title:"설정", close:"#settingsClose", width:480, dismiss:()=>hideSettings()},
   loadcellOverlay:{title:"로드셀 보정", close:"#loadcellClose", width:440},
   chipTempOverlay:{title:"칩 온도", close:"#chipTempClose", width:480},
@@ -34,25 +34,38 @@ function isControlCenterSurface(node){
 }
 function hasControlCenterSurface(){ return controlCenterSurfaceStack.length > 0; }
 
+// The desktop drawer shows one group of rows at a time; phones ignore the choice and list everything.
+function setControlCenterTab(name){
+  const panel = document.getElementById("controlCenterPanel");
+  if(!panel) return;
+  panel.dataset.controlTab = name;
+  panel.querySelectorAll("[data-control-tab-target]").forEach(button=>{
+    button.setAttribute("aria-pressed", String(button.dataset.controlTabTarget === name));
+  });
+  document.getElementById("controlCenterHome").scrollTop = 0;
+}
+
 function refreshControlCenterSurface(){
   const panel = document.getElementById("controlCenterPanel");
   if(!panel) return;
   const top = controlCenterSurfaceStack[controlCenterSurfaceStack.length - 1];
   const home = document.getElementById("controlCenterHome");
   const content = document.getElementById("controlCenterContent");
-  const back = panel.querySelector('[data-control-center-action="back"]');
   const title = document.getElementById("controlCenterPageTitle");
   if(title) title.textContent = top ? top.spec.title : "제어 센터";
   if(home) home.hidden = !!top;
   if(content) content.hidden = !top;
-  if(back){
-    back.hidden = !top;
-    back.setAttribute("aria-label", controlCenterSurfaceStack.length > 1 ? "이전 화면으로" : "제어 센터 메뉴로");
-    back.disabled = !!top && !top.spec.close && !top.spec.dismiss;
-  }
   const close = panel.querySelector(".control-center-close");
-  if(close) close.disabled = !!top && !top.spec.close && !top.spec.dismiss;
-  panel.classList.toggle("is-detail", !!top);
+  if(close){
+    close.disabled = !!top && !top.spec.close && !top.spec.dismiss;
+    close.textContent = isDesktopLayout() && top && /Cancel/.test(top.spec.close || "") ? "취소" : "닫기";
+    close.setAttribute("aria-label", top ? top.spec.title + " 닫기" : "제어 센터 닫기");
+  }
+  if(top) setSideModalIcon(panel, top.node.id);
+  // On desktop, settings fill the same right-hand drawer as the control center; other tools use the side card.
+  const inDrawer = !!top && top.node.id === "settingsOverlay" && isDesktopLayout();
+  panel.classList.toggle("is-detail", !!top && !inDrawer);
+  panel.classList.toggle("is-settings", inDrawer);
   if(top) panel.style.setProperty("--control-center-detail-width", top.spec.width + "px");
   else panel.style.removeProperty("--control-center-detail-width");
   controlCenterSurfaceStack.forEach(entry=>{
@@ -68,10 +81,15 @@ function mountControlCenterSurface(node){
   const content = document.getElementById("controlCenterContent");
   if(!spec || !content || (spec.contextual && !controlCenterIsOpen())) return false;
   if(isControlCenterSurface(node)) return true;
+  hideStatusDetail();
   const dialog = node.querySelector('[role="dialog"], [role="alertdialog"]');
-  controlCenterSurfaceStack.push({node, spec, parent:node.parentNode, next:node.nextSibling,
+  // The panel's own bottom button stands in for this one on desktop.
+  const ownClose = spec.close && node.querySelector(spec.close);
+  if(ownClose) ownClose.setAttribute("data-panel-close", "");
+  controlCenterSurfaceStack.push({node, spec, ownClose, parent:node.parentNode, next:node.nextSibling,
     dialog, modal:dialog && dialog.getAttribute("aria-modal"), inert:node.inert,
-    focus:document.activeElement, scroll:el.controlCenterPanel.scrollTop, contentScroll:content.scrollTop});
+    focus:document.activeElement, scroll:el.controlCenterPanel.scrollTop, contentScroll:content.scrollTop,
+    homeScroll:document.getElementById("controlCenterHome").scrollTop});
   content.appendChild(node);
   node.classList.add("control-center-surface");
   if(dialog) dialog.setAttribute("aria-modal", "false");
@@ -89,6 +107,7 @@ function releaseControlCenterSurface(node){
   const entry = controlCenterSurfaceStack.splice(index, 1)[0];
   node.classList.remove("control-center-surface", "is-control-center-suspended");
   node.inert = entry.inert;
+  if(entry.ownClose) entry.ownClose.removeAttribute("data-panel-close");
   if(entry.dialog){
     if(entry.modal == null) entry.dialog.removeAttribute("aria-modal");
     else entry.dialog.setAttribute("aria-modal", entry.modal);
@@ -98,10 +117,13 @@ function releaseControlCenterSurface(node){
   if(wasTop){
     el.controlCenterPanel.scrollTop = entry.scroll;
     document.getElementById("controlCenterContent").scrollTop = entry.contentScroll;
+    document.getElementById("controlCenterHome").scrollTop = entry.homeScroll;
     if(entry.focus && entry.focus.isConnected && !entry.focus.closest('[hidden],.hidden,[inert]')){
       entry.focus.focus({preventScroll:true});
     }
   }
+  // On desktop a finished tool leaves nothing open, like any other modal.
+  if(!controlCenterSurfaceStack.length && !entry.spec.returnHome && isDesktopLayout() && controlCenterIsOpen()) setControlCenterOpen(false);
   return true;
 }
 
@@ -119,7 +141,8 @@ function dismissControlCenterSurface(){
   return !isControlCenterSurface(entry.node);
 }
 
-function navigateControlCenterBack(){
+// The one way out of a tool: leave a storage sub-list, then a nested tool, then the tool itself.
+function closeControlCenterSurface(){
   const entry = controlCenterSurfaceStack[controlCenterSurfaceStack.length - 1];
   if(entry && entry.node.id === "dataListOverlay"){
     const back = entry.node.querySelector("#dataListBackBtn");
@@ -128,7 +151,8 @@ function navigateControlCenterBack(){
       return;
     }
   }
-  dismissControlCenterSurface();
+  if(controlCenterSurfaceStack.length > 1 || (entry && entry.spec.returnHome)) dismissControlCenterSurface();
+  else setControlCenterOpen(false);
 }
 
 function dismissAllControlCenterSurfaces(){

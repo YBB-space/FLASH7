@@ -29,7 +29,8 @@ function getGyroLaunchRailState(altitudeM,departed=false){
 function getGyroLaunchVehicleQuat(pitchDeg,yawDeg,rollDeg){
   // Mesh +Y is the longitudinal axis; simulator pitch is elevation above the horizon.
   const elevation=Math.max(-90,Math.min(90,Number(pitchDeg)||0))*Math.PI/180,heading=(Number(yawDeg)||0)*Math.PI/180;
-  const axis=[Math.cos(elevation)*Math.sin(heading),Math.sin(elevation),Math.cos(elevation)*Math.cos(heading)],w=Math.sqrt(Math.max(0,(1+axis[1])/2));
+  // World -X is east: with +Y up and +Z north this is the unmirrored, right-handed frame.
+  const axis=[-Math.cos(elevation)*Math.sin(heading),Math.sin(elevation),Math.cos(elevation)*Math.cos(heading)],w=Math.sqrt(Math.max(0,(1+axis[1])/2));
   const tilt=w<1e-6?[0,1,0,0]:[w,axis[2]/(2*w),0,-axis[0]/(2*w)];
   const roll=quatFromAxisAngle([0,1,0],(Number(rollDeg)||0)*Math.PI/180);
   // Heading selects the direction of tilt. Only roll twists the body about +Y;
@@ -43,10 +44,28 @@ function constrainGyroLaunchRailFrame(path,quaternion,locked){
   path.current.x=0;path.current.z=0;
   return getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0);
 }
-function positionGyroLaunchPadPath(path,units){
-  const lift=(GYRO_LAUNCH_RAIL.nozzleM-.05)/getGyroSceneMetersPerUnit(units),raised=point=>({...point,y:point.y+lift});
-  path.current=raised(path.current);path.trailWorldPoints=path.trailWorldPoints.map(raised);
-  path.bounds={...path.bounds,minY:path.bounds.minY+lift,maxY:path.bounds.maxY+lift};path.lookTarget=raised(path.lookTarget);
+function getGyroLaunchPadBaseLift(units){
+  return (GYRO_LAUNCH_RAIL.nozzleM-.05)/getGyroSceneMetersPerUnit(units);
+}
+// The simulator knows its true ground track. Received flights keep their own estimated path.
+function createGyroGroundTrackReader(track,units){
+  let index=0;
+  return ms=>{
+    if(!track.length) return {x:0,z:0};
+    if(track[index].ms>ms) index=0;
+    while(index+1<track.length && track[index+1].ms<=ms) index++;
+    const from=track[index],to=track[Math.min(index+1,track.length-1)],t=to.ms>from.ms?clampLocal((ms-from.ms)/(to.ms-from.ms),0,1):0;
+    // Scene axes: -x is east, +z is north.
+    return {x:-(from.east+(to.east-from.east)*t)/units,z:(from.north+(to.north-from.north)*t)/units};
+  };
+}
+function positionGyroLaunchPadPath(path,metersPerUnit,track=simState.groundTrack){
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),lift=getGyroLaunchPadBaseLift(units),at=createGyroGroundTrackReader(track,units);
+  const placed=point=>({...point,...at(point.ms),y:point.y+lift});
+  path.trailWorldPoints=path.trailWorldPoints.map(placed);path.current=placed(path.current);
+  const points=[...path.trailWorldPoints,path.current],range=(axis,pick)=>points.reduce((value,point)=>pick(value,point[axis]),points[0][axis]);
+  path.bounds={...path.bounds,minX:range('x',Math.min),maxX:range('x',Math.max),minZ:range('z',Math.min),maxZ:range('z',Math.max),minY:path.bounds.minY+lift,maxY:path.bounds.maxY+lift};
+  path.lookTarget={...path.current,y:path.lookTarget.y+lift};
 }
 function buildGyroLaunchPadGeometry(){
   const pad={pos:[],norm:[],col:[]},guides={pos:[],norm:[],col:[]};
@@ -82,21 +101,28 @@ function buildGyroLaunchPadGeometry(){
     beam(guides,[x,y,-.053*Math.SQRT2],[x,y,guideZ],.018,.018,dark);
     beam(guides,[x,y-.011,guideZ],[x,y+.011,guideZ],.027,.012,steel);
   }
-  return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},railBaseM:base,railTopM:top};
+  // Lower guide first: when the airframe separates, the upper one leaves with the forward section.
+  const upperGuide={pos:guides.pos.slice(guides.pos.length/2),norm:guides.norm.slice(guides.norm.length/2),col:guides.col.slice(guides.col.length/2)};
+  return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},upperGuide:{...upperGuide,count:upperGuide.pos.length/3},railBaseM:base,railTopM:top};
 }
 function createGyroLaunchPadBuffers(gl){
   const geometry=buildGyroLaunchPadGeometry(),upload=mesh=>({count:mesh.count,posBuf:createGyroArrayBuffer(gl,mesh.pos,gl.STATIC_DRAW),normBuf:createGyroArrayBuffer(gl,mesh.norm,gl.STATIC_DRAW),colBuf:createGyroArrayBuffer(gl,mesh.col,gl.STATIC_DRAW)});
-  return {pad:upload(geometry.pad),guides:upload(geometry.guides)};
+  return {pad:upload(geometry.pad),guides:upload(geometry.guides),upperGuide:upload(geometry.upperGuide)};
 }
 function disposeGyroLaunchPadBuffers(gl,buffers){for(const mesh of Object.values(buffers||{}))for(const key of ['posBuf','normBuf','colBuf'])if(mesh[key])gl.deleteBuffer(mesh[key]);}
-function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation){
-  const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),buffers=gyroGl.launchPad;
+function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation,metersPerUnit=gyroSceneView.metersPerUnit,recoveryFrame=null){
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),buffers=gyroGl.launchPad;
   if(!buffers)return;
   const scale=mat4Scale(1/units,1/units,1/units);
   const displayFrame=mat4Mul(getGyroLaunchPadDisplayRotation(),scale);
   const padRotation=quatToMat4(getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0));
   const padStyle={...style,materialDetail:0,colorLift:0,sheen:.05,fogNear:120/units,fogFar:500/units};
   const padModel=mat4Mul(padRotation,displayFrame);
-  const guideModel=mat4Mul(mat4Translate(rocketPosition.x,rocketPosition.y,rocketPosition.z),mat4Mul(rocketRotation,displayFrame));
-  for(const [mesh,model]of [[buffers.pad,padModel],[buffers.guides,guideModel]])drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,mesh.count,model,view,padStyle);
+  const guideModelAt=(position,rotation)=>mat4Mul(mat4Translate(position.x,position.y,position.z),mat4Mul(rotation,displayFrame));
+  const draws=[[buffers.pad,padModel,buffers.pad.count]];
+  if(recoveryFrame){
+    const model=section=>guideModelAt({x:section.center[0]/units,y:section.center[1]/units,z:section.center[2]/units},quatToMat4(section.quaternion));
+    draws.push([buffers.guides,model(recoveryFrame.pose.aft),buffers.guides.count/2],[buffers.upperGuide,model(getGyroRecoveryForwardOrigin(recoveryFrame.pose)),buffers.upperGuide.count]);
+  }else draws.push([buffers.guides,guideModelAt(rocketPosition,rocketRotation),buffers.guides.count]);
+  for(const [mesh,model,count]of draws)drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,count,model,view,padStyle);
 }

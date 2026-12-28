@@ -7,6 +7,16 @@ function sourceFunction(file,name){
  return next<0?tail:tail.slice(0,next+1);
 }
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};}
+// A visible page takes the newest packet per paint; a background tab never paints, so every packet goes straight through.
+{
+ const got=[],frames=[];const c=vm.createContext({document:{hidden:false},serialConnected:true,pendingSerialTelemetrySample:null,serialTelemetryFrameHandle:0,
+  requestAnimationFrame:f=>frames.push(f),cancelAnimationFrame:id=>{frames[id-1]=null;},clearTimeout(){},onIncomingSample:sample=>got.push(sample)});
+ vm.runInContext(['cancelSerialTelemetryFrame','flushQueuedSerialTelemetry','queueSerialTelemetrySample'].map(name=>sourceFunction('flash7-transport.js',name)).join('\n'),c);
+ const queue=n=>vm.runInContext(`queueSerialTelemetrySample(${n})`,c);
+ queue(1);queue(2);assert.deepEqual(got,[]);frames.shift()();assert.deepEqual(got,[2]);
+ queue(3);c.document.hidden=true;queue(4);queue(5);assert.deepEqual(got,[2,4,5],'live data keeps arriving in a background tab');assert.equal(c.serialTelemetryFrameHandle,0);
+ c.document.hidden=false;queue(6);assert.equal(got.length,3);frames.at(-1)();assert.deepEqual(got,[2,4,5,6]);
+}
 const tick=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 function serialFixture(){
  const calls=[],picker=deferred(),cleanup=deferred();
@@ -61,7 +71,7 @@ function serialFixture(){
  // It must not switch to USB or overwrite the manual wizard's stage.
  for(const pauseAt of ['wifi','ports']){
   const gate=deferred(),calls=[];let connected=0;
-  const c=vm.createContext({Date,simEnabled:false,replayUiActive:false,replaySourceActive:false,
+  const c=vm.createContext({Date,simEnabled:false,replayUiActive:false,replaySourceActive:false,welcomeSimulationMode:null,
    welcomeDashboardEntered:false,autoWifiConnectBusy:false,welcomeBoardSearchBusy:false,
    serialConnected:false,serialConnectStage:'idle',serialConnectBusy:false,wifiConnectStage:'idle',
    serialEnabled:false,welcomeDiscoveryEpoch:0,lastAutoSerialScanMs:0,wsConnected:false,wsRetryTimer:null,

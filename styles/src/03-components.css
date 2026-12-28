@@ -2497,48 +2497,6 @@ body.camera-view-active .mobile-board-header{display:none !important}
   backdrop-filter:blur(10px) saturate(112%);
   -webkit-backdrop-filter:blur(10px) saturate(112%);
 }
-.camera-sequence-dock{
-  position:absolute;
-  top:calc(46px + env(safe-area-inset-top, 0px));
-  right:auto;
-  left:32px;
-  z-index:8;
-  width:clamp(300px,27vw,420px);
-  display:grid;
-  justify-items:start;
-  gap:5px;
-  color:rgba(190,196,204,.68);
-  font-family:"SF Pro Display","Inter","Segoe UI",Arial,sans-serif;
-  letter-spacing:.03em;
-  text-shadow:0 3px 14px rgba(0,0,0,.9);
-}
-.camera-sequence-kicker{
-  display:block;
-  max-width:100%;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  text-align:left;
-  font-family:"SF Pro Display","Helvetica Neue","Inter","Segoe UI",Arial,sans-serif;
-  font-size:clamp(12px,.82vw,14px);
-  font-weight:300;
-  line-height:1.25;
-  letter-spacing:.09em;
-  text-transform:uppercase;
-  color:rgba(226,232,240,.66);
-  text-shadow:0 2px 12px rgba(0,0,0,.72);
-}
-.camera-sequence-heading{
-  display:flex;
-  align-items:center;
-  justify-content:flex-start;
-  gap:10px;
-  width:100%;
-  min-width:0;
-}
-.camera-sequence-heading .camera-sequence-kicker{
-  min-width:0;
-}
 .camera-hud-stage-source{
   display:flex;
   flex:0 0 auto;
@@ -2571,30 +2529,6 @@ body.camera-view-active .mobile-board-header{display:none !important}
   box-shadow:0 0 7px rgba(34,197,94,.72);
 }
 .camera-hud-stage-source.hidden{display:none !important}
-.camera-sequence-time{
-  display:flex;
-  align-items:baseline;
-  gap:9px;
-}
-body.camera-view-active .camera-sequence-time .camera-tmark{
-  color:rgba(190,196,204,.68) !important;
-  font-size:clamp(17px,1.2vw,19px) !important;
-  font-weight:400 !important;
-}
-body.camera-view-active .camera-sequence-time .camera-count-time{
-  min-width:0;
-  color:#fff;
-  font-size:clamp(42px,3.2vw,48px) !important;
-  font-weight:200 !important;
-  letter-spacing:.025em;
-  font-variant-numeric:tabular-nums lining-nums;
-}
-.camera-sequence-rule{
-  display:none;
-}
-.camera-sequence-dock.is-tplus .camera-sequence-rule{
-  display:none;
-}
 .camera-control-menu-layer{
   position:absolute;
   inset:0;
@@ -2852,106 +2786,16 @@ body.camera-view-active .camera-sequence-time .camera-count-time{
   gap:26px;
   padding:30px 36px calc(26px + env(safe-area-inset-bottom, 0px));
 }
-.camera-hud-left{
-  display:flex !important;
-  align-items:flex-end;
-  justify-content:flex-start;
-  gap:16px;
-  padding-bottom:6px;
-}
-body.camera-view-active .camera-hud-left.hidden{
-  display:none !important;
-}
-body.camera-view-active .camera-hud-left:not(.hidden) .camera-gauge--alt{
-  animation:camera-flight-gauge-enter .76s cubic-bezier(.14,.86,.18,1) both;
-}
-body.camera-view-active .camera-hud-left:not(.hidden) .camera-gauge--speed{
-  animation:camera-flight-gauge-enter .80s .09s cubic-bezier(.14,.86,.18,1) both;
-}
 @keyframes camera-flight-gauge-enter{
   0%{opacity:0;transform:translate3d(-58px,38px,0) scale(.68)}
   48%{opacity:1;transform:translate3d(8px,-7px,0) scale(1.06)}
   72%{transform:translate3d(-3px,2px,0) scale(.985)}
   100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
 }
-.camera-gauge{
-  --gColor:rgba(255,255,255,.9);
-  width:160px;
-  height:160px;
-  position:relative;
-  display:grid;
-  place-items:center;
-  filter:drop-shadow(0 18px 46px rgba(0,0,0,.32));
-}
-.camera-gauge--speed{--gColor:#38bdf8}
-.camera-gauge--accel{--gColor:#f59e0b}
-.camera-gauge--alt{--gColor:#22c55e}
-.camera-gauge::before{
-  content:"";
-  position:absolute;
-  inset:0;
-  border-radius:999px;
-  background:rgba(0,0,0,.22);
-  border:1px solid rgba(255,255,255,.12);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.06);
-  backdrop-filter:blur(10px) saturate(110%);
-  -webkit-backdrop-filter:blur(10px) saturate(110%);
-}
-.camera-gauge-svg{
-  width:100%;
-  height:100%;
-  display:block;
-  position:relative;
-  z-index:1;
-}
-.camera-gauge-track,
-.camera-gauge-prog{
-  stroke-width:4;
-  fill:none;
-  stroke-linecap:round;
-}
-.camera-gauge-track{stroke:rgba(255,255,255,.14)}
-.camera-gauge-prog{
-  stroke:var(--gColor);
-  filter:drop-shadow(0 0 10px rgba(255,255,255,.08));
-}
-.camera-gauge-center{
-  position:absolute;
-  inset:0;
-  z-index:2;
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  justify-content:center;
-  text-align:center;
-}
-.camera-gauge-label,
-.camera-gauge-unit,
 .camera-hud-mission,
 .camera-mode-kicker,
-.camera-tmark,
 .camera-hud-meta{
   font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
-}
-.camera-gauge-label{
-  font-size:10px;
-  letter-spacing:.18em;
-  color:rgba(226,232,240,.82);
-}
-.camera-gauge-value{
-  margin-top:8px;
-  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
-  font-size:28px;
-  font-weight:900;
-  line-height:1;
-  color:rgba(248,250,252,.98);
-  text-shadow:0 20px 50px rgba(0,0,0,.70);
-}
-.camera-gauge-unit{
-  margin-top:6px;
-  font-size:10px;
-  letter-spacing:.16em;
-  color:rgba(148,163,184,.92);
 }
 .camera-hud-mission{
   max-width:min(720px,70vw);
@@ -3033,33 +2877,6 @@ body.camera-view-active .camera-hud-left:not(.hidden) .camera-gauge--speed{
   min-height:48px;
   margin-top:2px;
 }
-.camera-center-countdown .camera-count-time{
-  min-width:0;
-  text-align:center;
-  font-size:42px;
-}
-.camera-center-countdown .camera-tmark{
-  font-size:18px;
-}
-.camera-tmark{
-  font-size:18px;
-  font-weight:850;
-  letter-spacing:.22em;
-  color:rgba(255,255,255,.82);
-}
-.camera-count-time{
-  min-width:280px;
-  text-align:right;
-  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
-  font-variant-numeric:tabular-nums;
-  font-size:64px;
-  font-weight:250;
-  letter-spacing:.10em;
-  line-height:1;
-  color:rgba(255,255,255,.98);
-  -webkit-text-stroke:.45px rgba(0,0,0,.32);
-  text-shadow:0 2px 0 rgba(0,0,0,.35),0 22px 60px rgba(0,0,0,.72),0 0 18px rgba(255,255,255,.10);
-}
 @media(max-width:1100px){
   .camera-hud{height:370px}
   .camera-hud-inner{
@@ -3067,11 +2884,8 @@ body.camera-view-active .camera-hud-left:not(.hidden) .camera-gauge--speed{
     gap:12px;
     padding:24px 18px calc(18px + env(safe-area-inset-bottom, 0px));
   }
-  .camera-hud-left{justify-content:center;order:2}
     .camera-count-wrap{align-items:center;width:min(560px,96vw)}
   .camera-count-row{justify-content:center}
-  .camera-count-time{text-align:center;min-width:auto;font-size:56px}
-  .camera-gauge{width:150px;height:150px}
 }
 body.camera-view-active .side-nav-mobile{
   display:none !important;
@@ -3356,8 +3170,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
   body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-placeholder{
     z-index:5 !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-hud,
-  body.camera-view-active.camera-gyro-plus-layout .camera-sequence-dock{
+  body.camera-view-active.camera-gyro-plus-layout .camera-hud{
     display:block !important;
     z-index:8 !important;
   }
@@ -4234,10 +4047,6 @@ html body #dataDownloadConfirmOverlay.mobile-chart-picker-overlay:not(.hidden),
 html body #dataResetConfirmOverlay.mobile-chart-picker-overlay:not(.hidden){
   display:flex !important;
 }
-body.camera-view-active .camera-gauge{
-  --gColor:rgba(255,255,255,.96) !important;
-  filter:drop-shadow(0 14px 34px rgba(0,0,0,.56)) !important;
-}
 
 /*
  * Desktop download confirmation is deliberately isolated from the mobile
@@ -4608,44 +4417,16 @@ html.storage-download-active body > :not(#storageDownloadProgressOverlay){
     transition:none !important;
   }
 }
-body.camera-view-active .camera-gauge::before{
-  background:rgba(0,0,0,.18) !important;
-  border-color:rgba(255,255,255,.22) !important;
-  box-shadow:none !important;
-  backdrop-filter:none !important;
-  -webkit-backdrop-filter:none !important;
-}
-body.camera-view-active .camera-gauge-track{
-  stroke:rgba(255,255,255,.20) !important;
-  stroke-width:3 !important;
-}
-body.camera-view-active .camera-gauge-prog{
-  stroke:rgba(255,255,255,.96) !important;
-  stroke-width:3 !important;
-  filter:none !important;
-}
-body.camera-view-active .camera-gauge-label,
-body.camera-view-active .camera-gauge-unit,
 body.camera-view-active .camera-hud-mission,
 body.camera-view-active .camera-mode-kicker,
-body.camera-view-active .camera-tmark,
 body.camera-view-active .camera-hud-meta{
   font-family:"Arial Narrow","Helvetica Neue",Arial,sans-serif !important;
   font-weight:700 !important;
   letter-spacing:.16em !important;
 }
-body.camera-view-active .camera-gauge-label,
-body.camera-view-active .camera-gauge-unit,
 body.camera-view-active .camera-hud-meta,
 body.camera-view-active .camera-mode-kicker{
   color:rgba(255,255,255,.70) !important;
-}
-body.camera-view-active .camera-gauge-value{
-  font-family:"Helvetica Neue",Arial,sans-serif !important;
-  font-size:30px !important;
-  font-weight:500 !important;
-  color:rgba(255,255,255,.98) !important;
-  text-shadow:0 3px 14px rgba(0,0,0,.8) !important;
 }
 body.camera-view-active .camera-hud-mission{
   color:rgba(255,255,255,.82) !important;
@@ -4672,25 +4453,6 @@ body.camera-view-active .camera-hud-state.status-bad{
 body.camera-view-active .camera-hud-meta strong{
   color:#fff !important;
   font-weight:800 !important;
-}
-body.camera-view-active .camera-count-time{
-  font-family:"SF Pro Display","Inter","Segoe UI",Arial,sans-serif !important;
-  color:#fff !important;
-  font-size:64px !important;
-  font-weight:300 !important;
-  letter-spacing:.03em !important;
-  font-variant-numeric:tabular-nums lining-nums !important;
-  font-feature-settings:"tnum" 1,"lnum" 1 !important;
-  -webkit-text-stroke:0 !important;
-  text-shadow:0 4px 24px rgba(0,0,0,.88) !important;
-}
-body.camera-view-active .camera-tmark{
-  font-family:"SF Pro Display","Inter","Segoe UI",Arial,sans-serif !important;
-  color:rgba(190,196,204,.68) !important;
-  font-size:18px !important;
-  font-weight:300 !important;
-  letter-spacing:.03em !important;
-  line-height:1 !important;
 }
 
 /* Camera page gyro preview mount. The preview itself keeps its existing design. */
@@ -4798,16 +4560,9 @@ body.camera-view-active .camera-tmark{
 .camera-hud-attitude-group.hidden{
   display:none !important;
 }
-.camera-hud-attitude-group:not(.hidden) > .camera-gauge--alt{
-  animation:camera-altitude-gauge-enter .78s cubic-bezier(.14,.86,.18,1) both;
-  will-change:transform,opacity;
-}
 .camera-hud-attitude-group:not(.hidden) > .camera-gyro-preview-mount{
   animation:camera-gyro-preview-enter .92s .08s cubic-bezier(.14,.86,.18,1) both;
   will-change:transform,opacity,filter;
-}
-.camera-hud-attitude-group:not(.hidden) .camera-gauge--alt .camera-gauge-center{
-  animation:camera-instrument-copy-enter .42s .22s ease-out both;
 }
 .camera-hud-attitude-group:not(.hidden) .camera-attitude-rings{
   animation:camera-attitude-rings-enter .72s .18s cubic-bezier(.14,.86,.18,1) both;
@@ -4823,12 +4578,9 @@ body.camera-view-active .camera-tmark{
   transform-origin:50% 50%;
   animation:camera-attitude-meridian-sweep .94s .24s cubic-bezier(.12,.82,.18,1) both;
 }
-.camera-hud-attitude-group.is-stage-separating > .camera-gauge--alt,
 .camera-hud-attitude-group.is-stage-separating > .camera-gyro-preview-mount,
-.camera-hud-attitude-group.is-stage-separating .camera-gauge-center,
 .camera-hud-attitude-group.is-stage-separating .camera-attitude-rings,
-.camera-hud-attitude-group.is-stage-separating .camera-attitude-ring,
-body.camera-view-active .camera-hud-left.is-stage-separating .camera-gauge{
+.camera-hud-attitude-group.is-stage-separating .camera-attitude-ring{
   animation:none !important;
 }
 @keyframes camera-altitude-gauge-enter{
@@ -4873,15 +4625,11 @@ body.camera-view-active .camera-hud-left.is-stage-separating .camera-gauge{
   100%{opacity:1;transform:rotate(0) scale(1)}
 }
 @media(prefers-reduced-motion:reduce){
-  .camera-hud-attitude-group:not(.hidden) > .camera-gauge--alt,
   .camera-hud-attitude-group:not(.hidden) > .camera-gyro-preview-mount,
-  .camera-hud-attitude-group:not(.hidden) .camera-gauge--alt .camera-gauge-center,
   .camera-hud-attitude-group:not(.hidden) .camera-attitude-rings,
   .camera-hud-attitude-group:not(.hidden) .camera-attitude-ring--outer,
   .camera-hud-attitude-group:not(.hidden) .camera-attitude-ring--horizon,
-  .camera-hud-attitude-group:not(.hidden) .camera-attitude-ring--meridian,
-  body.camera-view-active .camera-hud-left:not(.hidden) .camera-gauge--alt,
-  body.camera-view-active .camera-hud-left:not(.hidden) .camera-gauge--speed{
+  .camera-hud-attitude-group:not(.hidden) .camera-attitude-ring--meridian{
     animation:none;
   }
 }
@@ -4956,87 +4704,11 @@ body.camera-view-active #gyro3dViewport.is-camera-preview-mounted .status-gyro-b
   border-color:rgba(255,255,255,.28) !important;
   color:#fff !important;
 }
-body.camera-view-active .camera-hud-left{
-  position:absolute;
-  left:36px;
-  bottom:calc(32px + env(safe-area-inset-bottom, 0px));
-  padding:0;
-}
 
 /* Compact broadcast instruments: label/unit and value. */
-body.camera-view-active .camera-gauge{
-  width:clamp(152px,11vw,184px) !important;
-  height:auto !important;
-  min-height:76px;
-  display:flex !important;
-  flex-direction:column;
-  align-items:stretch;
-  justify-content:flex-end;
-  filter:drop-shadow(0 3px 12px rgba(0,0,0,.42)) !important;
-}
-body.camera-view-active .camera-gauge::before,
-body.camera-view-active .camera-gauge-svg{
-  display:none !important;
-}
-body.camera-view-active .camera-gauge-readout{
-  display:grid;
-  grid-template-columns:max-content max-content;
-  align-items:center;
-  min-height:52px;
-  column-gap:13px;
-}
-body.camera-view-active .camera-gauge-copy{
-  min-width:0;
-  display:flex;
-  flex-direction:column;
-  justify-content:center;
-  align-items:flex-start;
-  gap:4px;
-}
-body.camera-view-active .camera-gauge-label{
-  overflow:hidden;
-  max-width:100%;
-  color:rgba(255,255,255,.80) !important;
-  font-size:11px !important;
-  font-weight:600 !important;
-  line-height:1;
-  letter-spacing:.11em !important;
-  white-space:nowrap;
-}
-body.camera-view-active .camera-gauge-unit{
-  margin:0 !important;
-  color:rgba(255,255,255,.62) !important;
-  font-size:10px !important;
-  font-weight:500 !important;
-  line-height:1;
-  letter-spacing:.10em !important;
-  text-transform:none;
-}
-body.camera-view-active .camera-gauge-value{
-  margin:0 !important;
-  justify-self:start;
-  min-width:0;
-  font-size:34px !important;
-  font-weight:300 !important;
-  line-height:1 !important;
-  letter-spacing:-.035em;
-  font-variant-numeric:tabular-nums;
-  text-shadow:0 2px 10px rgba(0,0,0,.70) !important;
-}
-
-body.camera-view-active .camera-hud-left{
-  align-items:flex-end;
-  gap:26px;
-}
 body.camera-view-active .camera-hud-attitude-group{
   align-items:flex-end;
   gap:22px;
-}
-
-body.camera-view-active .camera-center-countdown .camera-count-time{
-  min-width:0 !important;
-  font-size:42px !important;
-  color:#fff !important;
 }
 @media(max-width:1100px){
   .camera-gyro-preview-mount{
@@ -5061,17 +4733,6 @@ body.camera-view-active .camera-center-countdown .camera-count-time{
     right:18px;
     bottom:calc(220px + env(safe-area-inset-bottom, 0px));
   }
-  .camera-sequence-dock{right:auto;left:18px;width:min(320px,72vw)}
-  .camera-hud-attitude-group .camera-gauge{
-    width:140px;
-    height:140px;
-  }
-  body.camera-view-active .camera-hud-left{
-    left:18px;
-    bottom:calc(24px + env(safe-area-inset-bottom, 0px));
-  }
-    body.camera-view-active .camera-center-countdown .camera-count-time{font-size:32px !important}
-  body.camera-view-active .camera-center-countdown .camera-tmark{font-size:15px !important}
 }
 
 /* Mobile uses the page header and in-context controls instead of a bottom menu. */
@@ -5116,26 +4777,27 @@ body.camera-view-active .camera-center-countdown .camera-count-time{
 
 .desktop-nav-abort{display:none}
 
-/* A single bottom-center sequence action stays clear of the side instruments. */
+/* The sequence stop sits at the middle of the right edge, drawn like the modal cards. It is above the right-hand
+   panels and steps to their left (--desktop-abort-right, set in layout.js), so nothing ever covers it. */
 @media (min-width:901px){
   body .desktop-nav-abort{
-    position:fixed;top:auto;right:auto;left:50%;bottom:calc(36px + env(safe-area-inset-bottom,0px));
-    z-index:90910;display:none;align-items:center;justify-content:center;gap:8px;
-    width:auto;min-width:142px;height:42px;min-height:42px;padding:0 18px;
-    border:1px solid rgba(217,155,165,.34);border-radius:14px;
-    background:rgba(69,31,40,.66);color:#e5b9c1;
-    box-shadow:inset 0 1px 0 #ffffff13,0 8px 24px #0003;
-    -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
-    transform:translateX(-50%);font:600 11px/1 "Helvetica Neue",Arial,sans-serif;
-    letter-spacing:.08em;transition:background .16s ease,border-color .16s ease,transform .12s ease;
+    position:fixed;right:var(--desktop-abort-right,18px);top:calc((100dvh - var(--replay-transport-height,0px)) / 2);
+    z-index:90950;display:none;align-items:center;justify-content:center;gap:9px;
+    width:auto;height:44px;min-height:44px;padding:0 17px 0 14px;
+    border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;box-shadow:none;
+    margin:-22px 0 0;transform:none;font:600 12px/1 "Helvetica Neue","Inter","Segoe UI",Arial,sans-serif;
+    letter-spacing:.02em;white-space:nowrap;transition:right .18s ease,background-color .16s ease,border-color .16s ease;
   }
   body .desktop-nav-abort.is-visible{display:flex}
-  body .desktop-nav-abort svg{width:16px;height:16px;stroke:none;fill:currentColor}
+  body .desktop-nav-abort svg{width:19px;height:19px;fill:none;stroke:#ef7180;stroke-width:1.5}
+  body .desktop-nav-abort svg rect{fill:#ef7180;stroke:none}
   body .desktop-nav-abort:disabled{cursor:not-allowed;opacity:.45}
   body .desktop-nav-abort.is-active:not(:disabled){cursor:pointer}
-  body .desktop-nav-abort.is-active:not(:disabled):hover{transform:translateX(-50%);background:rgba(94,41,53,.8);border-color:rgba(222,159,171,.6);color:#f3d2d8}
-  body .desktop-nav-abort.is-active:not(:disabled):active{transform:translateX(-50%) scale(.97)}
-  body .desktop-nav-abort:focus-visible{outline:2px solid #d9a3ad;outline-offset:4px}
+  /* Shared button styles move buttons on hover and press; this one must stay under the pointer. */
+  body .desktop-nav-abort.is-active:not(:disabled):is(:hover,:active){transform:none}
+  body .desktop-nav-abort.is-active:not(:disabled):hover{background:#231a1d;border-color:#8a4a54}
+  body .desktop-nav-abort.is-active:not(:disabled):active{background:#2d1e22}
+  body .desktop-nav-abort:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:3px}
   body.camera-view-active #dashboardView{
     left:clamp(18px,2vw,34px) !important;
     right:calc(14px + 72px + clamp(18px,2vw,34px)) !important;
@@ -7681,421 +7343,6 @@ body :is(#brownoutWarningOverlay,#missionArmRiskOverlay) .brownout-warning-confi
   }
 }
 
-/* Refined product information panel. */
-.fw-info-group{
-  width:100%;
-  box-sizing:border-box;
-}
-.fw-product-card{
-  display:grid;
-  grid-template-columns:auto minmax(0,1fr) auto;
-  align-items:center;
-  gap:18px;
-  width:100%;
-  min-height:104px;
-  padding:18px 20px;
-  box-sizing:border-box;
-  border:1px solid #303339;
-  border-radius:8px;
-  background:#111315;
-}
-.fw-product-card .fw-head{
-  display:block;
-  margin:0;
-  padding:0;
-}
-.fw-product-card .fw-logo-block{
-  display:flex;
-  align-items:center;
-  flex-wrap:nowrap;
-  gap:11px;
-}
-.fw-product-card .fw-f-logo{
-  width:34px;
-  height:34px;
-  opacity:.92;
-  filter:none;
-}
-.fw-product-copy{
-  min-width:0;
-  padding-left:18px;
-  border-left:1px solid #303339;
-}
-.fw-product-eyebrow{
-  margin:0 0 7px;
-  color:#777d86;
-  font-size:9px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.16em;
-}
-.fw-product-copy h2{
-  margin:0;
-  color:#f0f1f3;
-  font-size:18px;
-  line-height:1.2;
-  font-weight:630;
-  letter-spacing:.01em;
-}
-.fw-product-copy p{
-  margin:7px 0 0;
-  color:#8f949d;
-  font-size:11px;
-  line-height:1.4;
-}
-.fw-release-state{
-  align-self:start;
-  min-height:26px;
-  padding:0 10px;
-  display:inline-flex;
-  align-items:center;
-  border:1px solid #3b3e44;
-  border-radius:5px;
-  background:#202226;
-  color:#b9bdc4;
-  font-size:9px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.1em;
-  white-space:nowrap;
-}
-.fw-build-grid{
-  display:flex;
-  align-items:baseline;
-  flex-wrap:wrap;
-  gap:10px 28px;
-  width:100%;
-  margin:0;
-  padding:0;
-  border:0;
-  background:transparent;
-}
-.fw-build-grid > div{
-  display:flex;
-  align-items:baseline;
-  gap:8px;
-  min-width:0;
-  padding:0;
-  border:0;
-}
-.fw-build-grid dt{
-  margin:0;
-  color:#747a83;
-  font-size:9px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.15em;
-}
-.fw-build-grid dd{
-  min-width:0;
-  margin:0;
-  overflow:hidden;
-  color:#d9dce1;
-  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
-  font-size:11px;
-  line-height:1.35;
-  font-weight:560;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.fw-product-card > .fw-build-grid{
-  grid-column:1 / -1;
-  margin:0;
-}
-.fw-credits-grid{
-  display:grid;
-  grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);
-  gap:12px;
-  width:100%;
-  margin:12px 0 0;
-}
-.fw-credit-block{
-  min-width:0;
-  min-height:86px;
-  padding:15px 17px;
-  box-sizing:border-box;
-  border:1px solid #303339;
-  border-radius:8px;
-  background:#17191c;
-}
-.fw-credit-block .fw-team-inline,
-.fw-credit-block .fw-partner-inline{
-  height:100%;
-  margin:0;
-  gap:12px;
-}
-.fw-credit-block .fw-team-inline-label{
-  color:#747a83;
-  font-size:9px;
-  font-weight:700;
-  letter-spacing:.15em;
-}
-.fw-credit-block .fw-team-inline-logos{
-  min-height:34px;
-  gap:14px;
-}
-.fw-credit-block .fw-team-inline img{
-  width:auto;
-  height:24px;
-  max-width:112px;
-  opacity:.78;
-  filter:grayscale(1) brightness(1.45);
-}
-.fw-credit-block .fw-team-inline img.is-small{
-  height:17px;
-  filter:grayscale(1) brightness(1.65);
-}
-.fw-credit-block .fw-partner-logos{
-  width:100%;
-  min-height:34px;
-  margin:0;
-  padding:0;
-  gap:14px;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-.fw-credit-block .fw-partner-logo{
-  height:27px;
-  opacity:.78;
-  filter:grayscale(1) brightness(1.25);
-}
-.fw-credit-block .fw-partner-logo.is-jlcpcb{width:82px}
-.fw-credit-block .fw-partner-logo.is-jlcpcb img{width:82px}
-.fw-credit-block .fw-partner-logo.is-easyeda{width:98px}
-.fw-credit-block .fw-partner-logo.is-easyeda img{width:98px}
-.fw-credit-block .fw-partner-logo.is-innospace{width:150px}
-.fw-credit-block .fw-partner-logo.is-innospace img{width:150px}
-.fw-legal{
-  width:100%;
-  margin:12px 0 0;
-  border:1px solid #303339;
-  border-radius:8px;
-  background:#17191c;
-  color:#d3d5d9;
-  overflow:hidden;
-}
-.fw-legal-heading{
-  min-height:48px;
-  padding:0 17px;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:16px;
-  box-sizing:border-box;
-}
-.fw-legal-heading span{
-  color:#cfd2d7;
-  font-size:11px;
-  line-height:1.2;
-  font-weight:600;
-}
-.fw-legal-heading strong{
-  margin-left:auto;
-  color:#747a83;
-  font-size:9px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.13em;
-}
-.fw-legal-body{
-  padding:14px 17px 16px;
-  border-top:1px solid #303339;
-  color:#858b94;
-  font-size:10px;
-  line-height:1.55;
-}
-.fw-legal-body p{
-  margin:0 0 8px;
-}
-.fw-legal-body p:last-child{
-  margin-bottom:0;
-}
-
-@media (min-width:901px){
-  html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel[data-panel="fw"]{
-    width:100%;
-    max-width:820px;
-    margin:0 auto;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel[data-panel="fw"] .fw-info-group{
-    margin:0 !important;
-    padding:0 !important;
-    border:0 !important;
-    background:transparent !important;
-  }
-}
-
-@media (max-width:900px){
-  .fw-product-card{
-    grid-template-columns:minmax(0,1fr) auto;
-    gap:14px;
-    min-height:0;
-    padding:16px;
-  }
-  .fw-product-card .fw-head{
-    grid-column:1 / -1;
-  }
-  .fw-product-copy{
-    padding-left:0;
-    border-left:0;
-  }
-  .fw-product-copy h2{
-    font-size:16px;
-  }
-  .fw-product-copy p{
-    display:none;
-  }
-  .fw-build-grid{
-    display:flex;
-    align-items:baseline;
-    flex-wrap:wrap;
-    gap:9px 18px;
-  }
-  .fw-build-grid > div{
-    display:flex;
-    align-items:baseline;
-    gap:6px;
-    padding:0;
-    border:0;
-  }
-  .fw-build-grid dt{
-    margin:0;
-  }
-  .fw-build-grid dd{
-    text-align:left;
-  }
-  .fw-credits-grid{
-    grid-template-columns:1fr;
-  }
-  .fw-credit-block{
-    min-height:78px;
-  }
-  .fw-credit-block .fw-partner-logos{
-    flex-wrap:wrap;
-  }
-  .fw-legal-heading strong{
-    display:none;
-  }
-}
-
-/* Desktop info details stay flat beneath the single product hero. */
-@media (min-width:901px){
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-build-grid{
-    display:flex !important;
-    align-items:baseline !important;
-    flex-wrap:wrap !important;
-    gap:10px 30px !important;
-    margin-top:0 !important;
-    border:0 !important;
-    border-radius:0 !important;
-    background:transparent !important;
-    overflow:visible !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-product-card > .fw-build-grid{
-    grid-column:2 / -1 !important;
-    padding-left:18px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-build-grid > div{
-    display:flex !important;
-    align-items:baseline !important;
-    gap:8px !important;
-    padding:0 !important;
-    border:0 !important;
-    background:transparent !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-build-grid dt{
-    margin:0 !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-build-grid dd{
-    font-size:10.5px !important;
-    font-weight:540 !important;
-  }
-
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credits-grid{
-    display:block !important;
-    margin-top:18px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block{
-    display:block !important;
-    min-height:0 !important;
-    padding:17px 0 !important;
-    border:0 !important;
-    border-bottom:1px solid #303339 !important;
-    border-radius:0 !important;
-    background:transparent !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block :is(
-    .fw-team-inline,
-    .fw-partner-inline
-  ){
-    display:grid !important;
-    grid-template-columns:150px minmax(0,1fr) !important;
-    align-items:center !important;
-    gap:18px !important;
-    min-height:28px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-team-inline-label{
-    margin:0 !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block :is(
-    .fw-team-inline-logos,
-    .fw-partner-logos
-  ){
-    min-height:28px !important;
-    justify-content:flex-start !important;
-    align-items:center !important;
-    gap:20px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-team-inline img{
-    height:19px !important;
-    max-width:90px !important;
-    opacity:.72 !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-team-inline img.is-small{
-    height:14px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo{
-    height:22px !important;
-    opacity:.7 !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo.is-jlcpcb{
-    width:70px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo.is-jlcpcb img{
-    width:70px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo.is-easyeda{
-    width:82px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo.is-easyeda img{
-    width:82px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo.is-innospace{
-    width:122px !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-credit-block .fw-partner-logo.is-innospace img{
-    width:122px !important;
-  }
-
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-legal{
-    margin-top:0 !important;
-    border:0 !important;
-    border-bottom:1px solid #303339 !important;
-    border-radius:0 !important;
-    background:transparent !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-legal-heading{
-    min-height:50px !important;
-    padding:0 !important;
-  }
-  html:not(.phone-landscape-layout) body #settingsOverlay .fw-legal-body{
-    padding:14px 0 18px !important;
-    border-top:1px solid #26292e !important;
-    background:transparent !important;
-  }
-}
-
 /* Keep the portaled WebGL preview out of the top layer during modal transitions. */
 body > #gyro3dViewport:not(.is-expanded){
   visibility:hidden !important;
@@ -9253,6 +8500,3 @@ html body #dataListOverlay.is-data-list-expanded #dataListBody::-webkit-scrollba
   }
 }
 
-@media (min-width:901px) and (max-width:1100px){
-  body.camera-view-active .desktop-nav-abort{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
-}

@@ -39,7 +39,7 @@ function applyGyroSceneMotion(stageId,path,units,quaternion,epoch,now=Date.now()
 }
 function getGyroSceneTrailColors(points,metersPerUnit,stageId=1){
   if(!points.length)return [];
-  const units=getGyroSceneMetersPerUnit(metersPerUnit),rise=stageId===2?[.76,.66,.52]:[.77,.51,.42],fall=[.43,.66,.73];
+  const units=getGyroSceneMetersPerUnit(metersPerUnit),rise=stageId===2?[.93,.80,.55]:[.96,.62,.36],fall=[.50,.78,.90];
   let peak=0;for(let i=1;i<points.length;i++)if(points[i].y>points[peak].y)peak=i;
   const drop=(points[peak].y-points.at(-1).y)*units,descending=peak<points.length-1&&drop>Math.max(1.5,(points[peak].y-points[0].y)*units*.001);
   const pivot=Number(points[peak].ms)||0;

@@ -1,4 +1,7 @@
 /* A clear sky and world-anchored ground grid, independent of vehicle materials. */
+// Site grid on real terrain. The home floor settles into exactly these values.
+const GYRO_SITE_GRID=Object.freeze({fadeFromM:3,fadeToM:16,minor:.1,major:.2,axis:.16,max:.42,color:Object.freeze([.8,.85,.88])});
+const glslFloat=value=>Number(value).toFixed(4);
 function getGyroSceneEnvironmentPalette(dark){
   return dark ? {
     sky:[0.51,0.56,0.60], horizon:[0.61,0.66,0.70],
@@ -51,6 +54,7 @@ function createGyroSceneEnvironment(gl){
     varying ${precision} vec2 vWorld;
     varying ${precision} float vDepth;
     uniform float uSky;
+    uniform float uOverlay;
     uniform float uHeight;
     uniform float uWidth;
     uniform vec2 uProjection;
@@ -82,6 +86,11 @@ function createGyroSceneEnvironment(gl){
       sky += vec3(-0.045, -0.018, 0.012) * altitudeBlend;
       if(uSky > 0.5){
         gl_FragColor = vec4(sky, 1.0);
+      }else if(uOverlay > 0.0){
+        // Only the surroundings of the pad: a wide grid covers the map on the terrain.
+        float site = 1.0 - smoothstep(${glslFloat(GYRO_SITE_GRID.fadeFromM)}, ${glslFloat(GYRO_SITE_GRID.fadeToM)}, length(vWorld * uMetersPerUnit));
+        float grid = min(${glslFloat(GYRO_SITE_GRID.max)}, gridLine(1.0) * ${glslFloat(GYRO_SITE_GRID.minor)} + gridLine(5.0) * ${glslFloat(GYRO_SITE_GRID.major)} + gridLine(25.0) * ${glslFloat(GYRO_SITE_GRID.axis)});
+        gl_FragColor = vec4(vec3(${GYRO_SITE_GRID.color.map(glslFloat).join(", ")}), grid * site * uOverlay);
       }else{
         // Normalize before length() to stay within mediump range on older GPUs.
         float distanceXZ = length((vWorld - uEye) / uFadeFar);
@@ -113,13 +122,14 @@ function createGyroSceneEnvironment(gl){
     prog, aPos:gl.getAttribLocation(prog, "aPos"),
     posBuf:createGyroArrayBuffer(gl, [-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1], gl.STATIC_DRAW)
   };
-  for(const name of ["ViewProj", "Center", "Span", "Sky", "Height", "Width", "Projection", "ProjectionOffset", "ViewY", "SkyColor", "HorizonColor", "GroundColor", "LineColor", "Eye", "EyeHeight", "Grid", "MetersPerUnit", "FadeNear", "FadeFar"]){
+  for(const name of ["ViewProj", "Center", "Span", "Sky", "Overlay", "Height", "Width", "Projection", "ProjectionOffset", "ViewY", "SkyColor", "HorizonColor", "GroundColor", "LineColor", "Eye", "EyeHeight", "Grid", "MetersPerUnit", "FadeNear", "FadeFar"]){
     environment["u" + name] = gl.getUniformLocation(prog, "u" + name);
   }
   return environment;
 }
 
-function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view){
+// overlay > 0 draws only the metric grid of the level launch site on top of real terrain.
+function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view, overlay=0){
   const {gl, environment, width, height, proj} = gyroGl;
   const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),snap=256*GYRO_TRAIL_BASE_METERS_PER_UNIT/units;
   const metrics = getGyroSceneGridMetrics(distance,units,eye[1]);
@@ -131,6 +141,7 @@ function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view){
   gl.uniform2f(environment.uCenter, Math.floor(eye[0] / snap) * snap, Math.floor(eye[2] / snap) * snap);
   gl.uniform1f(environment.uSpan, metrics.span);
   gl.uniform1f(environment.uSky, sky ? 1 : 0);
+  gl.uniform1f(environment.uOverlay, overlay);
   gl.uniform1f(environment.uHeight, height);
   gl.uniform1f(environment.uWidth, width);
   gl.uniform2f(environment.uProjection, proj[0], proj[5]);

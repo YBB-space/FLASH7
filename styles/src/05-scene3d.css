@@ -4,5 +4,9 @@
 
 /* Online mission and geographic recovery presentation. */
 /* @include ui/shared/mission-operations.css */
+/* @include ui/shared/about.css */
 
 /* @include ui/mobile/recovery-camera.css */
+/* @include ui/desktop/side-modals.css */
+/* @include ui/desktop/status-details.css */
+/* @include ui/desktop/control-center-drawer.css */

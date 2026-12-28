@@ -23,7 +23,7 @@
       const active = !!mount && isDesktopLayout() && isStatusMapViewportExpanded() &&
         document.body.classList.contains("camera-view-active");
       if(active && !desktopMapFlightHudPortal.length){
-        ["#cameraSystemStatusBar", ".camera-flight-instruments", ".camera-sequence-heading"].forEach(selector=>{
+        ["#cameraSystemStatusBar", ".camera-flight-instruments", "#cameraMapCredit"].forEach(selector=>{
           const node = document.querySelector(selector);
           if(!node || !node.parentNode) return;
           desktopMapFlightHudPortal.push({node, parent:node.parentNode, next:node.nextSibling});
@@ -62,8 +62,13 @@
     }
     function positionDesktopNavAbortButton(){
       if(!el.desktopNavAbortBtn || window.innerWidth <= 900) return;
-      el.desktopNavAbortBtn.style.removeProperty("top");
-      el.desktopNavAbortBtn.style.removeProperty("right");
+      // A panel open over the middle of the right edge would cover it: step to the panel's left. Pages docked on
+      // the left do not matter, and with no room beside the panel the button stays home, on top of it.
+      const width=el.desktopNavAbortBtn.offsetWidth||120,home=window.innerWidth-18-width;
+      const right=[el.controlCenterPanel,el.alarmHistoryPanel].map(panel=>panel?.getBoundingClientRect())
+        .filter(rect=>rect?.width>0 && rect.right>home && rect.left-12-width>=12)
+        .reduce((value,rect)=>Math.max(value,window.innerWidth-rect.left+12),18);
+      el.desktopNavAbortBtn.style.setProperty("--desktop-abort-right",Math.round(right)+"px");
     }
 
     function updateDesktopNavAbortButton(){
