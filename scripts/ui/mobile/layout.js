@@ -551,7 +551,7 @@
         showToast("이륙 후에는 일시정지할 수 없습니다\n멈추려면 중단을 누르세요.", "notice");
         return;
       }
-      const cdMs = Math.max(3000, Math.min(60000, ((uiSettings ? uiSettings.countdownSec : 10) * 1000)));
+      const cdMs = getCountdownDurationMs();
       userWaitingLocal = true;
       sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
       showToast("보드에 일시정지를 요청했습니다", "info", {key:"mobile-sequence-pause"});

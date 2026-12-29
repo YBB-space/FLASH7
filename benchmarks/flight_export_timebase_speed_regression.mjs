@@ -605,8 +605,13 @@ assert.doesNotMatch(
 );
 assert.match(
   telemetrySource,
-  /getQuickFlightMetrics\(motionTelemetryData,\s*timeMs\)/,
+  /measureAltitudeAndSpeed\(data, motionTelemetryData, timeMs, isReplaySample\)/,
   "A.I LINK HUD speed must use the active vehicle sample instead of ground-station IMU"
+);
+assert.match(
+  telemetrySource,
+  /function measureAltitudeAndSpeed\(data, motionData, timeMs, isReplaySample\)\{\s*const \{altitudeM, speedMps\} = getQuickFlightMetrics\(motionData, timeMs\)/,
+  "altitude and speed must be measured on the sample handed in, not on the ground-station sample"
 );
 assert.doesNotMatch(
   telemetrySource,

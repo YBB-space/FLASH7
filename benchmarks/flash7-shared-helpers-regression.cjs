@@ -37,6 +37,14 @@ const names=parent=>parent.children.map(node=>node.name).join();
  c.markActiveButtons(undefined,()=>true);
 }
 {
+ const c=vm.createContext({});vm.runInContext(helpers,c);
+ const overlay=new Node('overlay'),dialog=overlay.appendChild(new Node('dialog'));let closed=0;
+ c.bindBackdropClose(overlay,()=>closed++);c.bindBackdropClose(null,()=>closed++);
+ dialog.dispatchEvent({type:'click',bubbles:true});assert.equal(closed,0,'a click inside keeps the window open');
+ overlay.dispatchEvent({type:'click',bubbles:true});assert.equal(closed,1);
+ assert.equal(c.escapeHtmlText('<a href="x">\'&'),'&lt;a href=&quot;x&quot;&gt;&#39;&amp;');assert.deepEqual([null,undefined,0].map(c.escapeHtmlText),['','','0']);
+}
+{
  class Event{constructor(type,options){this.type=type;Object.assign(this,options);}}
  const c=vm.createContext({Event});vm.runInContext(helpers+sourceFunction('flash7-views.js','toggleInput'),c);
  const tile=new Node('tile'),pill=tile.appendChild(new Node('pill')),input=tile.appendChild(new Node('input'));pill.classes.add('pill-toggle');

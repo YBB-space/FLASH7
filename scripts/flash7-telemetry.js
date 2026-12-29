@@ -16,7 +16,8 @@
     // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
     // settles near 30 Hz without running the full DOM path for every packet.
     const UI_SAMPLE_SKIP     = 2;
-    const CHART_MIN_INTERVAL = 40;
+    // Below the ~33 ms between display updates; at 40 every other update was skipped and charts ran at 15 per second.
+    const CHART_MIN_INTERVAL = 30;
     let lastChartRedraw = 0;
     let telemetryUiSampleCounter = 0;
     let rxWindowStartMs = 0;
@@ -208,7 +209,6 @@
         const messages = {
           "Stage-1 ARM released.":"1단 ARM이 풀렸습니다.",
           "SERVO CH1 80 degree command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
-          "SERVO CH1 command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
           "Backup time reached. SERVO CH1 set to 80 degrees.":"서보 CH1을 80°로 움직였습니다.",
           "Backup time reached. SERVO CH1 moved to configured angle.":"서보 CH1을 설정한 각도로 움직였습니다.",
           "No coasting by configured backup time. Separation executed.":"설정한 시간까지 연소가 끝난 것을 감지하지 못했습니다.",
@@ -222,15 +222,10 @@
           "Apogee backup time reached. SERVO CH1 moved.":"최고점을 감지하지 못해 예비 시간에 서보 CH1을 움직였습니다.",
           "SERVO CH1 set to 0 degrees.":"서보 CH1을 0°로 움직였습니다.",
           "SERVO CH1 command failed.":"서보 CH1이 명령을 처리하지 못했습니다.",
-          "Virtual T+ started. No pyro output; CH1/CH2 servo schedule is active.":"점화는 하지 않고 서보만 실제로 움직입니다.",
-          "Mission standby rejected. Physical ARM is released; safety mode enabled.":"ARM이 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.",
-          "Mission standby rejected. ARM/separation mechanism is released; safety mode enabled.":"ARM이나 단 분리 장치가 풀려 있어 미션 대기를 시작하지 않고 안전 모드를 켰습니다.",
           "Waiting for stable stage-1 physical ARM release.":"1단 ARM이 완전히 풀리기를 기다립니다. 접근하지 마세요.",
           "Waiting for physical ARM release or thrust-flight detection.":"ARM이 풀리거나 추력이 감지되면 이륙으로 판단합니다. 접근하지 마세요.",
           "Remote ARM release received.":"다른 단에서 ARM이 풀렸다는 신호를 받았습니다.",
           "Local ARM release confirmed.":"이 단의 ARM이 풀린 것을 확인했습니다.",
-          "Hall sensor confirmed magnet departure.":"분리 감지 센서가 2단이 떨어진 것을 확인했습니다.",
-          "Ignition ended without stage-1 ARM release. Keep clear of the vehicle.":"점화가 끝났는데 1단 ARM이 풀리지 않았습니다. 기체에 접근하지 마세요.",
           "Remote telemetry confirms physical ARM release.":"원격 텔레메트리에서 물리 ARM 해제를 확인했습니다.",
           "Stage-1 ejection fallback uses separation time.":"단간 통신 단절 · 단분리 시각 기준으로 1단 사출 백업을 실행합니다.",
           "CH1 command failed. CH2 remains scheduled.":"서보 1 작동 실패 · 서보 2는 예정대로 실행합니다.",
@@ -640,9 +635,9 @@
         uiSettings[key] = value;
         changed = true;
       };
-      const applyNumber = (key, raw, min, max, scale)=>{
+      const applyNumber = (key, raw, range, scale)=>{
         if(raw == null || !isFinite(Number(raw))) return;
-        apply(key, Math.max(min, Math.min(max, Math.round(Number(raw) / (scale || 1)))));
+        apply(key, clampToRange(range, Number(raw) / (scale || 1)));
       };
       const opMode = data.link_mode ?? data.transport_mode ?? data.op_mode ?? data.operation_mode ?? null;
       if(opMode != null){
@@ -662,23 +657,16 @@
       const stage2Mode = data.flash_link_stage2_mode ?? data.fl_stage2_mode ?? null;
       if(stage2Mode != null && settingRoles) apply("flashLinkStage2Mode", Number(stage2Mode) !== 0);
       if(activeEl !== el.ignTimeInput){
-        applyNumber("ignDurationMs", data.ign_ms ?? data.ignition_ms ?? data.ignDurationMs, 100, 3000);
+        applyNumber("ignDurationMs", data.ign_ms ?? data.ignition_ms ?? data.ignDurationMs, IGNITION_MS_RANGE);
       }
       if(activeEl !== el.countdownSecInput){
-        applyNumber("countdownSec", data.cd_ms ?? data.countdown_ms ?? data.countdownDurationMs, 3, 60, 1000);
+        applyNumber("countdownSec", data.cd_ms ?? data.countdown_ms ?? data.countdownDurationMs, COUNTDOWN_SEC_RANGE, 1000);
       }
       const pyroChannel = data.daq_seq_pyro ?? data.daq_pyro ?? data.pyro_ch ?? null;
       if(pyroChannel != null && activeEl !== el.daqSequencePyroSelect){
         apply("daqSequencePyroChannel", normalizePyroChannel(pyroChannel, uiSettings.daqSequencePyroChannel || 1));
       }
-      applyNumber("missionStage1SeparationBackupMs", data.mission_s1_sep_backup_ms, 500, 15000);
-      applyNumber("missionStage1EjectionDelayMs", data.mission_s1_eject_delay_ms, 100, 10000);
-      applyNumber("missionStage2EjectionDelayMs", data.mission_s2_eject_delay_ms, 8000, 30000);
-      applyNumber("missionLaunchGraceMs", data.mission_launch_grace_ms, 1000, 30000);
-      applyNumber("missionLinkLossMs", data.mission_link_loss_ms, 200, 5000);
-      applyNumber("missionStage1SeparationAngleDeg", data.mission_s1_sep_angle_deg, 0, 180);
-      applyNumber("missionStage1EjectionAngleDeg", data.mission_s1_eject_angle_deg, 0, 180);
-      applyNumber("missionStage2EjectionAngleDeg", data.mission_s2_eject_angle_deg, 0, 180);
+      MISSION_BOARD_SETTINGS.forEach((setting)=>applyNumber(setting.key, data[setting.wire], setting));
       if(changed){
         saveSettings();
         applySettingsToUI();
@@ -962,28 +950,14 @@
         stateStatus:fallbackStateStatus,
         st:sequenceStateCode,
         td:sequenceTimeMs,
-        countdownTotalMs:Math.max(
-          3000,
-          Math.min(
-            60000,
-            Number(data.virtual_countdown_total_ms) ||
-              Number((uiSettings && uiSettings.countdownSec) || 10) * 1000
-          )
-        ),
+        countdownTotalMs:getCountdownTotalMs(data),
         altitudeM:quickAltitudeM,
         altitudeRateMps:quickAltitudeRateMps,
         speedMps:quickSpeedMps,
         gforceG:quickTotalAccelG,
         swOn,
         icOn,
-        ignitionDelayMs:data.ignition_delay_ms,
-        ignitionDelayValid:data.ignition_delay_valid,
-        deploymentState:data.deployment_state,
-        deploymentFlags:data.deployment_flags,
-        flightPhaseCode:data.flight_phase_code,
-        missionAlarmEvents:data.mission_alarm_events,
-        missionAlarmTitle:data.mission_alarm_title,
-        missionAlarmMessage:data.mission_alarm_message
+        ...readMissionEventFields(data)
       });
       let storagePercent = NaN;
       try{
@@ -1011,6 +985,271 @@
       });
     }
 
+    // A field that the sender left out, or sent as text, stays empty instead of turning into zero.
+    function optionalNumber(value){
+      return value != null && isFinite(Number(value)) ? Number(value) : null;
+    }
+    function optionalFlag(value){
+      return value != null ? (Number(value) ? 1 : 0) : null;
+    }
+
+    function publishIncomingSample(data, src, isReplaySample, shouldRefreshUi){
+      handleMissionAlarmTelemetry(data, src, isReplaySample, resolveTelemetryStageId(data));
+      ingestStageTelemetryBundle(data, src, isReplaySample, shouldRefreshUi);
+      if(!isReplaySample && data && Array.isArray(data.stage_telemetry)){
+        data.stage_telemetry.forEach((stageSample)=>maybeShowBrownoutWarning(stageSample));
+      }
+      if(typeof window !== "undefined"){
+        window.__flashLastSample = data;
+        window.__flashLastSampleSrc = src;
+        window.__flashLastSampleAt = Date.now();
+      }
+      handleFlashLinkRoleHardwareUnlock(data, isReplaySample);
+    }
+
+    function announceBoardLink(srcTag){
+      updateConnectionUI(true);
+      addLogLine(t("linkEstablished", {src:srcTag}), "NET");
+      // A simulation announces itself; it must not claim that a board is connected.
+      if(!simEnabled) showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
+    }
+
+    // HTTP fallback로만 살아난 상황에서는 WS를 다시 붙여준다.
+    function reopenWsAfterHttpSample(src){
+      if(src !== "WIFI" || wsConnected || wsRetryTimer) return;
+      const socketState = wsSocket ? wsSocket.readyState : WebSocket.CLOSED;
+      if(socketState !== WebSocket.CONNECTING && socketState !== WebSocket.OPEN){
+        scheduleWsReconnect("http alive");
+      }
+    }
+
+    // A recording runs on its own clock and a live board on its uptime. The PC clock is the last resort.
+    function resolveSampleTimeMs(data, isReplaySample, hostTimeMs){
+      const sourceMs = Number(isReplaySample ? data._replayTsMs : (data.ut != null ? data.ut : data.uptime_ms));
+      return isFinite(sourceMs) ? sourceMs : hostTimeMs;
+    }
+
+    function readSensorFields(data){
+      return {
+        p:parsePressureMpa(data),
+        ax:Number(data.ax ?? data.accel_x ?? data.ax_g ?? 0),
+        ay:Number(data.ay ?? data.accel_y ?? data.ay_g ?? 0),
+        az:Number(data.az ?? data.accel_z ?? data.az_g ?? 0),
+        gx:Number(data.gx ?? data.gyro_x ?? data.gx_dps ?? 0),
+        gy:Number(data.gy ?? data.gyro_y ?? data.gy_dps ?? 0),
+        gz:Number(data.gz ?? data.gyro_z ?? data.gz_dps ?? 0),
+        // Firmware `lt` is sampler loop period in milliseconds.
+        lt:Number(data.lt ?? data.loop ?? data.loopTime ?? 0),
+        ctUs:Number(data.ct ?? data.cpu_us ?? data.cpu ?? 0)
+      };
+    }
+    function updatePerfFromTelemetry(ctUs, lt, hostTimeMs){
+      const ltUs = (isFinite(lt) && lt > 0) ? (lt * 1000) : NaN;
+      const perfLoadPct = (isFinite(ctUs) && ctUs > 0 && isFinite(ltUs))
+        ? Math.max(0, Math.min(100, (ctUs / ltUs) * 100))
+        : NaN;
+      updatePerfLoad(perfLoadPct, ctUs, ltUs, hostTimeMs);
+    }
+
+    function readSequenceFields(data){
+      return {
+        sequenceStateCode:Number(data.st ?? data.state ?? 0),
+        sequenceTimeMs:data.td != null ? Number(data.td) : null,
+        uw:Number(data.uw ?? 0),
+        ab:Number(data.ab ?? 0),
+        ar:data.ar != null ? Number(data.ar) : null,
+        gs:Number(data.gs ?? data.igs ?? 0),
+        mode:Number(data.m ?? data.mode ?? -1)
+      };
+    }
+
+    // Reads the switches, igniter and relays. Unreadable values fall back to the previous sample.
+    function readBoardSwitches(data){
+      const previous = latestTelemetry;
+      const sw = Number(data.s ?? data.sw ?? null);
+      const ic = Number(data.ic ?? data.ign ?? null);
+      const rly = Number(data.r ?? data.rly ?? null);
+      const smRaw = data.sm ?? data.safe ?? null;
+      const sm = reconcileBoardControlTelemetry("safety", smRaw != null ? Number(smRaw) : null, true);
+      const alRaw = data.al ?? data.arm_lock ?? null;
+      const al = reconcileBoardControlTelemetry("armLock", alRaw != null ? Number(alRaw) : null, true);
+      const spRaw = data.sp ?? data.arm_physical ?? null;
+      const sp = spRaw != null ? Number(spRaw) : null;
+      const swKnown = Number.isFinite(sw);
+      const icKnown = Number.isFinite(ic);
+      const armLockOn = (al != null && Number.isFinite(al))
+        ? al !== 0
+        : !!(previous && previous.al === 1);
+      const physicalArmKnown = Number.isFinite(sp) || (!armLockOn && swKnown);
+      const previousRelayMask = previous && Number.isFinite(Number(previous.rly)) ? Number(previous.rly) : 0;
+      return {
+        sm, al, rly, icKnown, armLockOn, physicalArmKnown,
+        physicalArmOn:Number.isFinite(sp) ? sp !== 0 : (physicalArmKnown && sw !== 0),
+        swOn:armLockOn || (swKnown ? sw !== 0 : !!(previous && previous.sw === 1)),
+        icOn:icKnown ? ic !== 0 : (previous && previous.ic != null ? previous.ic === 1 : true),
+        relayMask:Math.max(0, Math.trunc(Number.isFinite(rly) ? rly : previousRelayMask))
+      };
+    }
+
+    function applyBoardReadiness(data, {isReplaySample, isFastReplaySeek}){
+      const storageReady = Number(data.sr ?? data.storage_ready ?? NaN);
+      if(Number.isFinite(storageReady)) spiFlashReadyState = storageReady !== 0;
+      const inspection = Number(data.ip ?? data.inspection ?? data.insp ?? NaN);
+      if(!isFastReplaySeek && Number.isFinite(inspection)) applyInspectionAuthorityFromTelemetry(inspection);
+      const queueDrops = Number(data.wq ?? data.ws_queue_drop ?? 0);
+      if(!isReplaySample && isFinite(queueDrops)) handleWsBackpressureSignal(queueDrops);
+    }
+
+    function buildLatestTelemetry(data, switches, sequence){
+      const {sm, al, swOn, icOn, relayMask, physicalArmKnown, physicalArmOn} = switches;
+      const {sequenceStateCode, sequenceTimeMs, mode, gs, uw} = sequence;
+      return {
+        sw:swOn ? 1 : 0,
+        swPhysical:physicalArmKnown ? (physicalArmOn ? 1 : 0) : null,
+        ic:icOn ? 1 : 0,
+        rly:relayMask,
+        st:sequenceStateCode,
+        mode,
+        gs,
+        uw:uw ? 1 : 0,
+        td:optionalNumber(sequenceTimeMs),
+        sm:sm != null ? (sm ? 1 : 0) : (safetyModeEnabled ? 1 : 0),
+        al:al != null ? (al ? 1 : 0) : null,
+        lc_raw:lastLoadcellRaw,
+        lc_raw_ok:lastLoadcellRawValid ? 1 : 0,
+        lc_ready:lastLoadcellReadyFlag,
+        lc_sat:lastLoadcellSaturated ? 1 : 0,
+        lc_offset_ok:lastLoadcellOffsetValid,
+        deployment_state:optionalNumber(data.deployment_state) ?? 0,
+        deployment_flags:optionalNumber(data.deployment_flags) ?? 0,
+        flight_phase_code:optionalNumber(data.flight_phase_code) ?? 0,
+        gps_fix:optionalFlag(data.gps_fix),
+        gps_seen:optionalFlag(data.gps_seen),
+        gps_age_ms:optionalNumber(data.gps_age_ms)
+      };
+    }
+
+    // Keeps the last known position and moves both maps. Returns this sample's position, if it has one.
+    function updatePositionFromTelemetry(data, {isFastReplaySeek, shouldRefreshUi}){
+      const geo = extractTelemetryGeo(data, {koreaOnly:false}) ||
+        ((simEnabled && !isReplayDataSourceActive && simState && simState.lastGeo) ? simState.lastGeo : null);
+      if(geo && isFinite(Number(geo.lat)) && isFinite(Number(geo.lon))){
+        const lat = Number(geo.lat);
+        const lon = Number(geo.lon);
+        const alt = Number(geo.alt);
+        latestTelemetryGeo = {
+          lat,
+          lon,
+          alt:isFinite(alt) ? alt : NaN,
+          fix:optionalFlag(data.gps_fix) ?? 1,
+          seen:optionalFlag(data.gps_seen) ?? 1,
+          ts:Date.now()
+        };
+        latestTelemetry.gps_lat = lat;
+        latestTelemetry.gps_lon = lon;
+        latestTelemetry.gps_alt = isFinite(alt) ? alt : null;
+        if(shouldRefreshUi) drawMapSafely(updateIntelligentCalibrationMap);
+      }
+      if(!isFastReplaySeek) drawMapSafely(()=>updateStatusMapFromTelemetry(data));
+      return geo;
+    }
+
+    // The board's own attitude wins. Without one it is estimated from the raw sensors.
+    function updateAttitudeFromTelemetry(data, {ax, ay, az, gx, gy, gz}, timeMs){
+      if(stageTelemetryModeActive){
+        applyActiveStageGyroAttitude(timeMs);
+        return;
+      }
+      const boardHasAttitude = Number(data.ga ?? data.gyro_att_ok ?? 0) !== 0;
+      const roll = Number(data.gr ?? data.gyro_roll_deg ?? data.roll_deg ?? NaN);
+      const pitch = Number(data.gp ?? data.gyro_pitch_deg ?? data.pitch_deg ?? NaN);
+      const yaw = Number(data.gyw ?? data.gyro_yaw_deg ?? data.yaw_deg ?? NaN);
+      const quaternion = data.attitude_q ?? data.attitudeQuat ?? null;
+      if(boardHasAttitude && applyFirmwareGyroAttitudeEstimate(roll, pitch, yaw, timeMs, gx, gy, gz, quaternion)) return;
+      updateGyroAttitudeEstimate(ax, ay, az, gx, gy, gz, timeMs);
+    }
+
+    function measureAltitudeAndSpeed(data, motionData, timeMs, isReplaySample){
+      const {altitudeM, speedMps} = getQuickFlightMetrics(motionData, timeMs);
+      const quickAltitudeM = isFinite(altitudeM) ? (Math.abs(altitudeM) < 0.05 ? 0 : altitudeM) : NaN;
+      const quickSpeedMps = isFinite(speedMps) ? Math.max(0, speedMps) : NaN;
+      if(isFinite(quickSpeedMps)){
+        // Replay-derived speed is display state, not a field that existed in
+        // the source recording. Do not mutate legacy replay samples into
+        // looking like they contain a trustworthy recorded scalar speed.
+        if(!isReplaySample) data.actual_speed_mps = quickSpeedMps;
+        if(motionData && motionData !== data){
+          const activeStageState = stageTelemetryStore[cameraHudActiveStageId];
+          if(activeStageState) activeStageState.speedMps = quickSpeedMps;
+        }
+      }
+      return {quickAltitudeM, quickSpeedMps};
+    }
+
+    function measureFlightPhase(motionData, {quickAltitudeM, quickSpeedMps}, timeMs){
+      const ax = Number(motionData && motionData.ax);
+      const ay = Number(motionData && motionData.ay);
+      const az = Number(motionData && motionData.az);
+      const ascentAccelG = calcAscentAccelG(ax, ay, az);
+      const quickTotalAccelG = calcTotalAccelG(ax, ay, az);
+      const firmwareFlightPhaseInfo = readFirmwareFlightPhase(motionData);
+      const flightPhaseInfo = isFlightModeUi()
+        ? (firmwareFlightPhaseInfo ||
+          updateDerivedFlightPhase(quickAltitudeM, quickSpeedMps, quickTotalAccelG, timeMs))
+        : null;
+      const reportedRateMps = readTelemetryVerticalSpeedMps(motionData);
+      const rateMps = isFinite(reportedRateMps)
+        ? reportedRateMps
+        : Number(flightPhaseInfo && flightPhaseInfo.verticalSpeedMps);
+      return {
+        ascentAccelG, quickTotalAccelG, firmwareFlightPhaseInfo, flightPhaseInfo,
+        quickAltitudeRateMps:isFinite(rateMps) && Math.abs(rateMps) >= 0.05 ? rateMps : 0
+      };
+    }
+
+    // A countdown must not go on once the igniter circuit opens. One abort is sent for each countdown.
+    function abortCountdownOnIgniterLoss({sequenceStateCode, ab}, {icKnown, icOn}){
+      if(sequenceStateCode===0){
+        igniterAbortSent = false;
+        if(!ab) lastAbortReason = null;
+      }else if(sequenceStateCode===1 && isIgniterCheckEnabled() && icKnown && !icOn && !igniterAbortSent){
+        igniterAbortSent = true;
+        lastAbortReason = "igniter";
+        sendCommand({http:"/abort", ser:"ABORT"}, true);
+        addLogLine(t("igniterLostAbortLog"), "ABORT");
+        showToast(t("igniterLostAbortToast", {safety:safetyLineSuffix()}), "error");
+      }
+    }
+
+    // One line of the exported file. Column names are part of the file format.
+    function buildTelemetryExportRow(data, {sensors, switches, sequence, flight, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz}){
+      const {p, ax, ay, az, gx, gy, gz, lt, ctUs} = sensors;
+      const {swOn, icOn, relayMask, armLockOn, physicalArmKnown, physicalArmOn} = switches;
+      const geo = telemetryGeo || {};
+      return {
+        time:timeIso,origin:dataOrigin,t:thrustVal,p,alt_m:flight.quickAltitudeM,speed_mps:flight.quickSpeedMps,
+        vertical_speed_mps:flight.quickAltitudeRateMps,
+        flight_phase:flight.flightPhaseInfo ? flight.flightPhaseInfo.phase : null,
+        flight_phase_code:optionalNumber(data.flight_phase_code),
+        gps_lat:optionalNumber(geo.lat),
+        gps_lon:optionalNumber(geo.lon),
+        gps_alt:optionalNumber(geo.alt),
+        gps_age_ms:optionalNumber(data.gps_age_ms),
+        gps_fix:optionalFlag(data.gps_fix),
+        gps_seen:optionalFlag(data.gps_seen),
+        gps_time_valid:optionalFlag(data.gps_time_valid),
+        gps_utc_ms:optionalNumber(data.gps_utc_ms),
+        ax,ay,az,gx,gy,gz,lt,elapsed:elapsedMs,hz:hxHz,ct:ctUs,
+        s:swOn?1:0,sp:physicalArmKnown?(physicalArmOn?1:0):null,al:armLockOn?1:0,
+        ic:icOn?1:0,r:relayMask,gs:sequence.gs,st:sequence.sequenceStateCode,td:sequence.sequenceTimeMs,
+        deployment_state:optionalNumber(data.deployment_state),
+        deployment_flags:optionalNumber(data.deployment_flags),
+        mission_alarm_events:Array.isArray(data.mission_alarm_events)
+          ? data.mission_alarm_events.map((event)=>Object.assign({}, event))
+          : []
+      };
+    }
+
     function onIncomingSample(data, srcTag, opts){
       const src = String(srcTag || "").toUpperCase();
       const isReplaySample = (src === "REPLAY");
@@ -1031,21 +1270,7 @@
           ? (telemetryUiSampleCounter % 2 === 0)
           : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
       );
-      if(!isFastReplaySeek){
-        handleMissionAlarmTelemetry(data, src, isReplaySample, resolveTelemetryStageId(data));
-        ingestStageTelemetryBundle(data, src, isReplaySample, shouldRefreshUi);
-        if(!isReplaySample && data && Array.isArray(data.stage_telemetry)){
-          data.stage_telemetry.forEach((stageSample)=>maybeShowBrownoutWarning(stageSample));
-        }
-      }
-      if(!isFastReplaySeek && typeof window !== "undefined"){
-        window.__flashLastSample = data;
-        window.__flashLastSampleSrc = src;
-        window.__flashLastSampleAt = Date.now();
-      }
-      if(!isFastReplaySeek){
-        handleFlashLinkRoleHardwareUnlock(data, isReplaySample);
-      }
+      if(!isFastReplaySeek) publishIncomingSample(data, src, isReplaySample, shouldRefreshUi);
       const flashLinkWaitingForRemote = !isReplaySample && !!data && syncIncomingLinkMode(data);
       const nowOk = Date.now();
       if(src === "SER") lastSerialSampleAt = nowOk;
@@ -1053,15 +1278,8 @@
       const linkEstablished = markBoardLinkUp(nowOk);
       finishRebootConfirmOnSample(data, isReplaySample, nowOk);
 
-      if(linkEstablished && !isFastReplaySeek){
-        updateConnectionUI(true);
-        addLogLine(t("linkEstablished", {src:srcTag}), "NET");
-        // A simulation announces itself; it must not claim that a board is connected.
-        if(!simEnabled) showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
-      }
-      if(!isReplaySample){
-        maybeShowBrownoutWarning(data);
-      }
+      if(linkEstablished && !isFastReplaySeek) announceBoardLink(srcTag);
+      if(!isReplaySample) maybeShowBrownoutWarning(data);
       if(flashLinkWaitingForRemote){
         showFlashLinkWaitingForRemote(data, nowOk, shouldRefreshUi);
         return;
@@ -1072,119 +1290,29 @@
       currentDataOrigin = dataOrigin;
       if(!isReplaySample) applyFlightDataLoggingTelemetry(data);
       applyTelemetryStorageFields(data, dataOrigin, isReplaySample, shouldRefreshUi);
-      // HTTP fallback로만 살아난 상황에서는 WS를 다시 붙여준다.
-      if(src === "WIFI" && !wsConnected && !wsRetryTimer){
-        const socketState = wsSocket ? wsSocket.readyState : WebSocket.CLOSED;
-        if(socketState !== WebSocket.CONNECTING && socketState !== WebSocket.OPEN){
-          scheduleWsReconnect("http alive");
-        }
-      }
+      reopenWsAfterHttpSample(src);
 
       sampleCounter++;
 
       const nowDate=new Date();
       const hostTimeMs=nowDate.getTime();
       const timeIso=nowDate.toISOString();
-      const rawReplayTsMs = Number(data && data._replayTsMs);
-      const rawUptimeMs = Number(data && (data.ut != null ? data.ut : data.uptime_ms));
-      const replayTimelineMs = isFinite(rawReplayTsMs) ? rawReplayTsMs : NaN;
-      const uptimeTimelineMs = isFinite(rawUptimeMs) ? rawUptimeMs : NaN;
-      const timelineMs = isReplaySample
-        ? (isFinite(replayTimelineMs) ? replayTimelineMs : hostTimeMs)
-        : (isFinite(uptimeTimelineMs) ? uptimeTimelineMs : hostTimeMs);
-      const timeMs = timelineMs;
-      if(firstSampleMs === null || !isFinite(firstSampleMs)) firstSampleMs = timelineMs;
-      const elapsedMs = Math.max(0, timelineMs - firstSampleMs);
-      updateSampleRateWindow(timelineMs);
+      const timeMs = resolveSampleTimeMs(data, isReplaySample, hostTimeMs);
+      if(firstSampleMs === null || !isFinite(firstSampleMs)) firstSampleMs = timeMs;
+      const elapsedMs = Math.max(0, timeMs - firstSampleMs);
+      updateSampleRateWindow(timeMs);
 
       const {thrustVal, hxHz, hxHzDisplay, thrustMissing} = updateLoadcellFromTelemetry(data, {
         hostTimeMs, elapsedMs, isReplaySample, isFastReplaySeek, shouldRefreshUi
       });
-      const p   = parsePressureMpa(data);
-      const ax  = Number(data.ax != null ? data.ax : (data.accel_x ?? data.ax_g ?? 0));
-      const ay  = Number(data.ay != null ? data.ay : (data.accel_y ?? data.ay_g ?? 0));
-      const az  = Number(data.az != null ? data.az : (data.accel_z ?? data.az_g ?? 0));
-      const gx  = Number(data.gx != null ? data.gx : (data.gyro_x ?? data.gx_dps ?? 0));
-      const gy  = Number(data.gy != null ? data.gy : (data.gyro_y ?? data.gy_dps ?? 0));
-      const gz  = Number(data.gz != null ? data.gz : (data.gyro_z ?? data.gz_dps ?? 0));
-      const gr  = Number(data.gr != null ? data.gr : (data.gyro_roll_deg ?? data.roll_deg ?? NaN));
-      const gp  = Number(data.gp != null ? data.gp : (data.gyro_pitch_deg ?? data.pitch_deg ?? NaN));
-      const gyw = Number(data.gyw != null ? data.gyw : (data.gyro_yaw_deg ?? data.yaw_deg ?? NaN));
-      const ga  = Number(data.ga != null ? data.ga : (data.gyro_att_ok ?? 0));
-      // Firmware `lt` is sampler loop period in milliseconds.
-      const lt  = Number(data.lt != null ? data.lt : (data.loop ?? data.loopTime ?? 0));
-      const ltUs = (isFinite(lt) && lt > 0) ? (lt * 1000) : NaN;
-      const ctUs = Number(data.ct != null ? data.ct : (data.cpu_us ?? data.cpu ?? 0));
-      const perfLoadPct = (isFinite(ctUs) && ctUs > 0 && isFinite(ltUs) && ltUs > 0)
-        ? Math.max(0, Math.min(100, (ctUs / ltUs) * 100))
-        : NaN;
-      updatePerfLoad(perfLoadPct, ctUs, ltUs, hostTimeMs);
-
-      const swRaw  = (data.s  != null ? data.s  : (data.sw  != null ? data.sw  : null));
-      const icRaw  = (data.ic != null ? data.ic : (data.ign != null ? data.ign : null));
-      const rlyRaw = (data.r  != null ? data.r  : (data.rly != null ? data.rly : null));
-      const sw = Number(swRaw);
-      const ic = Number(icRaw);
-      const rly = Number(rlyRaw);
-      const smRaw = (data.sm != null ? data.sm : (data.safe != null ? data.safe : null));
-      const sm = reconcileBoardControlTelemetry(
-        "safety",
-        (smRaw != null) ? Number(smRaw) : null,
-        !flashLinkWaitingForRemote
-      );
-      const alRaw = (data.al != null ? data.al : (data.arm_lock != null ? data.arm_lock : null));
-      const al = reconcileBoardControlTelemetry(
-        "armLock",
-        (alRaw != null) ? Number(alRaw) : null,
-        !flashLinkWaitingForRemote
-      );
-      const spRaw = (data.sp != null ? data.sp : (data.arm_physical != null ? data.arm_physical : null));
-      const sp = (spRaw != null) ? Number(spRaw) : null;
-      const swKnown = Number.isFinite(sw);
-      const icKnown = Number.isFinite(ic);
-      const rlyKnown = Number.isFinite(rly);
-      const prevSwOn = !!(latestTelemetry && latestTelemetry.sw === 1);
-      const prevIcOn = (latestTelemetry && latestTelemetry.ic != null) ? (latestTelemetry.ic === 1) : true;
-      const prevRelayMask = (latestTelemetry && Number.isFinite(Number(latestTelemetry.rly)))
-        ? Math.max(0, Math.trunc(Number(latestTelemetry.rly)))
-        : 0;
-      const armLockOn = (al != null && Number.isFinite(al))
-        ? (al !== 0)
-        : !!(latestTelemetry && latestTelemetry.al === 1);
-      const physicalArmKnown = Number.isFinite(sp) || (!armLockOn && swKnown);
-      const physicalArmOn = Number.isFinite(sp) ? (sp !== 0) : (physicalArmKnown && sw !== 0);
-      const swOn = armLockOn || (swKnown ? (sw !== 0) : prevSwOn);
-      const icOn = icKnown ? (ic !== 0) : prevIcOn;
-      const relayMask = rlyKnown ? Math.max(0, Math.trunc(rly)) : prevRelayMask;
-      const sequenceStateCode  = Number(data.st != null ? data.st : (data.state ?? 0));
-      const sequenceTimeMs  = (data.td != null ? Number(data.td) : null);
-      const uw  = Number(data.uw ?? 0);
-      const ab  = Number(data.ab != null ? data.ab : 0);
-      const ar  = (data.ar != null ? Number(data.ar) : null);
-      const gs  = Number(data.gs != null ? data.gs : data.igs ?? 0);
-      const ipRaw = (data.ip != null)
-        ? data.ip
-        : ((data.inspection != null) ? data.inspection : (data.insp != null ? data.insp : null));
-      const ip = (ipRaw != null) ? Number(ipRaw) : null;
-      const srRaw = (data.sr != null) ? data.sr : (data.storage_ready != null ? data.storage_ready : null);
-      const sr = (srRaw != null) ? Number(srRaw) : null;
-      const mode = Number(data.m != null ? data.m : data.mode ?? -1);
-      const wsQueueDropCount = Number(data.wq != null ? data.wq : (data.ws_queue_drop ?? 0));
-
-      if(sr != null && Number.isFinite(sr)){
-        spiFlashReadyState = (sr !== 0);
-      }
-      if(!isFastReplaySeek && ip != null && Number.isFinite(ip)){
-        applyInspectionAuthorityFromTelemetry(ip);
-      }
-
-      if(!isReplaySample && isFinite(wsQueueDropCount)){
-        handleWsBackpressureSignal(wsQueueDropCount);
-      }
-
-      // ✅ LOCKOUT 필드 매칭(펌웨어: rf/rm 우선)
-      const lko = Number(data.lko ?? data.lockout ?? data.rf ?? 0);
-      const rm  = Number(data.rm  ?? data.rmask   ?? data.rm ?? 0);
+      const sensors = readSensorFields(data);
+      const {p, ax, ay, az, gx, gy, gz, lt, ctUs} = sensors;
+      updatePerfFromTelemetry(ctUs, lt, hostTimeMs);
+      const switches = readBoardSwitches(data);
+      const {sm, al, rly, icKnown, armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn, relayMask} = switches;
+      const sequence = readSequenceFields(data);
+      const {sequenceStateCode, sequenceTimeMs, uw, ab, ar, gs} = sequence;
+      applyBoardReadiness(data, {isReplaySample, isFastReplaySeek});
       updateBatteryAndChipTemp(data);
 
       if(uiSettings && !isReplaySample && !simEnabled) applyBoardSettingsTelemetry(data);
@@ -1195,125 +1323,24 @@
          !confirmOverlayEl.classList.contains("hidden")){
         closeSequenceStartOverlay(false);
       }
-      if(shouldRefreshUi){
-        syncSequenceInteractionState(sequenceStateCode);
-      }
+      if(shouldRefreshUi) syncSequenceInteractionState(sequenceStateCode);
       const allowClientTplusFallback = isReplaySample || simEnabled;
       updateSequenceStateFromTelemetry({sequenceStateCode, sequenceTimeMs, uw, ab, ar, allowClientTplusFallback});
       updateParachuteDeployState(sequenceStateCode, relayMask, !!ab, timeMs);
       updateGyroRecoverySignals(data);
-      latestTelemetry = {
-        sw: swOn ? 1 : 0,
-        swPhysical: physicalArmKnown ? (physicalArmOn ? 1 : 0) : null,
-        ic: icOn ? 1 : 0,
-        rly: relayMask,
-        st:sequenceStateCode,
-        mode,
-        gs,
-        uw: uw?1:0,
-        td: (sequenceTimeMs != null && isFinite(sequenceTimeMs)) ? Number(sequenceTimeMs) : null,
-        sm: (sm != null) ? (sm ? 1 : 0) : (safetyModeEnabled ? 1 : 0),
-        al: (al != null) ? (al ? 1 : 0) : null,
-        lc_raw: lastLoadcellRaw,
-        lc_raw_ok: lastLoadcellRawValid ? 1 : 0,
-        lc_ready: lastLoadcellReadyFlag,
-        lc_sat: lastLoadcellSaturated ? 1 : 0,
-        lc_offset_ok: lastLoadcellOffsetValid,
-        deployment_state:(data.deployment_state != null && isFinite(Number(data.deployment_state)))
-          ? Number(data.deployment_state)
-          : 0,
-        deployment_flags:(data.deployment_flags != null && isFinite(Number(data.deployment_flags)))
-          ? Number(data.deployment_flags)
-          : 0,
-        flight_phase_code:(data.flight_phase_code != null && isFinite(Number(data.flight_phase_code)))
-          ? Number(data.flight_phase_code)
-          : 0,
-        gps_fix: (data.gps_fix != null) ? (Number(data.gps_fix) ? 1 : 0) : null,
-        gps_seen: (data.gps_seen != null) ? (Number(data.gps_seen) ? 1 : 0) : null,
-        gps_age_ms: (data.gps_age_ms != null && isFinite(Number(data.gps_age_ms))) ? Number(data.gps_age_ms) : null
-      };
-      if(isFirmwareUpdateOpen() && !firmwareUpdateUiBusy){
-        updateFirmwareUpdateUi();
-      }
-      if(!isFastReplaySeek){
-        updateGpsFixAlarm(data, isReplaySample);
-      }
-      const telemetryGeo = extractTelemetryGeo(data, {koreaOnly:false}) ||
-        ((simEnabled && !isReplayDataSourceActive && simState && simState.lastGeo) ? simState.lastGeo : null);
-      if(telemetryGeo && isFinite(Number(telemetryGeo.lat)) && isFinite(Number(telemetryGeo.lon))){
-        const geoLat = Number(telemetryGeo.lat);
-        const geoLon = Number(telemetryGeo.lon);
-        const geoAlt = Number(telemetryGeo.alt);
-        latestTelemetryGeo = {
-          lat: geoLat,
-          lon: geoLon,
-          alt: isFinite(geoAlt) ? geoAlt : NaN,
-          fix: (data.gps_fix != null) ? (Number(data.gps_fix) ? 1 : 0) : 1,
-          seen: (data.gps_seen != null) ? (Number(data.gps_seen) ? 1 : 0) : 1,
-          ts: Date.now()
-        };
-        if(latestTelemetry){
-          latestTelemetry.gps_lat = geoLat;
-          latestTelemetry.gps_lon = geoLon;
-          latestTelemetry.gps_alt = isFinite(geoAlt) ? geoAlt : null;
-        }
-        if(shouldRefreshUi){
-          updateIntelligentCalibrationMap();
-        }
-      }
-      if(!isFastReplaySeek){
-        updateStatusMapFromTelemetry(data);
-      }
-      if(stageTelemetryModeActive){
-        applyActiveStageGyroAttitude(timeMs);
-      }else if(!(ga !== 0 && applyFirmwareGyroAttitudeEstimate(
-        gr,
-        gp,
-        gyw,
-        timeMs,
-        gx,
-        gy,
-        gz,
-        data.attitude_q ?? data.attitudeQuat ?? null))){
-        updateGyroAttitudeEstimate(ax, ay, az, gx, gy, gz, timeMs);
-      }
+      latestTelemetry = buildLatestTelemetry(data, switches, sequence);
+      if(isFirmwareUpdateOpen() && !firmwareUpdateUiBusy) updateFirmwareUpdateUi();
+      if(!isFastReplaySeek) updateGpsFixAlarm(data, isReplaySample);
+      const telemetryGeo = updatePositionFromTelemetry(data, {isFastReplaySeek, shouldRefreshUi});
+
+      updateAttitudeFromTelemetry(data, sensors, timeMs);
       const motionTelemetryData = stageTelemetryModeActive
         ? (getActiveGyroTelemetryData(data) || data)
         : data;
-      const motionAx = Number(motionTelemetryData && motionTelemetryData.ax);
-      const motionAy = Number(motionTelemetryData && motionTelemetryData.ay);
-      const motionAz = Number(motionTelemetryData && motionTelemetryData.az);
-      const quickFlight = getQuickFlightMetrics(motionTelemetryData, timeMs);
-      const quickAltitudeM = isFinite(quickFlight.altitudeM)
-        ? ((Math.abs(quickFlight.altitudeM) < 0.05) ? 0 : quickFlight.altitudeM)
-        : NaN;
-      const quickSpeedMps = isFinite(quickFlight.speedMps) ? Math.max(0, quickFlight.speedMps) : NaN;
-      if(isFinite(quickSpeedMps)){
-        // Replay-derived speed is display state, not a field that existed in
-        // the source recording. Do not mutate legacy replay samples into
-        // looking like they contain a trustworthy recorded scalar speed.
-        if(!isReplaySample) data.actual_speed_mps = quickSpeedMps;
-        if(motionTelemetryData && motionTelemetryData !== data){
-          const activeStageState = stageTelemetryStore[cameraHudActiveStageId];
-          if(activeStageState) activeStageState.speedMps = quickSpeedMps;
-        }
-      }
-      if(!isFastReplaySeek){
-        recordIncomingSampleToApp(data, src, isReplaySample);
-      }
-      const ascentAccelG = calcAscentAccelG(motionAx, motionAy, motionAz);
-      const quickTotalAccelG = calcTotalAccelG(motionAx, motionAy, motionAz);
-      const firmwareFlightPhaseInfo = readFirmwareFlightPhase(motionTelemetryData);
-      const flightPhaseInfo = isFlightModeUi()
-        ? (firmwareFlightPhaseInfo ||
-          updateDerivedFlightPhase(quickAltitudeM, quickSpeedMps, quickTotalAccelG, timeMs))
-        : null;
-      const telemetryAltitudeRateMps = readTelemetryVerticalSpeedMps(motionTelemetryData);
-      let quickAltitudeRateMps = isFinite(telemetryAltitudeRateMps)
-        ? telemetryAltitudeRateMps
-        : Number(flightPhaseInfo && flightPhaseInfo.verticalSpeedMps);
-      if(!isFinite(quickAltitudeRateMps)) quickAltitudeRateMps = 0;
-      if(Math.abs(quickAltitudeRateMps) < 0.05) quickAltitudeRateMps = 0;
+      const {quickAltitudeM, quickSpeedMps} = measureAltitudeAndSpeed(data, motionTelemetryData, timeMs, isReplaySample);
+      if(!isFastReplaySeek) recordIncomingSampleToApp(data, src, isReplaySample);
+      const {ascentAccelG, quickTotalAccelG, firmwareFlightPhaseInfo, flightPhaseInfo, quickAltitudeRateMps} =
+        measureFlightPhase(motionTelemetryData, {quickAltitudeM, quickSpeedMps}, timeMs);
       if(!stageTelemetryModeActive){
         updateGyroPathFromTelemetry(motionTelemetryData, timeMs, {
           altitudeM:quickAltitudeM,
@@ -1351,16 +1378,7 @@
       }
       updateFirmwareIdentityFromTelemetry(data, shouldRefreshUi);
 
-      if(sequenceStateCode===0){
-        igniterAbortSent = false;
-        if(!ab) lastAbortReason = null;
-      }else if(sequenceStateCode===1 && isIgniterCheckEnabled() && icKnown && !icOn && !igniterAbortSent){
-        igniterAbortSent = true;
-        lastAbortReason = "igniter";
-        sendCommand({http:"/abort", ser:"ABORT"}, true);
-        addLogLine(t("igniterLostAbortLog"), "ABORT");
-        showToast(t("igniterLostAbortToast", {safety:safetyLineSuffix()}), "error");
-      }
+      abortCountdownOnIgniterLoss(sequence, switches);
 
       appendTelemetryChartHistory({
         timeMs, thrustVal, p, ax, ay,
@@ -1373,37 +1391,15 @@
         sw:swOn?1:0, ic:icOn?1:0, r:relayMask, st:sequenceStateCode, td:sequenceTimeMs
       });
 
-      appendTelemetryExportRow({
-        time:timeIso,origin:dataOrigin,t:thrustVal,p,alt_m:quickAltitudeM,speed_mps:quickSpeedMps,
-        vertical_speed_mps:quickAltitudeRateMps,
-        flight_phase: flightPhaseInfo ? flightPhaseInfo.phase : null,
-        flight_phase_code:(data.flight_phase_code != null && isFinite(Number(data.flight_phase_code)))
-          ? Number(data.flight_phase_code)
-          : null,
-        gps_lat:(telemetryGeo && isFinite(Number(telemetryGeo.lat))) ? Number(telemetryGeo.lat) : null,
-        gps_lon:(telemetryGeo && isFinite(Number(telemetryGeo.lon))) ? Number(telemetryGeo.lon) : null,
-        gps_alt:(telemetryGeo && isFinite(Number(telemetryGeo.alt))) ? Number(telemetryGeo.alt) : null,
-        gps_age_ms:(data.gps_age_ms != null && isFinite(Number(data.gps_age_ms))) ? Number(data.gps_age_ms) : null,
-        gps_fix:(data.gps_fix != null) ? (Number(data.gps_fix) ? 1 : 0) : null,
-        gps_seen:(data.gps_seen != null) ? (Number(data.gps_seen) ? 1 : 0) : null,
-        gps_time_valid:(data.gps_time_valid != null) ? (Number(data.gps_time_valid) ? 1 : 0) : null,
-        gps_utc_ms:(data.gps_utc_ms != null && isFinite(Number(data.gps_utc_ms))) ? Number(data.gps_utc_ms) : null,
-        ax,ay,az,gx,gy,gz,lt,elapsed:elapsedMs,hz:hxHz,ct:ctUs,
-        s:swOn?1:0,sp:physicalArmKnown?(physicalArmOn?1:0):null,al:armLockOn?1:0,
-        ic:icOn?1:0,r:relayMask,gs,st:sequenceStateCode,td:sequenceTimeMs,
-        deployment_state:(data.deployment_state != null && isFinite(Number(data.deployment_state)))
-          ? Number(data.deployment_state)
-          : null,
-        deployment_flags:(data.deployment_flags != null && isFinite(Number(data.deployment_flags)))
-          ? Number(data.deployment_flags)
-          : null,
-        mission_alarm_events:Array.isArray(data.mission_alarm_events)
-          ? data.mission_alarm_events.map((event)=>Object.assign({}, event))
-          : []
-      }, shouldRefreshUi);
+      appendTelemetryExportRow(buildTelemetryExportRow(data, {
+        sensors, switches, sequence, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz,
+        flight:{quickAltitudeM, quickSpeedMps, quickAltitudeRateMps, flightPhaseInfo}
+      }), shouldRefreshUi);
 
       // ✅ LOCKOUT 반영(보드가 내보내면)
-      if(lko === 1) applyLockoutTelemetry(rm, isFastReplaySeek);
+      if(Number(data.lko ?? data.lockout ?? data.rf ?? 0) === 1){
+        applyLockoutTelemetry(Number(data.rm ?? data.rmask ?? 0), isFastReplaySeek);
+      }
 
       // 점화 분석
       updateIgnitionAnalysisFromTelemetry(data, {timeMs, sequenceStateCode, p, thrustVal, isFastReplaySeek});
@@ -1767,85 +1763,75 @@
 
     }
 
-    function renderTelemetrySequenceAndCharts({
-      data, forceReplayUi, nowOk, sm, al,
-      armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn,
-      sequenceStateCode, sequenceTimeMs, ab, gs, allowClientTplusFallback,
-      quickAltitudeM, quickSpeedMps, quickTotalAccelG, flightPhaseInfo, quickAltitudeRateMps
-    }){
-      const parachuteStatusActive = isParachuteDeployStatusActive(sequenceStateCode, !!ab);
-      let cameraStateLabel = "";
-      let cameraStateStatus = null;
-      if(el.quickState){
-        let stateLabel="--";
-        let stateStatus=null;
-        let isNotArmed=false;
-        const showFlightPhase =
-          isFlightModeUi() &&
-          !!flightPhaseInfo &&
-          !lockoutLatched &&
-          !ab &&
-          !loadcellErrorActive &&
-          !sequenceActive &&
-          sequenceStateCode !== 1;
-        if(lockoutLatched) stateLabel = t("statusLockout");
-        else if(ab) stateLabel = t("statusAbort");
-        else if(sequenceStateCode===5){
-          stateLabel = "LAUNCH FAULT";
-          stateStatus = "bad";
-        }
-        else if(sequenceStateCode===4){
-          stateLabel = "WAITING LAUNCH";
-          stateStatus = "warn";
-        }
-        else if(showFlightPhase && (sequenceStateCode === 0 || sequenceStateCode === 2 || sequenceStateCode === 3)){
-          stateLabel = flightPhaseInfo.label;
-          stateStatus = flightPhaseInfo.status;
-          isNotArmed = !icOn && flightPhaseInfo.phase === FLIGHT_PHASES.PRE_FLIGHT;
-        }
-        else if(sequenceStateCode===3) stateLabel = "T+";
-        else if(sequenceStateCode===2) stateLabel = t("statusIgnition");
-        else if(sequenceStateCode===1) stateLabel = t("statusCountdown");
-        else if(parachuteStatusActive) stateLabel = t("statusParachute");
-        else if(sequenceActive) stateLabel = t("statusSequence");
-        else if(sequenceStateCode===0){
-          if(loadcellErrorActive){
-            stateLabel = t("statusLoadcellCheck");
-          }else{
-            isNotArmed = !icOn;
-            stateLabel = isNotArmed ? t("statusNotArmed") : t("statusReady");
-          }
-        }
-        if(stateStatus == null){
-          if(lockoutLatched || ab || sequenceStateCode===2 || sequenceStateCode===5) stateStatus = "bad";
-          else if(sequenceStateCode===3) stateStatus = "ok";
-          else if(sequenceStateCode===4) stateStatus = "warn";
-          else if(parachuteStatusActive) stateStatus = "ok";
-          else if(sequenceStateCode===1 || sequenceActive || (sequenceStateCode===0 && (!icOn || loadcellErrorActive))) stateStatus = "warn";
-          else if(sequenceStateCode===0) stateStatus = "ok";
-        }
-        if(isAraeaFlightSimulation() && !lockoutLatched && !ab){
-          stateLabel = sequenceStateCode===1 ? "COUNTDOWN" : simState.flightPhase.replace(/_/g," ");
-          stateStatus = sequenceStateCode===1 ? "warn" : "ok";
-        }
-        const loadcellLabel = t("statusLoadcellCheck");
-        const stateHtml = (stateLabel === loadcellLabel)
-          ? loadcellLabel.replace(" ", "<br>")
-          : String(stateLabel).replace(/_/g, "<br>");
-        el.quickState.innerHTML = `<span class="num">${stateHtml}</span>`;
-        el.quickState.classList.toggle("is-not-armed", isNotArmed);
-        const quickStateItem = el.quickState.closest(".item-quick-state");
-        if(quickStateItem){
-          quickStateItem.classList.toggle("state-lockout", lockoutLatched);
-        }
-        setQuickItemStatus(el.quickState, stateStatus);
-
-        cameraStateLabel = String(stateLabel || "--").replace(/\s+/g, " ").trim() || "--";
-        cameraStateStatus = stateStatus;
-        lastOverlayStateText = cameraStateLabel;
-        lastOverlayStateStatus = cameraStateStatus;
+    // The state shown on the dashboard. Faults come first, then the flight phase, then the sequence.
+    function resolveSequenceStatus({sequenceStateCode, ab, icOn, flightPhaseInfo, parachuteStatusActive}){
+      let stateLabel="--";
+      let stateStatus=null;
+      let isNotArmed=false;
+      const showFlightPhase =
+        isFlightModeUi() &&
+        !!flightPhaseInfo &&
+        !lockoutLatched &&
+        !ab &&
+        !loadcellErrorActive &&
+        !sequenceActive &&
+        sequenceStateCode !== 1;
+      if(lockoutLatched) stateLabel = t("statusLockout");
+      else if(ab) stateLabel = t("statusAbort");
+      else if(sequenceStateCode===5){
+        stateLabel = "LAUNCH FAULT";
+        stateStatus = "bad";
       }
-
+      else if(sequenceStateCode===4){
+        stateLabel = "WAITING LAUNCH";
+        stateStatus = "warn";
+      }
+      else if(showFlightPhase && (sequenceStateCode === 0 || sequenceStateCode === 2 || sequenceStateCode === 3)){
+        stateLabel = flightPhaseInfo.label;
+        stateStatus = flightPhaseInfo.status;
+        isNotArmed = !icOn && flightPhaseInfo.phase === FLIGHT_PHASES.PRE_FLIGHT;
+      }
+      else if(sequenceStateCode===3) stateLabel = "T+";
+      else if(sequenceStateCode===2) stateLabel = t("statusIgnition");
+      else if(sequenceStateCode===1) stateLabel = t("statusCountdown");
+      else if(parachuteStatusActive) stateLabel = t("statusParachute");
+      else if(sequenceActive) stateLabel = t("statusSequence");
+      else if(sequenceStateCode===0){
+        if(loadcellErrorActive){
+          stateLabel = t("statusLoadcellCheck");
+        }else{
+          isNotArmed = !icOn;
+          stateLabel = isNotArmed ? t("statusNotArmed") : t("statusReady");
+        }
+      }
+      if(stateStatus == null){
+        if(lockoutLatched || ab || sequenceStateCode===2 || sequenceStateCode===5) stateStatus = "bad";
+        else if(sequenceStateCode===3) stateStatus = "ok";
+        else if(sequenceStateCode===4) stateStatus = "warn";
+        else if(parachuteStatusActive) stateStatus = "ok";
+        else if(sequenceStateCode===1 || sequenceActive || (sequenceStateCode===0 && (!icOn || loadcellErrorActive))) stateStatus = "warn";
+        else if(sequenceStateCode===0) stateStatus = "ok";
+      }
+      if(isAraeaFlightSimulation() && !lockoutLatched && !ab){
+        stateLabel = sequenceStateCode===1 ? "COUNTDOWN" : simState.flightPhase.replace(/_/g," ");
+        stateStatus = sequenceStateCode===1 ? "warn" : "ok";
+      }
+      return {stateLabel, stateStatus, isNotArmed};
+    }
+    function renderSequenceStatus({stateLabel, stateStatus, isNotArmed}){
+      const loadcellLabel = t("statusLoadcellCheck");
+      const stateHtml = (stateLabel === loadcellLabel)
+        ? loadcellLabel.replace(" ", "<br>")
+        : String(stateLabel).replace(/_/g, "<br>");
+      el.quickState.innerHTML = `<span class="num">${stateHtml}</span>`;
+      el.quickState.classList.toggle("is-not-armed", isNotArmed);
+      const quickStateItem = el.quickState.closest(".item-quick-state");
+      if(quickStateItem){
+        quickStateItem.classList.toggle("state-lockout", lockoutLatched);
+      }
+      setQuickItemStatus(el.quickState, stateStatus);
+    }
+    function syncSafetyAndArmControls({gs, sm, al, armLockOn, physicalArmKnown, physicalArmOn}){
       if(el.igswitch) el.igswitch.checked=!!gs;
       if(el.safeModeToggle && sm != null){
         el.safeModeToggle.checked = !!sm;
@@ -1861,80 +1847,99 @@
         const physicalArmLabel = physicalArmKnown ? (physicalArmOn ? "ON" : "OFF") : "--";
         el.mobilePreviewArm.textContent = physicalArmLabel + (armLockOn ? " (LOCK ON)" : "");
       }
-
+    }
+    function formatSequenceClock(ms){
+      const value = Math.max(0, Math.round(Number(ms) || 0));
+      return [Math.floor(value / 60000), Math.floor((value % 60000) / 1000), Math.floor((value % 1000) / 10)]
+        .map((part)=>String(part).padStart(2, "0"))
+        .join(":");
+    }
+    // Shows T- or T+ and keeps the countdown voice in step. Returns whether time after launch is running.
+    function renderSequenceClock({sequenceStateCode, sequenceTimeMs, allowClientTplusFallback}){
+      if(!el.countdown) return false;
       let tplusActive = false;
-      if(el.countdown){
-        let prefix = "T- ";
-        let cdText="--:--:??";
-        const pad2 = (n)=>String(n).padStart(2,"0");
-        const formatCountdown = (ms)=>{
-          const value = Math.max(0, Math.round(Number(ms) || 0));
-          const minPart = Math.floor(value / 60000);
-          const secPart = Math.floor((value % 60000) / 1000);
-          const centiPart = Math.floor((value % 1000) / 10);
-          return pad2(minPart) + ":" + pad2(secPart) + ":" + pad2(centiPart);
-        };
-        let useTd = (sequenceTimeMs != null && isFinite(sequenceTimeMs) && !(sequenceStateCode === 0 && Number(sequenceTimeMs) === 0));
-        if(useTd && allowClientTplusFallback && sequenceTimeMs < 0 && localTplusActive && localTplusStartMs != null){
-          useTd = false;
-        }
+      let prefix = "T- ";
+      let cdText="--:--:??";
+      let useTd = (sequenceTimeMs != null && isFinite(sequenceTimeMs) && !(sequenceStateCode === 0 && Number(sequenceTimeMs) === 0));
+      if(useTd && allowClientTplusFallback && sequenceTimeMs < 0 && localTplusActive && localTplusStartMs != null){
+        useTd = false;
+      }
 
-        if(useTd){
-          if(sequenceStateCode === 1 || sequenceTimeMs < 0){
-            const msRemain = Math.max(0, Math.round(Math.abs(sequenceTimeMs)));
+      if(useTd){
+        if(sequenceStateCode === 1 || sequenceTimeMs < 0){
+          const msRemain = Math.max(0, Math.round(Math.abs(sequenceTimeMs)));
 
-            cdText = formatCountdown(msRemain);
-            syncCountdownAudio(msRemain,{counting:sequenceStateCode===1,launched:false,
-              enabled:!isReplayScreenActive || !!replayState.playing});
-          }else if(sequenceStateCode === 2 || sequenceStateCode === 3 || sequenceTimeMs >= 0){
-            prefix = "T+ ";
-            const elapsedMs = Math.max(0, Math.round(Math.abs(sequenceTimeMs)));
-            tplusActive = true;
-
-            cdText = formatCountdown(elapsedMs);
-            syncCountdownAudio(0,{counting:false,launched:true,enabled:!isReplayScreenActive || !!replayState.playing});
-          }
-        }else if(localTplusActive && localTplusStartMs!=null){
+          cdText = formatSequenceClock(msRemain);
+          syncCountdownAudio(msRemain,{counting:sequenceStateCode===1,launched:false,
+            enabled:!isReplayScreenActive || !!replayState.playing});
+        }else if(sequenceStateCode === 2 || sequenceStateCode === 3 || sequenceTimeMs >= 0){
           prefix = "T+ ";
-          const elapsedMs = Math.max(0, Date.now() - localTplusStartMs);
+          const elapsedMs = Math.max(0, Math.round(Math.abs(sequenceTimeMs)));
           tplusActive = true;
 
-          cdText = formatCountdown(elapsedMs);
+          cdText = formatSequenceClock(elapsedMs);
           syncCountdownAudio(0,{counting:false,launched:true,enabled:!isReplayScreenActive || !!replayState.playing});
-        }else{
-          stopCountdownAudio();
-
         }
-        const cdLabel = prefix + cdText;
-        el.countdown.textContent = cdLabel;
-        if(el.countdownMobile) el.countdownMobile.textContent = cdLabel;
+      }else if(localTplusActive && localTplusStartMs!=null){
+        prefix = "T+ ";
+        const elapsedMs = Math.max(0, Date.now() - localTplusStartMs);
+        tplusActive = true;
 
-        syncMobileSequenceTime();
+        cdText = formatSequenceClock(elapsedMs);
+        syncCountdownAudio(0,{counting:false,launched:true,enabled:!isReplayScreenActive || !!replayState.playing});
+      }else{
+        stopCountdownAudio();
+
       }
-      updateAbortButtonLabel(isFirmwareTplusState(sequenceStateCode) || (tplusActive && sequenceStateCode !== 2));
-      const statusCode=setStatusFromState(sequenceStateCode,icOn,!!ab,lockoutLatched, sequenceActive, parachuteStatusActive);
-      syncCountdownInlineStatus();
+      const cdLabel = prefix + cdText;
+      el.countdown.textContent = cdLabel;
+      if(el.countdownMobile) el.countdownMobile.textContent = cdLabel;
 
-      setButtonsFromState(sequenceStateCode, lockoutLatched, sequenceActive);
-      const cameraHudFallbackValues = {
-        stateText: cameraStateLabel,
-        stateStatus: cameraStateStatus,
-        st:sequenceStateCode,
-        td:sequenceTimeMs,
-        countdownTotalMs: Math.max(
-          3000,
-          Math.min(
-            60000,
-            Number(data.virtual_countdown_total_ms) ||
-              Number((uiSettings && uiSettings.countdownSec) || 10) * 1000
-          )
-        ),
-        altitudeM: quickAltitudeM,
-        altitudeRateMps: quickAltitudeRateMps,
-        speedMps: quickSpeedMps,
-        gforceG: quickTotalAccelG,
-        swOn,
-        icOn,
+      syncMobileSequenceTime();
+      return tplusActive;
+    }
+    function announceSequenceStatus(statusCode){
+      if(statusCode===1){
+        addLogLine(t("countdownStartLog"),"COUNT");
+        if(Date.now() >= suppressCountdownToastUntil){
+          showToast(t("countdownStartToast", {safety:safetyLineSuffix()}),"warn");
+        }
+      }else if(statusCode===2){
+        addLogLine(t("ignitionFiringLog"),"IGNITE");
+        if(Date.now() >= suppressIgnitionToastUntil){
+          showToast(t("ignitionFiringToast", {safety:safetyLineSuffix()}),"ignite");
+        }
+      }else if(statusCode===0 && lastStatusCode===2){
+        addLogLine(t("sequenceCompleteLog"),"DONE");
+        showToast(t("sequenceCompleteToast"),"success");
+      }else if(statusCode===4){
+        const reasonLabel = getAbortReasonLabel();
+        addLogLine(t("sequenceAbortedLog") + " (" + reasonLabel + ")", "ABORT");
+        showToast(t("sequenceAbortedToastReason", {reason:reasonLabel, safety:safetyLineSuffix()}),"error");
+        lastAbortReason = null;
+      }else if(statusCode===3){
+        showToast(t("notArmedToast", {safety:safetyLineSuffix()}),"notice");
+      }else if(statusCode===7){
+        const chuteCh = parachuteDeployChannel || normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        addLogLine(t("statusParachuteLog", {ch:chuteCh}), "PYRO");
+        showToast(t("statusParachuteToast", {ch:chuteCh}), "info", {key:"parachute-deploy"});
+      }else if(statusCode===9){
+        const now = Date.now();
+        if(now - lastLockoutToastMs > 5000){
+          lastLockoutToastMs = now;
+          const name = relayMaskName(lockoutRelayMask);
+          showToast(t("lockoutDetectedToastShort", {name}), "error", {duration:12000});
+        }
+      }
+    }
+    function getCountdownTotalMs(data){
+      return clampCountdownMs(
+        Number(data.virtual_countdown_total_ms) ||
+          Number((uiSettings && uiSettings.countdownSec) || COUNTDOWN_SEC_RANGE.fallback) * 1000
+      );
+    }
+    function readMissionEventFields(data){
+      return {
         ignitionDelayMs:data.ignition_delay_ms,
         ignitionDelayValid:data.ignition_delay_valid,
         deploymentState:data.deployment_state,
@@ -1944,62 +1949,65 @@
         missionAlarmTitle:data.mission_alarm_title,
         missionAlarmMessage:data.mission_alarm_message
       };
-      const cameraHudValues = buildCameraHudStageValues(cameraHudFallbackValues);
-      syncCameraHud(cameraHudValues);
+    }
+    function followLatestChartData(){
+      const len=thrustBaseHistory.length;
+      const lastTime = (len > 0) ? chartTimeHistory[len - 1] : 0;
+      let windowMs = chartView.windowMs || CHART_WINDOW_MS_DEFAULT;
+      if(windowMs < CHART_WINDOW_MS_MIN) windowMs = CHART_WINDOW_MS_MIN;
+      if(windowMs > CHART_WINDOW_MS_MAX) windowMs = CHART_WINDOW_MS_MAX;
+      chartView.windowMs = windowMs;
+      chartView.allowSmallWindow = false;
+      chartView.startMs = lastTime - windowMs;
+    }
+
+    function renderTelemetrySequenceAndCharts({
+      data, forceReplayUi, nowOk, sm, al,
+      armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn,
+      sequenceStateCode, sequenceTimeMs, ab, gs, allowClientTplusFallback,
+      quickAltitudeM, quickSpeedMps, quickTotalAccelG, flightPhaseInfo, quickAltitudeRateMps
+    }){
+      const parachuteStatusActive = isParachuteDeployStatusActive(sequenceStateCode, !!ab);
+      let cameraStateLabel = "";
+      let cameraStateStatus = null;
+      if(el.quickState){
+        const status = resolveSequenceStatus({sequenceStateCode, ab, icOn, flightPhaseInfo, parachuteStatusActive});
+        renderSequenceStatus(status);
+        cameraStateLabel = String(status.stateLabel || "--").replace(/\s+/g, " ").trim() || "--";
+        cameraStateStatus = status.stateStatus;
+        lastOverlayStateText = cameraStateLabel;
+        lastOverlayStateStatus = cameraStateStatus;
+      }
+
+      syncSafetyAndArmControls({gs, sm, al, armLockOn, physicalArmKnown, physicalArmOn});
+      const tplusActive = renderSequenceClock({sequenceStateCode, sequenceTimeMs, allowClientTplusFallback});
+      updateAbortButtonLabel(isFirmwareTplusState(sequenceStateCode) || (tplusActive && sequenceStateCode !== 2));
+      const statusCode=setStatusFromState(sequenceStateCode,icOn,!!ab,lockoutLatched, sequenceActive, parachuteStatusActive);
+      syncCountdownInlineStatus();
+
+      setButtonsFromState(sequenceStateCode, lockoutLatched, sequenceActive);
+      syncCameraHud(buildCameraHudStageValues({
+        stateText:cameraStateLabel,
+        stateStatus:cameraStateStatus,
+        st:sequenceStateCode,
+        td:sequenceTimeMs,
+        countdownTotalMs:getCountdownTotalMs(data),
+        altitudeM:quickAltitudeM,
+        altitudeRateMps:quickAltitudeRateMps,
+        speedMps:quickSpeedMps,
+        gforceG:quickTotalAccelG,
+        swOn,
+        icOn,
+        ...readMissionEventFields(data)
+      }));
       syncHeaderStatus();
       if(statusCode!==lastStatusCode){
-        if(statusCode===1){
-          addLogLine(t("countdownStartLog"),"COUNT");
-          if(Date.now() >= suppressCountdownToastUntil){
-            showToast(t("countdownStartToast", {safety:safetyLineSuffix()}),"warn");
-          }
-        }else if(statusCode===2){
-          addLogLine(t("ignitionFiringLog"),"IGNITE");
-          if(Date.now() >= suppressIgnitionToastUntil){
-            showToast(t("ignitionFiringToast", {safety:safetyLineSuffix()}),"ignite");
-          }
-        }else if(statusCode===0 && lastStatusCode===2){
-          addLogLine(t("sequenceCompleteLog"),"DONE");
-          showToast(t("sequenceCompleteToast"),"success");
-        }else if(statusCode===4){
-          const reasonLabel = getAbortReasonLabel();
-          addLogLine(t("sequenceAbortedLog") + " (" + reasonLabel + ")", "ABORT");
-          showToast(t("sequenceAbortedToastReason", {reason:reasonLabel, safety:safetyLineSuffix()}),"error");
-          lastAbortReason = null;
-        }else if(statusCode===3){
-          showToast(t("notArmedToast", {safety:safetyLineSuffix()}),"notice");
-        }else if(statusCode===7){
-          const chuteCh = parachuteDeployChannel || normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
-          addLogLine(t("statusParachuteLog", {ch:chuteCh}), "PYRO");
-          showToast(t("statusParachuteToast", {ch:chuteCh}), "info", {key:"parachute-deploy"});
-        }else if(statusCode===9){
-          const now = Date.now();
-          if(now - lastLockoutToastMs > 5000){
-            lastLockoutToastMs = now;
-            const name = relayMaskName(lockoutRelayMask);
-            showToast(t("lockoutDetectedToastShort", {name}), "error", {duration:12000});
-          }
-        }
+        announceSequenceStatus(statusCode);
         lastStatusCode=statusCode;
       }
-      if(virtualMissionActive){
-        renderVirtualMissionUi(nowOk);
-      }
-
-      if(autoScrollChart){
-        const len=thrustBaseHistory.length;
-        const lastTime = (len > 0) ? chartTimeHistory[len - 1] : 0;
-        let windowMs = chartView.windowMs || CHART_WINDOW_MS_DEFAULT;
-        if(windowMs < CHART_WINDOW_MS_MIN) windowMs = CHART_WINDOW_MS_MIN;
-        if(windowMs > CHART_WINDOW_MS_MAX) windowMs = CHART_WINDOW_MS_MAX;
-        chartView.windowMs = windowMs;
-        chartView.allowSmallWindow = false;
-        chartView.startMs = lastTime - windowMs;
-      }
-
-      if(stageTelemetryModeActive){
-        syncDashboardSelectedStageTelemetry();
-      }
+      if(virtualMissionActive) renderVirtualMissionUi(nowOk);
+      if(autoScrollChart) followLatestChartData();
+      if(stageTelemetryModeActive) syncDashboardSelectedStageTelemetry();
 
       const nowPerf=(typeof performance!=="undefined" && performance.now) ? performance.now() : Date.now();
       if(forceReplayUi || nowPerf-lastChartRedraw>=CHART_MIN_INTERVAL){

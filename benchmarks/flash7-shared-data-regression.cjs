@@ -99,7 +99,41 @@ function translations(){
  assert.deepEqual([...groups.ko].sort(),[...groups.en].sort(),'both languages cover the same texts');
 }
 
+// The board refuses or cuts values outside these limits, so the app keeps them in one table and every way in goes through it.
+function boardSettings(){
+ const shell=read('flash7-shell.js'),table=shell.slice(shell.indexOf('    const MISSION_BOARD_SETTINGS'),shell.indexOf('    function clampToRange'));
+ const c=vm.createContext({uiSettings:null});
+ vm.runInContext(table+functions('flash7-shell.js',['clampToRange','clampCountdownMs','getCountdownDurationMs'])+functions('flash7-bootstrap.js',['clampSettingInt'])+
+  'globalThis.list=MISSION_BOARD_SETTINGS;globalThis.ignition=IGNITION_MS_RANGE;globalThis.countdown=COUNTDOWN_SEC_RANGE;globalThis.pyro=PYRO_TEST_MS_RANGE;',c);
+ assert.deepEqual(plain(c.list).map(s=>[s.wire,s.min,s.max,s.fallback]),[
+  ['mission_s1_sep_backup_ms',500,15000,2500],['mission_s1_eject_delay_ms',100,10000,1000],['mission_s2_eject_delay_ms',8000,30000,10500],
+  ['mission_launch_grace_ms',1000,30000,5000],['mission_link_loss_ms',200,5000,500],
+  ['mission_s1_sep_angle_deg',0,180,80],['mission_s1_eject_angle_deg',0,180,80],['mission_s2_eject_angle_deg',0,180,0]],'a changed limit must also change in the firmware');
+ const html=fs.readFileSync(path.join(__dirname,'../ui/shared/document.html'),'utf8');
+ const box=id=>{const tag=html.match(new RegExp('<input id="'+id+'"[^>]*>'));assert.ok(tag,id+' exists');return['min','max'].map(k=>Number(tag[0].match(new RegExp(' '+k+'="(\\d+)"'))[1]));};
+ for(const [id,range] of [...c.list.map(s=>[s.input,s]),['ignTimeInput',c.ignition],['countdownSecInput',c.countdown],['pyroControlDurationInput',c.pyro],['hardwarePyroDurationInput',c.pyro]])assert.deepEqual(box(id),[range.min,range.max],id+' offers the same limits');
+ for(const file of ['flash7-shell.js','flash7-telemetry.js','flash7-transport.js','flash7-views.js','flash7-bootstrap.js'])assert.equal((read(file).match(/mission_s1_sep_backup_ms/g)||[]).length,file==='flash7-shell.js'?1:0,file+' takes the limits from the table');
+ assert.deepEqual([[-1,0],[179.6,180],[999,180]].map(([v])=>c.clampToRange(c.list[5],v)),[0,180,180]);
+ assert.deepEqual(['50','700.9','9999','x'].map(v=>c.clampSettingInt(v,c.ignition,1000)),[100,700,3000,1000]);
+ assert.equal(c.getCountdownDurationMs(),10000);
+ for(const [seconds,ms] of [[1,3000],[15,15000],[99,60000]]){c.uiSettings={countdownSec:seconds};assert.equal(c.getCountdownDurationMs(),ms);}
+}
+
+// What one received sample means, including fields that a board leaves out.
+function sampleFields(){
+ const c=vm.createContext({latestTelemetry:null,parsePressureMpa:d=>d.p,reconcileBoardControlTelemetry:(_name,value)=>value});
+ vm.runInContext(functions('flash7-telemetry.js',['optionalNumber','optionalFlag','resolveSampleTimeMs','readSensorFields','readSequenceFields','readBoardSwitches','formatSequenceClock']),c);
+ assert.deepEqual([null,undefined,'x','5',0,NaN].map(c.optionalNumber),[null,null,null,5,0,null]);assert.deepEqual([null,0,'1',4].map(c.optionalFlag),[null,0,1,1]);
+ assert.deepEqual([c.resolveSampleTimeMs({ut:5,_replayTsMs:9},false,77),c.resolveSampleTimeMs({ut:5,_replayTsMs:9},true,77),c.resolveSampleTimeMs({},false,77),c.resolveSampleTimeMs({ut:5},true,77)],[5,9,77,77]);
+ assert.deepEqual([c.readSensorFields({ax:1,accel_x:2}).ax,c.readSensorFields({accel_x:2}).ax,c.readSensorFields({}).az],[1,2,0]);
+ assert.deepEqual(plain(c.readSequenceFields({state:2,td:'-300'})),{sequenceStateCode:2,sequenceTimeMs:-300,uw:0,ab:0,ar:null,gs:0,mode:-1});
+ const on=c.readBoardSwitches({s:1,ic:1,r:3,sm:1,al:0});assert.deepEqual([on.swOn,on.icOn,on.relayMask,on.sm,on.armLockOn,on.physicalArmOn],[true,true,3,1,false,true]);
+ const locked=c.readBoardSwitches({s:0,ic:0,al:1,sp:0});assert.deepEqual([locked.swOn,locked.armLockOn,locked.physicalArmKnown,locked.physicalArmOn],[true,true,true,false],'a locked ARM counts as on while the real switch is off');
+ c.latestTelemetry={sw:1,ic:1,rly:2};const kept=c.readBoardSwitches({s:'?',ic:'?',r:'?'});assert.deepEqual([kept.swOn,kept.icOn,kept.icKnown,kept.relayMask],[true,true,false,2],'unreadable values keep the previous ones');
+ assert.deepEqual([0,61234,-5].map(c.formatSequenceClock),['00:00:00','01:01:23','00:00:00']);
+}
+
 (async()=>{
- await requests();records();storageReplies();chartFiles();chartAxes();translations();
- console.log('FLASH7 shared data: PASS (request limits, record versions 2-6, storage lists, chart axes and files, one text per key)');
+ await requests();records();storageReplies();chartFiles();chartAxes();translations();boardSettings();sampleFields();
+ console.log('FLASH7 shared data: PASS (request limits, record versions 2-6, storage lists, chart axes and files, one text per key, one table of board limits, sample fields)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

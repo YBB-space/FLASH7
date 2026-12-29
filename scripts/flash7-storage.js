@@ -1441,14 +1441,7 @@
       overlay._remoteListFailureCount = 0;
       overlay._remoteListRetryAt = 0;
       overlay._boardItems = rebuildRemoteBoardItems(overlay);
-      renderDataListSummary(
-        summary,
-        info,
-        Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-        overlay._originFilter,
-        overlay._remoteStageInfo,
-        overlay._remoteStageError
-      );
+      renderDataListSummary(overlay, summary, info);
       renderDataListItems(overlay);
     }
 
@@ -1479,17 +1472,27 @@
       '</div>';
     }
 
-    function renderDataListSummary(
-      summary,
-      info,
-      appSessions,
-      originFilter,
-      remoteStageInfo,
-      remoteStageError
-    ){
+    // Back to the closed list: no record group open, no record being picked for download.
+    function foldDataList(overlay){
+      overlay._downloadSelectMode = false;
+      overlay._dataListDetailsOpen = false;
+      overlay._dataListExpandedGroup = "";
+    }
+    function redrawDataListFolded(overlay){
+      foldDataList(overlay);
+      const download = overlay.querySelector("#dataStorageDownloadBtn");
+      if(download) download.textContent = "다운로드";
+      renderDataListSummary(overlay, overlay.querySelector("#dataListSummary"), overlay._boardInfo || {});
+      renderDataListItems(overlay);
+    }
+
+    function renderDataListSummary(overlay, summary, info){
       if(!summary) return;
       info = info || {};
-      appSessions = Array.isArray(appSessions) ? appSessions : [];
+      const appSessions = Array.isArray(overlay._appSessions) ? overlay._appSessions : [];
+      const originFilter = overlay._originFilter;
+      const remoteStageInfo = overlay._remoteStageInfo;
+      const remoteStageError = overlay._remoteStageError;
       const selectedView = getDataListView(originFilter);
       const filteredAppSessions = selectedView === "app" ? appSessions : [];
       const appBytes = filteredAppSessions.reduce(
@@ -1571,27 +1574,13 @@
         if(!overlay.classList.contains("is-open")) return;
         const view = getDataListView(overlay._originFilter);
         if(view === "app"){
-          renderDataListSummary(
-            summary,
-            overlay._boardInfo || {},
-            Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-            overlay._originFilter,
-            overlay._remoteStageInfo,
-            overlay._remoteStageError
-          );
+          renderDataListSummary(overlay, summary, overlay._boardInfo || {});
           syncDataStorageActionButtons();
           if(overlay.classList.contains("is-open")) dataListLiveTimer = setTimeout(refresh, 1600);
           return;
         }
         if(isFlashLinkGroundStorageUi()){
-          renderDataListSummary(
-            summary,
-            latestAvionicsStorageInfo || {},
-            Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-            overlay._originFilter,
-            overlay._remoteStageInfo,
-            overlay._remoteStageError
-          );
+          renderDataListSummary(overlay, summary, latestAvionicsStorageInfo || {});
           const nowMs = Date.now();
           const retryNode = remoteStorageStageNodes().find((stageNode)=>{
             const error = overlay._remoteStageError && overlay._remoteStageError[stageNode];
@@ -1635,14 +1624,7 @@
           try{
             const info = await fetchSpiFlashStatus({background:true});
             if(info && overlay.classList.contains("is-open")){
-              renderDataListSummary(
-                summary,
-                info,
-                Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-                overlay._originFilter,
-                overlay._remoteStageInfo,
-                overlay._remoteStageError
-              );
+              renderDataListSummary(overlay, summary, info);
             }
           }finally{
             dataListLivePending = false;
@@ -1807,7 +1789,7 @@
       }
       if(cancelBtn) cancelBtn.addEventListener("click", close);
       if(closeBtn) closeBtn.addEventListener("click", close);
-      overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) close(); });
+      bindBackdropClose(overlay, close);
       overlay._resetDialog = {cancelHold, holdBtn, holdLabel, cancelBtn, closeBtn};
       return overlay;
     }
@@ -2224,12 +2206,9 @@
       if(back) back.hidden = !detailsOpen;
       if(!detailsOpen) body.scrollTop = 0;
 
-      const escapeHtml = (text)=>String(text).replace(/[&<>"']/g, (ch)=>({
-        "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"
-      }[ch]));
       const renderMoreButton = (hiddenCount, group)=>{
         if(detailsOpen || hiddenCount <= 0) return "";
-        return '<button class="data-list-more" type="button" data-data-list-more="' + escapeHtml(group) + '">' +
+        return '<button class="data-list-more" type="button" data-data-list-more="' + escapeHtmlText(group) + '">' +
           '데이터 전체 보기' +
         '</button>';
       };
@@ -2246,7 +2225,7 @@
       const renderBoardRows = (items, stageNode)=>{
         if(!items.length){
           return '<p class="data-storage-empty data-storage-empty--stage">' +
-            escapeHtml(boardEmptyTextFor(stageNode)) +
+            escapeHtmlText(boardEmptyTextFor(stageNode)) +
           '</p>';
         }
         const visible = items.slice().reverse().slice(0, detailsOpen ? items.length : previewLimit);
@@ -2257,9 +2236,9 @@
           const itemStage = normalizeStorageStageNode(item.storageStage || item.stage_node);
           const stageText = itemStage ? ("STAGE " + itemStage + " · ") : "";
           const currentText = Number(item.current || 0) ? " · 현재 기록 중" : "";
-          return '<button class="agent-help-issue data-list-item" type="button" data-data-key="' + escapeHtml(item.dataKey) + '">' +
+          return '<button class="agent-help-issue data-list-item" type="button" data-data-key="' + escapeHtmlText(item.dataKey) + '">' +
             '<span class="agent-help-dot" aria-hidden="true"></span><span>' +
-            '<span class="agent-help-issue-title">' + escapeHtml(name) + '</span>' +
+            '<span class="agent-help-issue-title">' + escapeHtmlText(name) + '</span>' +
             '<span class="agent-help-issue-sub">' + stageText + 'AVIONICS BIN · 레코드 ' + records.toLocaleString("ko-KR") + '개 · ' + bytes + currentText + '</span>' +
             '</span><span class="agent-help-chevron" aria-hidden="true">›</span></button>';
         }).join("") +
@@ -2278,9 +2257,9 @@
             const currentText = appDataSession && appDataSession.id === item.id
               ? " · 현재 기록 중"
               : "";
-            return '<button class="agent-help-issue data-list-item" type="button" data-data-key="' + escapeHtml(item.dataKey) + '">' +
+            return '<button class="agent-help-issue data-list-item" type="button" data-data-key="' + escapeHtmlText(item.dataKey) + '">' +
               '<span class="agent-help-dot" aria-hidden="true"></span><span>' +
-              '<span class="agent-help-issue-title">' + escapeHtml(title) + '</span>' +
+              '<span class="agent-help-issue-title">' + escapeHtmlText(title) + '</span>' +
               '<span class="agent-help-issue-sub">APP BIN · 샘플 ' + Math.max(0, Number(item.sampleCount || 0)).toLocaleString("ko-KR") + '개 · ' + formatBytesCompact(item.bytes || 0) + currentText + '</span>' +
               '</span><span class="agent-help-chevron" aria-hidden="true">›</span></button>';
           }).join("") +
@@ -2294,43 +2273,35 @@
       syncDataStorageActionButtons();
     }
 
-    function ensureDataListOverlay(){
-      let overlay = document.getElementById("dataListOverlay");
-      if(overlay) return overlay;
-      overlay = document.createElement("div");
-      overlay.id = "dataListOverlay";
-      overlay.className = "mobile-chart-picker-overlay hidden";
-      overlay.style.display = "none";
-      overlay.innerHTML =
-        '<div class="mobile-chart-picker-dialog agent-help-dialog data-storage-dialog" role="dialog" aria-modal="true" aria-label="저장공간">' +
-          '<div class="mobile-chart-picker-head">' +
-            '<button id="dataListBackBtn" class="data-list-back" type="button" aria-label="저장공간 요약으로 돌아가기" hidden>‹</button>' +
-            '<div id="dataListTitle" class="mobile-chart-picker-title">저장공간</div>' +
-            '<button id="dataListCloseBtn" class="mobile-chart-picker-close" type="button" aria-label="닫기">×</button>' +
-          '</div>' +
-          '<div class="mobile-chart-picker-body data-storage-dialog-body">' +
-            '<div class="data-storage-selector">' +
-              '<div class="data-origin-filter" role="tablist" aria-label="저장공간 출처">' +
-                '<button type="button" role="tab" aria-selected="false" data-data-origin-filter="app">APP</button>' +
-                '<button class="is-active" type="button" role="tab" aria-selected="true" data-data-origin-filter="avionics">에비오닉스</button>' +
-              '</div>' +
+    const DATA_LIST_OVERLAY_HTML =
+      '<div class="mobile-chart-picker-dialog agent-help-dialog data-storage-dialog" role="dialog" aria-modal="true" aria-label="저장공간">' +
+        '<div class="mobile-chart-picker-head">' +
+          '<button id="dataListBackBtn" class="data-list-back" type="button" aria-label="저장공간 요약으로 돌아가기" hidden>‹</button>' +
+          '<div id="dataListTitle" class="mobile-chart-picker-title">저장공간</div>' +
+          '<button id="dataListCloseBtn" class="mobile-chart-picker-close" type="button" aria-label="닫기">×</button>' +
+        '</div>' +
+        '<div class="mobile-chart-picker-body data-storage-dialog-body">' +
+          '<div class="data-storage-selector">' +
+            '<div class="data-origin-filter" role="tablist" aria-label="저장공간 출처">' +
+              '<button type="button" role="tab" aria-selected="false" data-data-origin-filter="app">APP</button>' +
+              '<button class="is-active" type="button" role="tab" aria-selected="true" data-data-origin-filter="avionics">에비오닉스</button>' +
             '</div>' +
-            '<section class="data-storage-surface">' +
-              '<div class="data-storage-stage-selector" data-storage-stage-selector role="tablist" aria-label="에비오닉스 단 선택" hidden>' +
-                '<button class="is-active" type="button" role="tab" aria-selected="true" data-storage-stage="1">STAGE 1</button>' +
-                '<button type="button" role="tab" aria-selected="false" data-storage-stage="2">STAGE 2</button>' +
-              '</div>' +
-              '<div id="dataListSummary" class="agent-help-summary">저장공간 목록을 불러오는 중…</div>' +
-              '<div id="dataListBody" class="agent-help-list" aria-live="polite"></div>' +
-              '<div class="data-storage-actions">' +
-                '<button id="dataStorageDownloadBtn" class="data-storage-download" type="button">다운로드</button>' +
-                '<button id="dataStorageResetBtn" class="data-storage-reset" type="button">보드 초기화</button>' +
-              '</div>' +
-            '</section>' +
           '</div>' +
-        '</div>';
-      document.body.appendChild(overlay);
-      overlay._originFilter = "avionics";
+          '<section class="data-storage-surface">' +
+            '<div class="data-storage-stage-selector" data-storage-stage-selector role="tablist" aria-label="에비오닉스 단 선택" hidden>' +
+              '<button class="is-active" type="button" role="tab" aria-selected="true" data-storage-stage="1">STAGE 1</button>' +
+              '<button type="button" role="tab" aria-selected="false" data-storage-stage="2">STAGE 2</button>' +
+            '</div>' +
+            '<div id="dataListSummary" class="agent-help-summary">저장공간 목록을 불러오는 중…</div>' +
+            '<div id="dataListBody" class="agent-help-list" aria-live="polite"></div>' +
+            '<div class="data-storage-actions">' +
+              '<button id="dataStorageDownloadBtn" class="data-storage-download" type="button">다운로드</button>' +
+              '<button id="dataStorageResetBtn" class="data-storage-reset" type="button">보드 초기화</button>' +
+            '</div>' +
+          '</section>' +
+        '</div>' +
+      '</div>';
+    function bindDataListClosing(overlay){
       const setDocumentScrollLocked = (locked)=>{
         locked = !!locked && !isControlCenterSurface(overlay);
         document.documentElement.classList.toggle("data-storage-modal-open", !!locked);
@@ -2339,9 +2310,7 @@
       const close = ()=>{
         stopDataListLiveStatus();
         setDocumentScrollLocked(false);
-        overlay._downloadSelectMode = false;
-        overlay._dataListDetailsOpen = false;
-        overlay._dataListExpandedGroup = "";
+        foldDataList(overlay);
         overlay.classList.remove("is-data-list-expanded");
         overlay.classList.remove("is-open");
         if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
@@ -2350,7 +2319,7 @@
           overlay.style.display = "none";
         }, 220);
       };
-      overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) close(); });
+      bindBackdropClose(overlay, close);
       const preventOverviewScroll = (ev)=>{
         if(isControlCenterSurface(overlay)) return;
         const expanded = overlay.classList.contains("is-data-list-expanded");
@@ -2365,24 +2334,75 @@
       overlay._setDocumentScrollLocked = setDocumentScrollLocked;
       const closeBtn = overlay.querySelector("#dataListCloseBtn");
       if(closeBtn) closeBtn.addEventListener("click", close);
+    }
+    function startDataListDownloadSelection(overlay, downloadBtn){
+      if(downloadBtn.disabled) return;
+      const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
+      if(!items.length){
+        showToast("내려받을 비행 기록이 없습니다", "notice", {key:"storage-download-empty"});
+        return;
+      }
+      stopDataListLiveStatus();
+      overlay._downloadSelectMode = true;
+      overlay._dataListDetailsOpen = true;
+      overlay._dataListExpandedGroup = getDataListView(overlay._originFilter) === "app"
+        ? "app"
+        : ("board-stage-" + String(selectedRemoteStorageStage(overlay) || 1));
+      renderDataListItems(overlay);
+      downloadBtn.textContent = "저장 기록을 선택하세요";
+      const summary = overlay.querySelector("#dataListSummary");
+      if(summary) summary.textContent = "내려받을 비행 기록을 고르세요";
+      overlay.querySelectorAll(".data-list-item").forEach(item=>item.classList.add("is-download-select"));
+    }
+    async function downloadDataListRecord(overlay, downloadBtn, selected){
+      overlay._downloadSelectMode = false;
+      overlay.querySelectorAll(".data-list-item").forEach(item=>item.classList.remove("is-download-select"));
+      if(downloadBtn){
+        downloadBtn.disabled = true;
+        downloadBtn.textContent = "다운로드 준비 중…";
+      }
+      const totalBytes = Math.max(0, Math.floor(Number(selected && selected.bytes) || 0));
+      let downloadSucceeded = false;
+      showStorageDownloadProgress(
+        selected,
+        selected.kind === "app" ? "APP 기록 구성 중…" : "보드 연결 확인 중…"
+      );
+      try{
+        if(selected.kind === "app"){
+          updateStorageDownloadProgress(0, totalBytes, "APP 기록 구성 중…", true);
+          await downloadAppDataSession(selected);
+          updateStorageDownloadProgress(totalBytes, totalBytes, "파일 저장 준비 완료", true);
+          downloadSucceeded = true;
+        }else{
+          downloadSucceeded = await downloadSpiFlashDump(selected);
+        }
+      }catch(err){
+        const reason = (err && err.message) ? err.message : String(err || "unknown");
+        showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"data-download-unhandled-fail"});
+      }finally{
+        await finishStorageDownloadProgress(downloadSucceeded, totalBytes);
+        if(downloadBtn){
+          downloadBtn.disabled = false;
+          downloadBtn.textContent = "다운로드";
+        }
+        await showDataListOverlay();
+      }
+    }
+
+    function ensureDataListOverlay(){
+      let overlay = document.getElementById("dataListOverlay");
+      if(overlay) return overlay;
+      overlay = document.createElement("div");
+      overlay.id = "dataListOverlay";
+      overlay.className = "mobile-chart-picker-overlay hidden";
+      overlay.style.display = "none";
+      overlay.innerHTML = DATA_LIST_OVERLAY_HTML;
+      document.body.appendChild(overlay);
+      overlay._originFilter = "avionics";
+      bindDataListClosing(overlay);
       const backBtn = overlay.querySelector("#dataListBackBtn");
       if(backBtn){
-        backBtn.addEventListener("click", ()=>{
-          overlay._downloadSelectMode = false;
-          overlay._dataListDetailsOpen = false;
-          overlay._dataListExpandedGroup = "";
-          const download = overlay.querySelector("#dataStorageDownloadBtn");
-          if(download) download.textContent = "다운로드";
-          renderDataListSummary(
-            overlay.querySelector("#dataListSummary"),
-            overlay._boardInfo || {},
-            Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-            overlay._originFilter,
-            overlay._remoteStageInfo,
-            overlay._remoteStageError
-          );
-          renderDataListItems(overlay);
-        });
+        backBtn.addEventListener("click", ()=>redrawDataListFolded(overlay));
       }
       overlay.querySelectorAll("[data-data-origin-filter]").forEach((button)=>{
         button.addEventListener("click", ()=>{
@@ -2390,20 +2410,7 @@
             button.getAttribute("data-data-origin-filter") === "avionics"
               ? "avionics"
               : "app";
-          overlay._downloadSelectMode = false;
-          overlay._dataListDetailsOpen = false;
-          overlay._dataListExpandedGroup = "";
-          const download = overlay.querySelector("#dataStorageDownloadBtn");
-          if(download) download.textContent = "다운로드";
-          renderDataListSummary(
-            overlay.querySelector("#dataListSummary"),
-            overlay._boardInfo || {},
-            Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-            overlay._originFilter,
-            overlay._remoteStageInfo,
-            overlay._remoteStageError
-          );
-          renderDataListItems(overlay);
+          redrawDataListFolded(overlay);
         });
       });
       overlay.querySelectorAll("[data-storage-stage]").forEach((button)=>{
@@ -2413,42 +2420,13 @@
           );
           if(!stageNode || stageNode === selectedRemoteStorageStage(overlay)) return;
           overlay._selectedStorageStage = stageNode;
-          overlay._downloadSelectMode = false;
-          overlay._dataListDetailsOpen = false;
-          overlay._dataListExpandedGroup = "";
-          const download = overlay.querySelector("#dataStorageDownloadBtn");
-          if(download) download.textContent = "다운로드";
-          renderDataListSummary(
-            overlay.querySelector("#dataListSummary"),
-            overlay._boardInfo || {},
-            Array.isArray(overlay._appSessions) ? overlay._appSessions : [],
-            overlay._originFilter,
-            overlay._remoteStageInfo,
-            overlay._remoteStageError
-          );
-          renderDataListItems(overlay);
+          redrawDataListFolded(overlay);
         });
       });
       const downloadBtn = overlay.querySelector("#dataStorageDownloadBtn");
       if(downloadBtn){
         downloadBtn.addEventListener("click", ()=>{
-          if(downloadBtn.disabled) return;
-          const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
-          if(!items.length){
-            showToast("내려받을 비행 기록이 없습니다", "notice", {key:"storage-download-empty"});
-            return;
-          }
-          stopDataListLiveStatus();
-          overlay._downloadSelectMode = true;
-          overlay._dataListDetailsOpen = true;
-          overlay._dataListExpandedGroup = getDataListView(overlay._originFilter) === "app"
-            ? "app"
-            : ("board-stage-" + String(selectedRemoteStorageStage(overlay) || 1));
-          renderDataListItems(overlay);
-          downloadBtn.textContent = "저장 기록을 선택하세요";
-          const summary = overlay.querySelector("#dataListSummary");
-          if(summary) summary.textContent = "내려받을 비행 기록을 고르세요";
-          overlay.querySelectorAll(".data-list-item").forEach(item=>item.classList.add("is-download-select"));
+          startDataListDownloadSelection(overlay, downloadBtn);
         });
       }
       const body = overlay.querySelector("#dataListBody");
@@ -2473,38 +2451,7 @@
           if(!selected) return;
           const confirmed = await confirmDataListDownload(selected);
           if(!confirmed) return;
-          overlay._downloadSelectMode = false;
-          overlay.querySelectorAll(".data-list-item").forEach(item=>item.classList.remove("is-download-select"));
-          if(downloadBtn){
-            downloadBtn.disabled = true;
-            downloadBtn.textContent = "다운로드 준비 중…";
-          }
-          const totalBytes = Math.max(0, Math.floor(Number(selected && selected.bytes) || 0));
-          let downloadSucceeded = false;
-          showStorageDownloadProgress(
-            selected,
-            selected.kind === "app" ? "APP 기록 구성 중…" : "보드 연결 확인 중…"
-          );
-          try{
-            if(selected.kind === "app"){
-              updateStorageDownloadProgress(0, totalBytes, "APP 기록 구성 중…", true);
-              await downloadAppDataSession(selected);
-              updateStorageDownloadProgress(totalBytes, totalBytes, "파일 저장 준비 완료", true);
-              downloadSucceeded = true;
-            }else{
-              downloadSucceeded = await downloadSpiFlashDump(selected);
-            }
-          }catch(err){
-            const reason = (err && err.message) ? err.message : String(err || "unknown");
-            showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"data-download-unhandled-fail"});
-          }finally{
-            await finishStorageDownloadProgress(downloadSucceeded, totalBytes);
-            if(downloadBtn){
-              downloadBtn.disabled = false;
-              downloadBtn.textContent = "다운로드";
-            }
-            await showDataListOverlay();
-          }
+          await downloadDataListRecord(overlay, downloadBtn, selected);
         });
       }
       const resetBtn = overlay.querySelector("#dataStorageResetBtn");
@@ -2634,18 +2581,9 @@
       overlay._boardItems = remoteBoardItems.concat(localBoardItems);
       overlay._appItems = appItems;
       overlay._appSessions = appSessions;
-      overlay._downloadSelectMode = false;
-      overlay._dataListDetailsOpen = false;
-      overlay._dataListExpandedGroup = "";
+      foldDataList(overlay);
       overlay.classList.remove("is-data-list-expanded");
-      renderDataListSummary(
-        summary,
-        info,
-        appSessions,
-        overlay._originFilter,
-        overlay._remoteStageInfo,
-        overlay._remoteStageError
-      );
+      renderDataListSummary(overlay, summary, info);
       if(shouldLoadRemoteBoard || boardResult.info || remoteBoardResult.info){
         startDataListLiveStatus(overlay, summary);
       }

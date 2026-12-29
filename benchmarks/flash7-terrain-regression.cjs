@@ -45,3 +45,30 @@ console.log('FLASH7 terrain: PASS (session GPS origin only, bounded tiles, metri
  calls.length=0;vm.runInContext('statusMapSetMarker(36.5,127.9,{})',m);assert.equal(calls.length,0,'a fix in the same region keeps the current view');
  vm.runInContext('statusMapSetMarker(10,10,{})',m);assert.deepEqual([m.statusMapState.lat,m.statusMapState.lon],[33,124.5]);
 }
+// A discarded tile layer leaves nothing behind on the map, and a map failure never stops a sample.
+{
+ const views=fs.readFileSync('scripts/flash7-views.js','utf8'),telemetry=fs.readFileSync('scripts/flash7-telemetry.js','utf8');
+ const fn=name=>views.match(new RegExp('^    function '+name+'\\([\\s\\S]*?^    \\}\\n','m'))[0];
+ // Same event rules as Leaflet: the layer detaches from the map in its own "remove" handler.
+ class Events{constructor(){this.handlers={};}
+  on(types,f){for(const type of types.split(' '))(this.handlers[type]??=[]).push(f);return this;}
+  off(types,f){if(!types)this.handlers={};else for(const type of types.split(' '))this.handlers[type]=f?(this.handlers[type]||[]).filter(x=>x!==f):[];return this;}
+  fire(type){for(const f of [...(this.handlers[type]||[])])f();}}
+ class Layer extends Events{
+  addTo(map){this._map=map;const reset=()=>this._map.getCenter();map.on('viewprereset',reset);this.on('remove',()=>map.off('viewprereset',reset));return this;}
+  remove(){this._map=null;this.fire('remove');}}
+ const frames=[],reported=[],map=new Events();map.getCenter=()=>[0,0];
+ const m=vm.createContext({window:{L:{tileLayer:()=>new Layer(),latLngBounds:b=>b}},console:{warn(){}},requestAnimationFrame:f=>frames.push(f),setTimeout:()=>1,clearTimeout(){},
+  STATUS_MAP_TILE_SOURCES:[{id:'a',url:'a'},{id:'b',url:'b'}],getStatusMapRegionBounds:()=>[],clearStatusMapTileProbeTimer(){},scheduleStatusMapTileProbe(){},isStatusMapViewportExpanded:()=>false,
+  ensureStatusMapOfflineLayer(){},updateStatusMapOfflineMarker(){},updateStatusMapHud(){},reportSilentException:(source,e)=>reported.push([source,e.message]),
+  el:{statusMap:{classList:{toggle(){}},querySelector:()=>null}},statusMapState:{tileLayer:null,tileLoadCount:0}});
+ vm.runInContext(['silenceMapTileLayer','drawMapSafely','setStatusMapTileOffline','getStatusMapTileSource','attachStatusMapTileLayer'].map(fn).join(''),m);
+ m.attachStatusMapTileLayer(map,0);const first=m.statusMapState.tileLayer;
+ first.fire('tileerror');first.fire('load');assert.notEqual(m.statusMapState.tileLayer,first,'the next source replaces a failed one');
+ frames.splice(0).forEach(f=>f());assert.equal(map.handlers.viewprereset.length,1,'the replaced layer left the map');map.fire('viewprereset');
+ const second=m.statusMapState.tileLayer;second.fire('tileerror');second.fire('load');
+ assert.equal(m.statusMapState.tileLayer,null);assert.equal(map.handlers.viewprereset.length,0,'offline removal leaves no handler');map.fire('viewprereset');
+ m.drawMapSafely(()=>{throw new Error('map');});assert.deepEqual(reported,[['map','map']]);
+ assert.match(telemetry,/drawMapSafely\(\(\)=>updateStatusMapFromTelemetry\(data\)\)/);
+ assert.ok(!/(?:^|\s)updateStatusMapFromTelemetry\(data\);/m.test(telemetry));
+}

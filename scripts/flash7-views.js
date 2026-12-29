@@ -277,6 +277,15 @@
       marker.style.left = pos.left.toFixed(2) + "%";
       marker.style.top = pos.top.toFixed(2) + "%";
     }
+    // Drops only our own handlers. A plain off() also drops the one Leaflet uses to detach a removed layer
+    // from the map, and the map then fails on its next long move.
+    function silenceMapTileLayer(layer){
+      layer.off("loading tileload tileerror load");
+    }
+    // A map problem must never keep a received sample from being recorded.
+    function drawMapSafely(draw){
+      try{ draw(); }catch(e){ reportSilentException("map", e); }
+    }
     function setStatusMapTileOffline(offline){
       const next = !!offline;
       statusMapState.tileOffline = next;
@@ -286,7 +295,7 @@
         // Stop repeated local tile retries when no tile ever loaded.
         if(!isStatusMapViewportExpanded() && statusMapState.tileLoadCount === 0 && statusMapState.tileLayer){
           try{
-            statusMapState.tileLayer.off();
+            silenceMapTileLayer(statusMapState.tileLayer);
             statusMapState.tileLayer.remove();
           }catch(e){}
           statusMapState.tileLayer = null;
@@ -328,7 +337,7 @@
         try{
           const oldLayer = statusMapState.tileLayer;
           statusMapState.tileLayer = null;
-          oldLayer.off();
+          silenceMapTileLayer(oldLayer);
           requestAnimationFrame(()=>{
             try{
               if(oldLayer && oldLayer._map) oldLayer.remove();
@@ -747,14 +756,6 @@
       const zoomVal = (statusMapState.map && isFinite(statusMapState.map.getZoom())) ? statusMapState.map.getZoom() : statusMapState.zoom;
       el.statusMapZoomText.textContent = "zoom " + String(zoomVal);
     }
-    function escapeStatusMapPopupText(v){
-      return String(v == null ? "" : v)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
     function getStatusMapMissionName(){
       const mission = (selectedMotorName || (el.missionName && el.missionName.value) || "").trim();
       return mission || "NO MISSION";
@@ -763,8 +764,6 @@
       if(flashLinkDisplayDataMode === "flight" || flashLinkDisplayDataMode === "daq"){
         return flashLinkDisplayDataMode;
       }
-      const selectMode = ("");
-      if(selectMode === "flight" || selectMode === "daq" || selectMode === "flash_link") return selectMode;
       const settingMode = (uiSettings && uiSettings.opMode) ? String(uiSettings.opMode).toLowerCase() : "";
       if(settingMode === "flight" || settingMode === "daq" || settingMode === "flash_link") return settingMode;
       if(document.documentElement.classList.contains("mode-daq")) return "daq";
@@ -1816,14 +1815,6 @@
             "금속·배터리·손·노트북에서 30cm 이상 띄운 뒤 움직이지 마세요."
           ];
     }
-    function escapeHtmlText(text){
-      return String(text == null ? "" : text)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/\"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
     function renderFlashLinkReportSteps(){
       if(!el.flashLinkReportSteps) return;
       el.flashLinkReportSteps.innerHTML = getFlashLinkReportPlacementSteps(flashLinkReportState.introStep)
@@ -2783,9 +2774,9 @@
       return "<button class=\"status-map-rocket-pill\" type=\"button\" aria-expanded=\"false\" tabindex=\"-1\">" +
         "<span class=\"status-map-rocket-circle\"><span class=\"emoji\">🚀</span><span class=\"status-map-info-icon\">i</span></span>" +
         "<span class=\"status-map-rocket-meta\">" +
-          "<span class=\"status-map-rocket-kicker\">" + escapeStatusMapPopupText(meta.modeLabel) + "</span>" +
-          "<span class=\"status-map-rocket-title\">" + escapeStatusMapPopupText(meta.kind) + "</span>" +
-          "<span class=\"status-map-rocket-mission\">" + escapeStatusMapPopupText(meta.mission) + "</span>" +
+          "<span class=\"status-map-rocket-kicker\">" + escapeHtmlText(meta.modeLabel) + "</span>" +
+          "<span class=\"status-map-rocket-title\">" + escapeHtmlText(meta.kind) + "</span>" +
+          "<span class=\"status-map-rocket-mission\">" + escapeHtmlText(meta.mission) + "</span>" +
         "</span>" +
       "</button>";
     }
@@ -2951,7 +2942,7 @@
         try{
           const oldLayer = intelligentCalibrationMapState.tileLayer;
           intelligentCalibrationMapState.tileLayer = null;
-          oldLayer.off();
+          silenceMapTileLayer(oldLayer);
           requestAnimationFrame(()=>{ try{ oldLayer.remove(); }catch(_e){} });
         }catch(_e){}
       }
@@ -4070,7 +4061,7 @@
       const close = ()=>setOverlayVisible(overlay, false);
       const closeBtn = overlay.querySelector("#sequenceInfoCloseBtn");
       if(closeBtn) closeBtn.addEventListener("click", close);
-      overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) close(); });
+      bindBackdropClose(overlay, close);
       return overlay;
     }
 
@@ -4178,17 +4169,6 @@
 
       setMetricPlaceholder(el.thrust, isFlightModeUi() ? "m" : ((uiSettings && uiSettings.thrustUnit) || "kgf"));
       setMetricPlaceholder(el.pressure, isFlightModeUi() ? "G" : "MPa");
-      setMetricPlaceholder(null, "g");
-      setMetricPlaceholder(null, "g");
-      setMetricPlaceholder(null, "g");
-      setMetricPlaceholder(null, "g");
-      setMetricPlaceholder(null, "dps");
-      setMetricPlaceholder(null, "dps");
-      setMetricPlaceholder(null, "dps");
-      setMetricPlaceholder(null, "dps");
-      setMetricPlaceholder(null, "deg");
-      setMetricPlaceholder(null, "deg");
-      setMetricPlaceholder(null, "deg");
 
       if(el.loadcellLiveValue) el.loadcellLiveValue.textContent = "--";
       if(el.batteryStatus) el.batteryStatus.textContent = "N/A";
@@ -5809,20 +5789,11 @@
       try{
         const data = await fetchJsonTimeout("/data_full", 1400);
         if(!data || typeof data !== "object") return false;
-        const fields = [
-          ["missionStage1SeparationBackupMs", data.mission_s1_sep_backup_ms, 500, 15000],
-          ["missionStage1EjectionDelayMs", data.mission_s1_eject_delay_ms, 100, 10000],
-          ["missionStage2EjectionDelayMs", data.mission_s2_eject_delay_ms, 8000, 30000],
-          ["missionLaunchGraceMs", data.mission_launch_grace_ms, 1000, 30000],
-          ["missionLinkLossMs", data.mission_link_loss_ms, 200, 5000],
-          ["missionStage1SeparationAngleDeg", data.mission_s1_sep_angle_deg, 0, 180],
-          ["missionStage1EjectionAngleDeg", data.mission_s1_eject_angle_deg, 0, 180],
-          ["missionStage2EjectionAngleDeg", data.mission_s2_eject_angle_deg, 0, 180]
-        ];
         let complete = true;
-        fields.forEach(([key, raw, min, max])=>{
+        MISSION_BOARD_SETTINGS.forEach((setting)=>{
+          const raw = data[setting.wire];
           if(raw == null || !isFinite(Number(raw))){ complete = false; return; }
-          uiSettings[key] = Math.max(min, Math.min(max, Math.round(Number(raw))));
+          uiSettings[setting.key] = clampToRange(setting, Number(raw));
         });
         if(complete){ saveSettings(); applySettingsToUI(); }
         return complete;

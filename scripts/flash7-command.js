@@ -126,7 +126,7 @@
       }
       if(head === "PYRO"){
         const channel = normalizePyroChannel(integerAt(1, 1), 1);
-        return "/pyro_test?ch=" + channel + "&ms=" + Math.max(10, Math.min(30000, integerAt(2, 500)));
+        return "/pyro_test?ch=" + channel + "&ms=" + clampToRange(PYRO_TEST_MS_RANGE, integerAt(2, 500));
       }
       return line;
     }
@@ -400,7 +400,7 @@
         const chRaw = (parts[1] != null) ? (Number(parts[1])|0) : 1;
         const ch = normalizePyroChannel(chRaw, 1);
         const msRaw = (parts[2] != null) ? (Number(parts[2])|0) : 500;
-        const ms = Math.max(10, Math.min(30000, msRaw));
+        const ms = clampToRange(PYRO_TEST_MS_RANGE, msRaw);
         http = "/pyro_test?ch=" + ch + "&ms=" + ms;
         ser = "PYRO " + ch + " " + ms;
       }else if(head === "SPI_STATUS"){

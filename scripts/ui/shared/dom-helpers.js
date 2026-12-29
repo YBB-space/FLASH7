@@ -47,3 +47,19 @@ function bindToggleTile(tile, pill, input){
     if(!ev.repeat) toggleInput(input);
   });
 }
+
+// A click on the dimmed area around a window closes it; a click inside the window does not.
+function bindBackdropClose(overlay, close){
+  if(!overlay) return;
+  overlay.addEventListener("click", (ev)=>{ if(ev.target === overlay) close(); });
+}
+
+// Text that comes from a file, the board or the user, made safe to place in HTML.
+function escapeHtmlText(text){
+  return String(text == null ? "" : text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}

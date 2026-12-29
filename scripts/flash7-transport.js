@@ -847,21 +847,11 @@
               changed = true;
             }
           }
-          const fields = [
-            ["missionStage1SeparationBackupMs", "mission_s1_sep_backup_ms", 500, 15000],
-            ["missionStage1EjectionDelayMs", "mission_s1_eject_delay_ms", 100, 10000],
-            ["missionStage2EjectionDelayMs", "mission_s2_eject_delay_ms", 8000, 30000],
-            ["missionLaunchGraceMs", "mission_launch_grace_ms", 1000, 30000],
-            ["missionLinkLossMs", "mission_link_loss_ms", 200, 5000],
-            ["missionStage1SeparationAngleDeg", "mission_s1_sep_angle_deg", 0, 180],
-            ["missionStage1EjectionAngleDeg", "mission_s1_eject_angle_deg", 0, 180],
-            ["missionStage2EjectionAngleDeg", "mission_s2_eject_angle_deg", 0, 180]
-          ];
-          fields.forEach(([key, wire, min, max])=>{
-            const match = message.match(new RegExp("\\b" + wire + "=(\\d+)", "i"));
+          MISSION_BOARD_SETTINGS.forEach((setting)=>{
+            const match = message.match(new RegExp("\\b" + setting.wire + "=(\\d+)", "i"));
             if(!match) return;
-            const value = Math.max(min, Math.min(max, Number(match[1])));
-            if(uiSettings[key] !== value){ uiSettings[key] = value; changed = true; }
+            const value = clampToRange(setting, Number(match[1]));
+            if(uiSettings[setting.key] !== value){ uiSettings[setting.key] = value; changed = true; }
           });
           if(changed){ saveSettings(); applySettingsToUI(); }
         }
@@ -997,6 +987,131 @@
       }, delay);
     }
 
+    async function chooseSerialPort(options){
+      // Manual selection must start inside the click's user activation.
+      // Closing an old/stalled reader first can consume that activation;
+      // cancellation should also leave an existing connection intact.
+      let selectedPort = options.port || null;
+      if(!selectedPort && options.preferGranted !== false){
+        setSerialConnectWizardStage("waiting", "허용된 USB 포트 찾는 중");
+        selectedPort = await getPreviouslyGrantedSerialPort();
+      }
+      if(selectedPort){
+        addLogLine("WebSerial using previously granted port.", "SER");
+      }else if(options.autoReconnect || options.grantedOnly){
+        throw new Error("SERIAL_PORT_UNAVAILABLE");
+      }else{
+        setSerialConnectWizardStage("waiting", "브라우저 포트 권한 필요");
+        selectedPort = await navigator.serial.requestPort({});
+      }
+      if(!selectedPort){
+        throw new Error("SERIAL_PORT_UNAVAILABLE");
+      }
+      return selectedPort;
+    }
+    async function openSerialPort(selectedPort){
+      // ESP32-S3 native USB CDC is fixed at the firmware baud setting.
+      // Repeated close/open baud probing can leave the macOS port stuck busy.
+      setSerialConnectWizardStage("waiting", "USB 포트 여는 중");
+      const opening = selectedPort.open({ baudRate: SERIAL_BAUD_RATE });
+      try{
+        await serialPromiseWithTimeout(opening, 5000, "SERIAL_OPEN_TIMEOUT");
+      }catch(error){
+        // A timeout does not cancel WebSerial's open(). Release the same
+        // device if it eventually opens, so the next attempt is not stuck busy.
+        Promise.resolve(opening).then(()=>selectedPort.close()).catch(()=>{});
+        throw error;
+      }
+      serialWriter = serialPort.writable?.getWriter?.() || null;
+      serialReadAbort = createAbortControllerSafe();
+      serialReader = serialPort.readable?.getReader?.() || null;
+      if(!serialWriter || !serialReader){
+        throw new Error("SERIAL_STREAM_UNAVAILABLE");
+      }
+      serialCurrentBaud = SERIAL_BAUD_RATE;
+      serialLineBuf = "";
+    }
+    // Waits until the board answers, and for a ground station until it says so. Returns whether telemetry came too.
+    async function verifySerialBoard(handshakeStartedAt, requireGround){
+      setSerialConnectWizardStage("waiting", "보드 응답 확인 중");
+      let gotSample = false;
+      let gotBoardAck = false;
+      let roleVerified = false;
+      // Native USB can enumerate before sensor, storage and radio setup has
+      // reached loop(). Keep probing the same port instead of failing after
+      // the first 1.1-second settings timeout.
+      const handshakeDeadline = Date.now() + 15000;
+      while(serialConnected && Date.now() < handshakeDeadline){
+        if(!roleVerified){
+          const settingsAck = await requestSerialSettingsAck(1200);
+          if(settingsAck && settingsAck.ok){
+            const settingsRole = settingsAck.flashLinkRole || "";
+            if(requireGround && settingsRole !== "ground"){
+              throw new Error("SERIAL_NOT_GROUND_STATION");
+            }
+            serialConnectedRole = settingsRole;
+            roleVerified = !!settingsRole;
+            gotBoardAck = true;
+          }
+        }
+        const streamAck = await requestSerialStreamState(true, {
+          developer:true,
+          timeoutMs:1200,
+          writeTimeoutMs:1400
+        });
+        if(streamAck && streamAck.ok){
+          gotBoardAck = true;
+          if(streamAck.flashLinkRole){
+            serialConnectedRole = streamAck.flashLinkRole;
+            roleVerified = true;
+          }
+        }
+        gotSample = await waitForSerialSampleAfter(
+          handshakeStartedAt,
+          gotBoardAck ? 1000 : 1400
+        );
+        if(gotSample) break;
+        if(gotBoardAck && !requireGround) break;
+      }
+      if(!serialConnected){
+        throw new Error("SERIAL_DISCONNECTED");
+      }
+      if(requireGround && !roleVerified){
+        throw new Error("SERIAL_GROUND_ROLE_UNVERIFIED");
+      }
+      if(!gotSample && !gotBoardAck){
+        throw new Error("SERIAL_DATA_TIMEOUT");
+      }
+      if(requireGround && !gotSample){
+        throw new Error("SERIAL_GROUND_TELEMETRY_TIMEOUT");
+      }
+      return gotSample;
+    }
+    function showSerialConnectError(e, serialErrText, {quiet, autoReconnect}){
+      if(quiet){
+        // Automatic discovery may inspect more than one granted ESP32 port.
+        // Keep rejected non-ground ports out of the operator notification UI.
+      }else if(e && e.name === "NotFoundError"){
+        showToast("USB 연결을 취소했습니다", "notice", {key:"serial-picker-cancel"});
+      }else if(e && e.name === "SecurityError"){
+        showToast("USB 사용 권한이 필요합니다\n연결 버튼을 다시 누르고 보드를 고르세요.", "notice", {key:"serial-picker-permission"});
+      }else if(serialErrText === "SERIAL_NOT_GROUND_STATION"){
+        showToast("지상국 보드가 아닙니다\n목록에서 지상국 보드를 고르세요.", "error", {key:"serial-ground-role"});
+      }else if(serialErrText === "SERIAL_GROUND_ROLE_UNVERIFIED"){
+        showToast("지상국 보드인지 확인하지 못했습니다\n보드 전원과 펌웨어를 확인하세요.", "error", {key:"serial-ground-role"});
+      }else if(serialErrText === "SERIAL_GROUND_TELEMETRY_TIMEOUT"){
+        showToast("지상국은 연결됐지만 데이터가 없습니다\n지상국 모드인지, 데이터 전송이 켜져 있는지 확인하세요.", "error", {key:"serial-ground-telemetry"});
+      }else if(autoReconnect){
+        showToast("USB로 다시 연결하는 중입니다", "notice", {key:"serial-auto-reconnect"});
+      }else if(serialErrText === "SERIAL_DATA_TIMEOUT"){
+        showToast("USB는 연결됐지만 보드가 응답하지 않습니다\n다른 장치를 고르지 않았는지, 보드 모드가 맞는지 확인하세요.", "error", {key:"serial-data-timeout"});
+      }else if(/busy|already open|failed to open|invalidstate/i.test(serialErrText)){
+        showToast("다른 곳에서 USB를 쓰고 있습니다\n다른 탭이나 프로그램을 닫고 다시 연결하세요.", "error", {key:"serial-port-busy"});
+      }else{
+        showToast(t("webserialConnectFailedToast"), "error");
+      }
+    }
+
     async function serialConnect(opts){
       const options = opts || {};
       const autoReconnect = !!options.autoReconnect;
@@ -1031,25 +1146,7 @@
       }
       let replacingPort = false;
       try{
-        // Manual selection must start inside the click's user activation.
-        // Closing an old/stalled reader first can consume that activation;
-        // cancellation should also leave an existing connection intact.
-        let selectedPort = options.port || null;
-        if(!selectedPort && options.preferGranted !== false){
-          setSerialConnectWizardStage("waiting", "허용된 USB 포트 찾는 중");
-          selectedPort = await getPreviouslyGrantedSerialPort();
-        }
-        if(selectedPort){
-          addLogLine("WebSerial using previously granted port.", "SER");
-        }else if(autoReconnect || options.grantedOnly){
-          throw new Error("SERIAL_PORT_UNAVAILABLE");
-        }else{
-          setSerialConnectWizardStage("waiting", "브라우저 포트 권한 필요");
-          selectedPort = await navigator.serial.requestPort({});
-        }
-        if(!selectedPort){
-          throw new Error("SERIAL_PORT_UNAVAILABLE");
-        }
+        const selectedPort = await chooseSerialPort(options);
         replacingPort = true;
         setSerialConnectWizardStage("waiting", "기존 연결 정리 중");
         serialConnected = false;
@@ -1066,26 +1163,7 @@
         }
         if(el.serialRxToggle) el.serialRxToggle.checked = true;
 
-        // ESP32-S3 native USB CDC is fixed at the firmware baud setting.
-        // Repeated close/open baud probing can leave the macOS port stuck busy.
-        setSerialConnectWizardStage("waiting", "USB 포트 여는 중");
-        const opening = selectedPort.open({ baudRate: SERIAL_BAUD_RATE });
-        try{
-          await serialPromiseWithTimeout(opening, 5000, "SERIAL_OPEN_TIMEOUT");
-        }catch(error){
-          // A timeout does not cancel WebSerial's open(). Release the same
-          // device if it eventually opens, so the next attempt is not stuck busy.
-          Promise.resolve(opening).then(()=>selectedPort.close()).catch(()=>{});
-          throw error;
-        }
-        serialWriter = serialPort.writable?.getWriter?.() || null;
-        serialReadAbort = createAbortControllerSafe();
-        serialReader = serialPort.readable?.getReader?.() || null;
-        if(!serialWriter || !serialReader){
-          throw new Error("SERIAL_STREAM_UNAVAILABLE");
-        }
-        serialCurrentBaud = SERIAL_BAUD_RATE;
-        serialLineBuf = "";
+        await openSerialPort(selectedPort);
 
         const handshakeStartedAt = Date.now();
         lastSerialSampleAt = 0;
@@ -1101,58 +1179,7 @@
           });
         }
 
-        setSerialConnectWizardStage("waiting", "보드 응답 확인 중");
-        let gotSample = false;
-        let gotBoardAck = false;
-        let roleVerified = false;
-        // Native USB can enumerate before sensor, storage and radio setup has
-        // reached loop(). Keep probing the same port instead of failing after
-        // the first 1.1-second settings timeout.
-        const handshakeDeadline = Date.now() + 15000;
-        while(serialConnected && Date.now() < handshakeDeadline){
-          if(!roleVerified){
-            const settingsAck = await requestSerialSettingsAck(1200);
-            if(settingsAck && settingsAck.ok){
-              const settingsRole = settingsAck.flashLinkRole || "";
-              if(requireGround && settingsRole !== "ground"){
-                throw new Error("SERIAL_NOT_GROUND_STATION");
-              }
-              serialConnectedRole = settingsRole;
-              roleVerified = !!settingsRole;
-              gotBoardAck = true;
-            }
-          }
-          const streamAck = await requestSerialStreamState(true, {
-            developer:true,
-            timeoutMs:1200,
-            writeTimeoutMs:1400
-          });
-          if(streamAck && streamAck.ok){
-            gotBoardAck = true;
-            if(streamAck.flashLinkRole){
-              serialConnectedRole = streamAck.flashLinkRole;
-              roleVerified = true;
-            }
-          }
-          gotSample = await waitForSerialSampleAfter(
-            handshakeStartedAt,
-            gotBoardAck ? 1000 : 1400
-          );
-          if(gotSample) break;
-          if(gotBoardAck && !requireGround) break;
-        }
-        if(!serialConnected){
-          throw new Error("SERIAL_DISCONNECTED");
-        }
-        if(requireGround && !roleVerified){
-          throw new Error("SERIAL_GROUND_ROLE_UNVERIFIED");
-        }
-        if(!gotSample && !gotBoardAck){
-          throw new Error("SERIAL_DATA_TIMEOUT");
-        }
-        if(requireGround && !gotSample){
-          throw new Error("SERIAL_GROUND_TELEMETRY_TIMEOUT");
-        }
+        const gotSample = await verifySerialBoard(handshakeStartedAt, requireGround);
 
         markSerialControlLinkReady(gotSample);
         serialPreferredPort = selectedPort;
@@ -1179,28 +1206,7 @@
         updateSerialPill();
         const serialErrText = String(e?.message || e || "SERIAL_CONNECT_FAILED");
         addLogLine(t("webserialConnectFailed", {err:serialErrText}), "SER");
-        if(quiet){
-          // Automatic discovery may inspect more than one granted ESP32 port.
-          // Keep rejected non-ground ports out of the operator notification UI.
-        }else if(e && e.name === "NotFoundError"){
-          showToast("USB 연결을 취소했습니다", "notice", {key:"serial-picker-cancel"});
-        }else if(e && e.name === "SecurityError"){
-          showToast("USB 사용 권한이 필요합니다\n연결 버튼을 다시 누르고 보드를 고르세요.", "notice", {key:"serial-picker-permission"});
-        }else if(serialErrText === "SERIAL_NOT_GROUND_STATION"){
-          showToast("지상국 보드가 아닙니다\n목록에서 지상국 보드를 고르세요.", "error", {key:"serial-ground-role"});
-        }else if(serialErrText === "SERIAL_GROUND_ROLE_UNVERIFIED"){
-          showToast("지상국 보드인지 확인하지 못했습니다\n보드 전원과 펌웨어를 확인하세요.", "error", {key:"serial-ground-role"});
-        }else if(serialErrText === "SERIAL_GROUND_TELEMETRY_TIMEOUT"){
-          showToast("지상국은 연결됐지만 데이터가 없습니다\n지상국 모드인지, 데이터 전송이 켜져 있는지 확인하세요.", "error", {key:"serial-ground-telemetry"});
-        }else if(autoReconnect){
-          showToast("USB로 다시 연결하는 중입니다", "notice", {key:"serial-auto-reconnect"});
-        }else if(serialErrText === "SERIAL_DATA_TIMEOUT"){
-          showToast("USB는 연결됐지만 보드가 응답하지 않습니다\n다른 장치를 고르지 않았는지, 보드 모드가 맞는지 확인하세요.", "error", {key:"serial-data-timeout"});
-        }else if(/busy|already open|failed to open|invalidstate/i.test(serialErrText)){
-          showToast("다른 곳에서 USB를 쓰고 있습니다\n다른 탭이나 프로그램을 닫고 다시 연결하세요.", "error", {key:"serial-port-busy"});
-        }else{
-          showToast(t("webserialConnectFailedToast"), "error");
-        }
+        showSerialConnectError(e, serialErrText, {quiet, autoReconnect});
         return false;
       }finally{
         serialConnectBusy = false;

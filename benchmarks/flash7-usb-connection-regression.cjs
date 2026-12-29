@@ -37,7 +37,7 @@ function serialFixture(){
   requestSerialStreamState:async()=>({ok:true,flashLinkRole:'ground'}),waitForSerialSampleAfter:async()=>true,
   markSerialControlLinkReady:()=>calls.push('ready'),syncDaqSequencePyroChannelToBoard(){},
   syncWelcomeConnectScreen:()=>calls.push('sync'),hideDisconnectOverlay(){}});
- vm.runInContext(sourceFunction('flash7-transport.js','serialConnect')+sourceFunction('flash7-shell.js','isVerifiedBoardTransportConnected'),c);
+ vm.runInContext(['chooseSerialPort','openSerialPort','verifySerialBoard','showSerialConnectError','serialConnect'].map(name=>sourceFunction('flash7-transport.js',name)).join('\n')+sourceFunction('flash7-shell.js','isVerifiedBoardTransportConnected'),c);
  c.serialEnabled=true;
  return{c,calls,picker,cleanup,port};
 }

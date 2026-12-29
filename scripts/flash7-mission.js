@@ -496,14 +496,6 @@
       }
       return normalizeMissionExprValue(out, fallbackNum);
     }
-    function missionHtmlEscape(value){
-      return String(value == null ? "" : value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-    }
     function normalizeMissionRowType(raw){
       const t = String(raw || "full");
       if(t === "condition" || t === "action" || t === "full" || t === "loop") return t;
@@ -1161,7 +1153,7 @@
           missionOptionsHtml([["const", "값"], ["var", "VAR"], ["sensor", "센서"]], type) +
         "</select>" +
         "<input class=\"scratch-field scratch-input scratch-input--if-value\" " + role + "Value\" type=\"number\" min=\"-99999\" max=\"99999\" step=\"1\" value=\"" + value + "\">" +
-        "<input class=\"scratch-field scratch-input scratch-input--if-value\" " + role + "VarName\" type=\"text\" maxlength=\"24\" placeholder=\"" + placeholder + "\" value=\"" + missionHtmlEscape(normalizeMissionVarName(varName)) + "\" style=\"display:none\">" +
+        "<input class=\"scratch-field scratch-input scratch-input--if-value\" " + role + "VarName\" type=\"text\" maxlength=\"24\" placeholder=\"" + placeholder + "\" value=\"" + escapeHtmlText(normalizeMissionVarName(varName)) + "\" style=\"display:none\">" +
         "<select class=\"scratch-field scratch-select\" " + role + "Sensor\" style=\"display:none\">" +
           missionExprSensorOptionsHtml(sensor) +
         "</select>";
@@ -1174,18 +1166,18 @@
       const hasAction = (rowType === "action" || rowType === "full");
       const triggerType = String(block.when.type || "altitude_gte");
       const triggerPin = Math.max(1, Math.round(toFiniteNumber(block.when.pin, 1)));
-      const triggerVarName = missionHtmlEscape(normalizeMissionVarName(block.when.varName));
+      const triggerVarName = escapeHtmlText(normalizeMissionVarName(block.when.varName));
       const triggerRhsType = normalizeMissionVarWhenRhsType(block.when.rhsType);
       const triggerRhsValue = Math.round(normalizeMissionTriggerValue(triggerType, block.when.rhsValue != null ? block.when.rhsValue : block.when.value));
-      const triggerRhsVarName = missionHtmlEscape(normalizeMissionVarName(block.when.rhsVarName));
+      const triggerRhsVarName = escapeHtmlText(normalizeMissionVarName(block.when.rhsVarName));
       const actionType = String(block.then.type || "servo");
       const loopInfo = normalizeMissionLoopObject(block.loop);
       const loopMode = loopInfo.mode;
       const loopCount = Math.max(1, Math.round(toFiniteNumber(loopInfo.count, 3)));
       const actionChannel = Math.max(1, Math.round(toFiniteNumber(block.then.channel, 1)));
-      const actionVarName = missionHtmlEscape(normalizeMissionVarName(block.then.varName || block.when.varName));
-      const actionTitle = missionHtmlEscape(normalizeMissionAlarmTitle(block.then.title));
-      const actionMessage = missionHtmlEscape(normalizeMissionAlarmMessage(block.then.message));
+      const actionVarName = escapeHtmlText(normalizeMissionVarName(block.then.varName || block.when.varName));
+      const actionTitle = escapeHtmlText(normalizeMissionAlarmTitle(block.then.title));
+      const actionMessage = escapeHtmlText(normalizeMissionAlarmMessage(block.then.message));
       const actionSensorType = normalizeMissionExprSensorType(block.then.sensor != null ? block.then.sensor : block.then.sensorType);
       let actionValue = 0;
       if(actionType === "pyro"){
@@ -2123,6 +2115,175 @@
         el.missionBlockCanvas.classList.toggle("is-empty", !(count > 0));
       }
     }
+    const MISSION_ROW_LAYOUT_ROLES = [
+      "triggerType", "triggerValueType", "actionType", "actionValueMode", "actionSensor",
+      "actionExprLhsType", "actionExprRhsType", "actionExprLhsSensor", "actionExprRhsSensor", "loopMode"
+    ];
+    function clearMissionRowDropMarks(row){
+      row.classList.remove("drop-before", "drop-after", "drop-inside");
+    }
+    // The upper half of a row means before it, the lower half after it. A condition or loop takes most of its height as "inside".
+    function missionRowDropPlace(row, ev, rawRowType){
+      const rect = row.getBoundingClientRect();
+      const yInRow = ev.clientY - rect.top;
+      const rowType = normalizeMissionRowType(rawRowType);
+      return {
+        placeInside:(rowType === "condition" || rowType === "loop") && yInRow >= (rect.height * 0.30),
+        placeAfter:yInRow >= (rect.height * 0.5)
+      };
+    }
+    function bindMissionRowDrag(row, idx){
+      row.draggable = !!isMissionEditableNow();
+      row.addEventListener("dragstart",(ev)=>{
+        if(!isMissionEditableNow()){
+          ev.preventDefault();
+          return;
+        }
+        stopMissionDragAutoScroll();
+        if(ev.target && ev.target.closest){
+          const interactive = ev.target.closest("input, select, button");
+          if(interactive){
+            ev.preventDefault();
+            return;
+          }
+        }
+        if(row._freeMoveState){
+          row._freeMoveState = null;
+          row.classList.remove("is-free-moving");
+        }
+        clearMissionBranchDropActive();
+        if(el.missionBlockList) el.missionBlockList.classList.add("is-dragging");
+        row.classList.add("is-dragging");
+        if(ev.dataTransfer){
+          ev.dataTransfer.effectAllowed = "move";
+          ev.dataTransfer.setData("text/x-mission-block-index", String(idx));
+          ev.dataTransfer.setData("text/plain", String(idx));
+        }
+      });
+      row.addEventListener("dragover",(ev)=>{
+        if(!isMissionEditableNow()) return;
+        missionUpdateDragAutoScroll(ev.clientY);
+        // While hovering a row, prioritize row reorder semantics over nearby-branch snap.
+        const branchTarget = missionResolveBranchDropTarget(ev, false);
+        if(branchTarget){
+          missionSetBranchDropActive(branchTarget);
+          clearMissionRowDropMarks(row);
+          ev.preventDefault();
+          return;
+        }
+        clearMissionBranchDropActive();
+        ev.preventDefault();
+        const {placeInside, placeAfter} = missionRowDropPlace(row, ev, row.getAttribute("data-row-type"));
+        row.classList.toggle("drop-inside", placeInside);
+        row.classList.toggle("drop-before", !placeInside && !placeAfter);
+        row.classList.toggle("drop-after", !placeInside && placeAfter);
+      });
+      row.addEventListener("dragleave",()=>{
+        clearMissionRowDropMarks(row);
+        clearMissionBranchDropActive();
+      });
+      row.addEventListener("dragend",()=>{
+        stopMissionDragAutoScroll();
+        row.classList.remove("is-dragging", "drop-before", "drop-after", "drop-inside");
+        if(el.missionBlockList){
+          el.missionBlockList.classList.remove("is-dragging");
+          const marks = el.missionBlockList.querySelectorAll(".mission-block-row.drop-before, .mission-block-row.drop-after, .mission-block-row.drop-inside, .mission-block-row.is-dragging");
+          marks.forEach((node)=>node.classList.remove("drop-before", "drop-after", "drop-inside", "is-dragging"));
+        }
+        clearMissionBranchDropActive();
+        if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
+      });
+      row.addEventListener("drop",(ev)=>{
+        if(!isMissionEditableNow()) return;
+        stopMissionDragAutoScroll();
+        ev.preventDefault();
+        ev.stopPropagation();
+        // Keep row drop deterministic: explicit branch drops are handled by list/canvas zones.
+        const branchTarget = missionResolveBranchDropTarget(ev, false);
+        if(branchTarget){
+          missionSetBranchDropActive(null);
+          clearMissionRowDropMarks(row);
+          const current = buildMissionBlocksFromUi();
+          applyMissionBranchDrop(current, ev, branchTarget);
+          return;
+        }
+        clearMissionBranchDropActive();
+        clearMissionRowDropMarks(row);
+        const current = buildMissionBlocksFromUi();
+        const targetRow = normalizeMissionBlock(current[idx] || {});
+        const {placeInside, placeAfter} = missionRowDropPlace(row, ev, targetRow.rowType);
+        let targetIdx = idx + (placeAfter ? 1 : 0);
+        let insertLevel = normalizeMissionLevel(targetRow.level);
+        if(placeInside){
+          targetIdx = idx + 1;
+          insertLevel = normalizeMissionLevel(targetRow.level + 1);
+        }
+        const paletteKind = missionPaletteKindFromTransfer(ev);
+        if(paletteKind){
+          targetIdx = Math.max(0, Math.min(current.length, targetIdx));
+          insertMissionPaletteBlock(current, paletteKind, targetIdx, insertLevel);
+          return;
+        }
+        const fromIdx = missionDragIndexFromTransfer(ev);
+        if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
+        moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel);
+      });
+    }
+    function bindMissionRowControls(row, idx){
+      MISSION_ROW_LAYOUT_ROLES.forEach((role)=>{
+        const field = row.querySelector("[data-role='" + role + "']");
+        if(field) field.addEventListener("change",()=>updateMissionBlockRowUi(row));
+      });
+      const removeBtn = row.querySelector("[data-role='remove']");
+      if(removeBtn){
+        removeBtn.addEventListener("click",()=>{
+          if(!isMissionEditableNow()){
+            showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
+            return;
+          }
+          const current = buildMissionBlocksFromUi();
+          const end = missionSubtreeEndIndex(current, idx);
+          current.splice(idx, Math.max(1, end - idx + 1));
+          missionBlocksState = current;
+          renderMissionBlocksEditor(current);
+        });
+      }
+    }
+    function createMissionBranch(row, idx, level){
+      const group = document.createElement("div");
+      group.className = "mission-if-group";
+      if(level > 0) group.classList.add("mission-row--nested");
+      const branch = document.createElement("div");
+      branch.className = "mission-if-branch";
+      [group, branch].forEach((node)=>{
+        node.setAttribute("data-cond-index", String(idx));
+        node.setAttribute("data-level", String(level));
+      });
+      group.appendChild(row);
+      group.appendChild(branch);
+      return {group, branch};
+    }
+    // Puts the row under the condition or loop it belongs to. Without such a parent it moves to the top level.
+    function placeMissionRow(row, block, idx, stage, branchByLevel){
+      let level = normalizeMissionLevel(block.level);
+      if(level > 0 && !branchByLevel[level - 1]){
+        level = 0;
+        row.setAttribute("data-level", "0");
+      }
+      const parent = level > 0 ? branchByLevel[level - 1] : stage;
+      branchByLevel.length = level;
+      const rowType = normalizeMissionRowType(block.rowType);
+      if(rowType === "condition" || rowType === "loop"){
+        const {group, branch} = createMissionBranch(row, idx, level);
+        parent.appendChild(group);
+        branchByLevel[level] = branch;
+      }else{
+        row.classList.toggle("mission-row--nested", level > 0);
+        parent.appendChild(row);
+      }
+      applyMissionRowUiPosition(row, block.uiX, block.uiY);
+    }
+
     function renderMissionBlocksEditor(list){
       if(!el.missionBlockList) return;
       const stage = missionStageEl();
@@ -2140,217 +2301,16 @@
       }
       updateMissionBlockCanvasState(missionBlocksState.length);
       const branchByLevel = [];
-      const getParentContainerForLevel = (level)=>{
-        const lv = normalizeMissionLevel(level);
-        if(lv <= 0) return stage;
-        const parentBranch = branchByLevel[lv - 1];
-        return parentBranch || stage;
-      };
       missionBlocksState.forEach((block, idx)=>{
         const wrap = document.createElement("div");
         wrap.innerHTML = missionBlockRowHtml(block, idx);
         const row = wrap.firstElementChild;
         if(!row) return;
-        let rowLevel = normalizeMissionLevel(block.level);
-        row.setAttribute("data-level", String(rowLevel));
-        const triggerTypeEl = row.querySelector("[data-role='triggerType']");
-        const triggerValueTypeEl = row.querySelector("[data-role='triggerValueType']");
-        const actionTypeEl = row.querySelector("[data-role='actionType']");
-        const actionValueModeEl = row.querySelector("[data-role='actionValueMode']");
-        const actionSensorEl = row.querySelector("[data-role='actionSensor']");
-        const actionExprLhsTypeEl = row.querySelector("[data-role='actionExprLhsType']");
-        const actionExprLhsSensorEl = row.querySelector("[data-role='actionExprLhsSensor']");
-        const actionExprRhsTypeEl = row.querySelector("[data-role='actionExprRhsType']");
-        const actionExprRhsSensorEl = row.querySelector("[data-role='actionExprRhsSensor']");
-        const loopModeEl = row.querySelector("[data-role='loopMode']");
-        const removeBtn = row.querySelector("[data-role='remove']");
-        row.draggable = !!isMissionEditableNow();
-        row.addEventListener("dragstart",(ev)=>{
-          if(!isMissionEditableNow()){
-            ev.preventDefault();
-            return;
-          }
-          stopMissionDragAutoScroll();
-          if(ev.target && ev.target.closest){
-            const interactive = ev.target.closest("input, select, button");
-            if(interactive){
-              ev.preventDefault();
-              return;
-            }
-          }
-          if(row._freeMoveState){
-            row._freeMoveState = null;
-            row.classList.remove("is-free-moving");
-          }
-          clearMissionBranchDropActive();
-          if(el.missionBlockList) el.missionBlockList.classList.add("is-dragging");
-          row.classList.add("is-dragging");
-          if(ev.dataTransfer){
-            ev.dataTransfer.effectAllowed = "move";
-            ev.dataTransfer.setData("text/x-mission-block-index", String(idx));
-            ev.dataTransfer.setData("text/plain", String(idx));
-          }
-        });
-        row.addEventListener("dragover",(ev)=>{
-          if(!isMissionEditableNow()) return;
-          missionUpdateDragAutoScroll(ev.clientY);
-          // While hovering a row, prioritize row reorder semantics over nearby-branch snap.
-          const branchTarget = missionResolveBranchDropTarget(ev, false);
-          if(branchTarget){
-            missionSetBranchDropActive(branchTarget);
-            row.classList.remove("drop-before", "drop-after", "drop-inside");
-            ev.preventDefault();
-            return;
-          }
-          clearMissionBranchDropActive();
-          ev.preventDefault();
-          const rect = row.getBoundingClientRect();
-          const rowTypeHint = normalizeMissionRowType(row.getAttribute("data-row-type"));
-          const canNestHere = (rowTypeHint === "condition" || rowTypeHint === "loop");
-          const yInRow = ev.clientY - rect.top;
-          const placeInside = canNestHere && yInRow >= (rect.height * 0.30);
-          const placeAfter = (ev.clientY - rect.top) >= (rect.height * 0.5);
-          row.classList.toggle("drop-inside", placeInside);
-          row.classList.toggle("drop-before", !placeInside && !placeAfter);
-          row.classList.toggle("drop-after", !placeInside && placeAfter);
-        });
-        row.addEventListener("dragleave",()=>{
-          row.classList.remove("drop-before", "drop-after", "drop-inside");
-          clearMissionBranchDropActive();
-        });
-        row.addEventListener("dragend",()=>{
-          stopMissionDragAutoScroll();
-          row.classList.remove("is-dragging", "drop-before", "drop-after", "drop-inside");
-          if(el.missionBlockList){
-            el.missionBlockList.classList.remove("is-dragging");
-            const marks = el.missionBlockList.querySelectorAll(".mission-block-row.drop-before, .mission-block-row.drop-after, .mission-block-row.drop-inside, .mission-block-row.is-dragging");
-            marks.forEach((node)=>node.classList.remove("drop-before", "drop-after", "drop-inside", "is-dragging"));
-          }
-          clearMissionBranchDropActive();
-          if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
-        });
-        row.addEventListener("drop",(ev)=>{
-          if(!isMissionEditableNow()) return;
-          stopMissionDragAutoScroll();
-          ev.preventDefault();
-          ev.stopPropagation();
-          // Keep row drop deterministic: explicit branch drops are handled by list/canvas zones.
-          const branchTarget = missionResolveBranchDropTarget(ev, false);
-          if(branchTarget){
-            missionSetBranchDropActive(null);
-            row.classList.remove("drop-before", "drop-after", "drop-inside");
-            const current = buildMissionBlocksFromUi();
-            applyMissionBranchDrop(current, ev, branchTarget);
-            return;
-          }
-          clearMissionBranchDropActive();
-          row.classList.remove("drop-before", "drop-after", "drop-inside");
-          const current = buildMissionBlocksFromUi();
-          const rect = row.getBoundingClientRect();
-          const yInRow = ev.clientY - rect.top;
-          const placeAfter = (ev.clientY - rect.top) >= (rect.height * 0.5);
-          let targetIdx = idx + (placeAfter ? 1 : 0);
-          const targetRow = normalizeMissionBlock(current[idx] || {});
-          let insertLevel = normalizeMissionLevel(targetRow.level);
-          const targetRowType = normalizeMissionRowType(targetRow.rowType);
-          const canNestHere = (targetRowType === "condition" || targetRowType === "loop");
-          const placeInside = canNestHere && yInRow >= (rect.height * 0.30);
-          if(placeInside){
-            targetIdx = idx + 1;
-            insertLevel = normalizeMissionLevel(targetRow.level + 1);
-          }
-          const paletteKind = missionPaletteKindFromTransfer(ev);
-          if(paletteKind){
-            targetIdx = Math.max(0, Math.min(current.length, targetIdx));
-            insertMissionPaletteBlock(current, paletteKind, targetIdx, insertLevel);
-            return;
-          }
-          const fromIdx = missionDragIndexFromTransfer(ev);
-          if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-          moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel);
-        });
-        if(triggerTypeEl){
-          triggerTypeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(triggerValueTypeEl){
-          triggerValueTypeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionTypeEl){
-          actionTypeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionValueModeEl){
-          actionValueModeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionSensorEl){
-          actionSensorEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionExprLhsTypeEl){
-          actionExprLhsTypeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionExprRhsTypeEl){
-          actionExprRhsTypeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionExprLhsSensorEl){
-          actionExprLhsSensorEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(actionExprRhsSensorEl){
-          actionExprRhsSensorEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(loopModeEl){
-          loopModeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
-        }
-        if(removeBtn){
-          removeBtn.addEventListener("click",()=>{
-            if(!isMissionEditableNow()){
-              showToast("지금은 미션을 수정할 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"mission-edit-lock"});
-              return;
-            }
-            const current = buildMissionBlocksFromUi();
-            const end = missionSubtreeEndIndex(current, idx);
-            current.splice(idx, Math.max(1, end - idx + 1));
-            missionBlocksState = current;
-            renderMissionBlocksEditor(current);
-          });
-        }
+        row.setAttribute("data-level", String(normalizeMissionLevel(block.level)));
+        bindMissionRowDrag(row, idx);
+        bindMissionRowControls(row, idx);
         updateMissionBlockRowUi(row);
-        const rowType = normalizeMissionRowType(block.rowType);
-        const normalizeParentForLevel = ()=>{
-          let parent = getParentContainerForLevel(rowLevel);
-          if(parent === stage && rowLevel > 0){
-            rowLevel = 0;
-            row.setAttribute("data-level", "0");
-          }
-          return getParentContainerForLevel(rowLevel);
-        };
-        if(rowType === "condition" || rowType === "loop"){
-          const parentContainer = normalizeParentForLevel();
-          branchByLevel.length = rowLevel;
-          const group = document.createElement("div");
-          group.className = "mission-if-group";
-          if(rowLevel > 0) group.classList.add("mission-row--nested");
-          group.setAttribute("data-cond-index", String(idx));
-          group.setAttribute("data-level", String(rowLevel));
-          const branch = document.createElement("div");
-          branch.className = "mission-if-branch";
-          branch.setAttribute("data-cond-index", String(idx));
-          branch.setAttribute("data-level", String(rowLevel));
-          group.appendChild(row);
-          group.appendChild(branch);
-          parentContainer.appendChild(group);
-          branchByLevel[rowLevel] = branch;
-          applyMissionRowUiPosition(row, block.uiX, block.uiY);
-          bindMissionBlockRowFreeMove(row);
-          return;
-        }
-        const parentContainer = normalizeParentForLevel();
-        if(rowLevel > 0){
-          row.classList.add("mission-row--nested");
-        }else{
-          row.classList.remove("mission-row--nested");
-        }
-        parentContainer.appendChild(row);
-        branchByLevel.length = rowLevel;
-        applyMissionRowUiPosition(row, block.uiX, block.uiY);
+        placeMissionRow(row, block, idx, stage, branchByLevel);
         bindMissionBlockRowFreeMove(row);
       });
       updateMissionEditLockUI();

@@ -246,6 +246,32 @@
     function normalizeSelectedMission(value){
       return Object.prototype.hasOwnProperty.call(BUILTIN_MISSION_PROFILES,value) ? value : "araea_i";
     }
+    // Settings that the board stores. Range, default, board field and input box are listed here only;
+    // the min/max of the input boxes in ui/shared/document.html must match (checked by the shared-data test).
+    const MISSION_BOARD_SETTINGS = Object.freeze([
+      {key:"missionStage1SeparationBackupMs", wire:"mission_s1_sep_backup_ms", input:"missionS1SeparationMs", min:500, max:15000, fallback:2500},
+      {key:"missionStage1EjectionDelayMs", wire:"mission_s1_eject_delay_ms", input:"missionS1EjectionMs", min:100, max:10000, fallback:1000},
+      {key:"missionStage2EjectionDelayMs", wire:"mission_s2_eject_delay_ms", input:"missionS2EjectionMs", min:8000, max:30000, fallback:10500},
+      {key:"missionLaunchGraceMs", wire:"mission_launch_grace_ms", input:"missionLaunchGraceMs", min:1000, max:30000, fallback:5000},
+      {key:"missionLinkLossMs", wire:"mission_link_loss_ms", input:"missionLinkLossMs", min:200, max:5000, fallback:500},
+      {key:"missionStage1SeparationAngleDeg", wire:"mission_s1_sep_angle_deg", input:"missionS1SeparationAngleDeg", min:0, max:180, fallback:80},
+      {key:"missionStage1EjectionAngleDeg", wire:"mission_s1_eject_angle_deg", input:"missionS1EjectionAngleDeg", min:0, max:180, fallback:80},
+      {key:"missionStage2EjectionAngleDeg", wire:"mission_s2_eject_angle_deg", input:"missionS2EjectionAngleDeg", min:0, max:180, fallback:0}
+    ].map(Object.freeze));
+    const IGNITION_MS_RANGE = Object.freeze({min:100, max:3000, fallback:1000});
+    const COUNTDOWN_SEC_RANGE = Object.freeze({min:3, max:60, fallback:10});
+    const PYRO_TEST_MS_RANGE = Object.freeze({min:10, max:30000});
+    function clampToRange(range, value){
+      return Math.max(range.min, Math.min(range.max, Math.round(value)));
+    }
+    function clampCountdownMs(ms){
+      return Math.max(COUNTDOWN_SEC_RANGE.min * 1000, Math.min(COUNTDOWN_SEC_RANGE.max * 1000, ms));
+    }
+    function getCountdownDurationMs(){
+      const seconds = uiSettings ? uiSettings.countdownSec : COUNTDOWN_SEC_RANGE.fallback;
+      return clampCountdownMs(seconds * 1000);
+    }
+
     function defaultSettings(){
       return {
         thrustUnit:"kgf",
@@ -253,17 +279,10 @@
         loadcellChartDigits:3,
         storageExportDigits:3,
         cameraEnabled:false,
-        ignDurationMs:1000,
-        countdownSec:10,
+        ignDurationMs:IGNITION_MS_RANGE.fallback,
+        countdownSec:COUNTDOWN_SEC_RANGE.fallback,
         daqSequencePyroChannel:1,
-        missionStage1SeparationBackupMs:2500,
-        missionStage1EjectionDelayMs:1000,
-        missionStage2EjectionDelayMs:10500,
-        missionLaunchGraceMs:5000,
-        missionLinkLossMs:500,
-        missionStage1SeparationAngleDeg:80,
-        missionStage1EjectionAngleDeg:80,
-        missionStage2EjectionAngleDeg:0,
+        ...Object.fromEntries(MISSION_BOARD_SETTINGS.map(({key, fallback})=>[key, fallback])),
         opMode:"flight",
         flashLinkRole:"avionics",
         flashLinkNodeId:1,
@@ -308,11 +327,11 @@
         const legacyIgnSec = Number(uiSettings.ignDurationSec);
         const ignMs = isFinite(ignMsRaw)
           ? ignMsRaw
-          : (isFinite(legacyIgnSec) ? (legacyIgnSec * 1000) : 1000);
-        uiSettings.ignDurationMs = Math.max(100, Math.min(3000, Math.round(ignMs)));
+          : (isFinite(legacyIgnSec) ? (legacyIgnSec * 1000) : IGNITION_MS_RANGE.fallback);
+        uiSettings.ignDurationMs = clampToRange(IGNITION_MS_RANGE, ignMs);
         delete uiSettings.ignDurationSec;
         const cd = Number(uiSettings.countdownSec);
-        uiSettings.countdownSec = (isFinite(cd) ? Math.max(3, Math.min(60, Math.round(cd))) : 10);
+        uiSettings.countdownSec = clampToRange(COUNTDOWN_SEC_RANGE, isFinite(cd) ? cd : COUNTDOWN_SEC_RANGE.fallback);
         uiSettings.daqSequencePyroChannel = normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1);
         const missionTimingVersion = Number(uiSettings.missionTimingSettingsVersion) || 0;
         if(missionTimingVersion < 2 &&
@@ -324,19 +343,12 @@
           uiSettings.missionStage2EjectionDelayMs = 10500;
         }
         uiSettings.missionTimingSettingsVersion = 3;
-        uiSettings.missionStage1SeparationBackupMs = Math.max(500, Math.min(15000, Math.round(Number(uiSettings.missionStage1SeparationBackupMs) || 2500)));
-        uiSettings.missionStage1EjectionDelayMs = Math.max(100, Math.min(10000, Math.round(Number(uiSettings.missionStage1EjectionDelayMs) || 1000)));
-        uiSettings.missionStage2EjectionDelayMs = Math.max(8000, Math.min(30000, Math.round(Number(uiSettings.missionStage2EjectionDelayMs) || 10500)));
-        uiSettings.missionLaunchGraceMs = Math.max(1000, Math.min(30000, Math.round(Number(uiSettings.missionLaunchGraceMs) || 5000)));
-        uiSettings.missionLinkLossMs = Math.max(200, Math.min(5000, Math.round(Number(uiSettings.missionLinkLossMs) || 500)));
-        {
-          const stage1SeparationAngle = Number(uiSettings.missionStage1SeparationAngleDeg);
-          const stage1EjectionAngle = Number(uiSettings.missionStage1EjectionAngleDeg);
-          const stage2Angle = Number(uiSettings.missionStage2EjectionAngleDeg);
-          uiSettings.missionStage1SeparationAngleDeg = Math.max(0, Math.min(180, Math.round(isFinite(stage1SeparationAngle) ? stage1SeparationAngle : 80)));
-          uiSettings.missionStage1EjectionAngleDeg = Math.max(0, Math.min(180, Math.round(isFinite(stage1EjectionAngle) ? stage1EjectionAngle : 80)));
-          uiSettings.missionStage2EjectionAngleDeg = Math.max(0, Math.min(180, Math.round(isFinite(stage2Angle) ? stage2Angle : 0)));
-        }
+        MISSION_BOARD_SETTINGS.forEach((setting)=>{
+          const saved = Number(uiSettings[setting.key]);
+          // Zero is a real angle, but a saved time of zero means it was never set.
+          const usable = isFinite(saved) && (saved !== 0 || setting.min === 0);
+          uiSettings[setting.key] = clampToRange(setting, usable ? saved : setting.fallback);
+        });
         uiSettings.quickDataDigits = normalizeDecimalDigits(uiSettings.quickDataDigits, 1);
         uiSettings.loadcellChartDigits = normalizeDecimalDigits(uiSettings.loadcellChartDigits, 3);
         uiSettings.storageExportDigits = normalizeDecimalDigits(uiSettings.storageExportDigits, 3);
@@ -1734,11 +1746,7 @@
       const setText = (node, value)=>{
         if(node) node.textContent = (value == null || value === "") ? "--" : String(value);
       };
-      const setClassName = (node, cls)=>{
-        if(node && node.className !== cls) node.className = cls;
-      };
       const stateText = data.stateText ||
-        ((null)) ||
         (el.statusPill && el.statusPill.textContent) ||
         "READY";
       const stateStatus = data.stateStatus || "ok";
@@ -1749,14 +1757,9 @@
         : !!data.connected;
       syncCameraSystemStatusBar(data, linkOk, cleanStateText, statusTone);
       
-      setText(null, cleanStateText);
-      setText(null, cleanStateText);
-      
       if(el.cameraControlMenuLayer && !el.cameraControlMenuLayer.classList.contains("hidden")){
         syncCameraControlMenu();
       }
-      setClassName(null, "camera-mini-pill " + statusTone);
-      setClassName(null, "camera-mini-pill " + (linkOk ? "ok" : "bad"));
       const countdownText = data.countdown || (el.countdown && el.countdown.textContent) || "T- 00:00";
       const countdownMatch = String(countdownText).match(/^(T[+-])\s*(.*)$/);
       const countdownBody = countdownMatch ? countdownMatch[2].trim() : String(countdownText).trim();
@@ -1805,10 +1808,6 @@
       const speedValue = Number(stage1Telemetry.speedMps);
       setText(el.cameraHudSpeedGauge, isFinite(speedValue) ? Math.max(0, speedValue).toFixed(1) : "--");
       setText(el.cameraHudAltitudeGauge, isFinite(altitudeValue) ? altitudeValue.toFixed(1) : "--");
-      const hudStageId = Number(data.stageId);
-      const hudLinkPrefix = hudStageId === 1 || hudStageId === 2 ? ("STAGE " + hudStageId + " • ") : "";
-      setText(null, hudLinkPrefix + (linkOk ? "LINK CONNECTED" : "LINK DISCONNECTED"));
-
     }
 
     // =====================
@@ -2038,19 +2037,14 @@
       if(el.cameraEnabledToggle) el.cameraEnabledToggle.checked = isCameraUseEnabled();
       if(el.ignTimeInput) el.ignTimeInput.value = uiSettings.ignDurationMs;
       if(el.hardwarePyroDurationInput){
-        const ignMs = Math.max(10, Math.min(30000, Math.round(Number(uiSettings.ignDurationMs || 1000))));
+        const ignMs = clampToRange(PYRO_TEST_MS_RANGE, Number(uiSettings.ignDurationMs || 1000));
         el.hardwarePyroDurationInput.value = String(ignMs);
       }
       if(el.countdownSecInput) el.countdownSecInput.value = uiSettings.countdownSec;
       if(el.daqSequencePyroSelect) el.daqSequencePyroSelect.value = String(normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1));
-      if(el.missionS1SeparationMs) el.missionS1SeparationMs.value = uiSettings.missionStage1SeparationBackupMs;
-      if(el.missionS1EjectionMs) el.missionS1EjectionMs.value = uiSettings.missionStage1EjectionDelayMs;
-      if(el.missionS2EjectionMs) el.missionS2EjectionMs.value = uiSettings.missionStage2EjectionDelayMs;
-      if(el.missionLaunchGraceMs) el.missionLaunchGraceMs.value = uiSettings.missionLaunchGraceMs;
-      if(el.missionLinkLossMs) el.missionLinkLossMs.value = uiSettings.missionLinkLossMs;
-      if(el.missionS1SeparationAngleDeg) el.missionS1SeparationAngleDeg.value = uiSettings.missionStage1SeparationAngleDeg;
-      if(el.missionS1EjectionAngleDeg) el.missionS1EjectionAngleDeg.value = uiSettings.missionStage1EjectionAngleDeg;
-      if(el.missionS2EjectionAngleDeg) el.missionS2EjectionAngleDeg.value = uiSettings.missionStage2EjectionAngleDeg;
+      MISSION_BOARD_SETTINGS.forEach(({key, input})=>{
+        if(el[input]) el[input].value = uiSettings[key];
+      });
       
       const flashLinkEnabled = getSettingsOperationModeValue() === "flash_link";
       

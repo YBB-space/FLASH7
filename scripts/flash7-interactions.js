@@ -249,7 +249,7 @@
       missionStandbyUiActive=false;
       lpLastSentSec=3;
       setOverlayVisible(confirmOverlayEl, true);
-      const cdMs = Math.max(3000, Math.min(60000, ((uiSettings ? uiSettings.countdownSec : 10) * 1000)));
+      const cdMs = getCountdownDurationMs();
       sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
       showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
     }
@@ -279,7 +279,7 @@
       missionStandbyUiActive=false;
       lpStart=Date.now();
       lpLastSentSec=3;
-      const configuredCdMs = Math.max(3000, Math.min(60000, ((uiSettings ? uiSettings.countdownSec : 10) * 1000)));
+      const configuredCdMs = getCountdownDurationMs();
 
       lpTimer=setInterval(()=>{
         const now=Date.now();
@@ -319,7 +319,7 @@
       clearInterval(lpTimer); lpTimer=null;
       resetLongPressVisual();
       if(userWaitingLocal){
-        const cdMs = Math.max(3000, Math.min(60000, ((uiSettings ? uiSettings.countdownSec : 10) * 1000)));
+        const cdMs = getCountdownDurationMs();
         lpLastSentSec=Math.ceil(cdMs/1000);
         sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
       }

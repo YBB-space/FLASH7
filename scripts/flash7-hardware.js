@@ -2,8 +2,6 @@
     let chipPerfUiLastUpdateMs = 0;
     let chipTempUiDisplayText = "--°C";
     let perfUiDisplayText = "--%";
-    let chipTempModalLastRenderMs = 0;
-    let perfModalLastRenderMs = 0;
     const LOADCELL_STABILIZE_MIN_MS = 5000;
     const LOADCELL_STABILIZE_WINDOW_MS = 5000;
     const LOADCELL_STABILIZE_MIN_SAMPLES = 8;
@@ -291,89 +289,6 @@
       if(Number(tempC) >= 60) return "WARN";
       return "NORMAL";
     }
-    function isChipTempModalVisible(){
-      return !!(el.chipTempOverlay && !el.chipTempOverlay.classList.contains("hidden"));
-    }
-    function renderChipTempModal(force){
-      if(!isChipTempModalVisible()) return;
-      const nowMs = Date.now();
-      const shouldUpdateText = !!force || ((nowMs - chipTempModalLastRenderMs) >= 3000);
-      if(shouldUpdateText) chipTempModalLastRenderMs = nowMs;
-      const hasValidTemp = lastChipTempSampleMs > 0;
-      if(!hasValidTemp){
-        if(shouldUpdateText){
-          if(el.chipTempNowValue) el.chipTempNowValue.textContent = "--°C";
-          if(el.chipTempMinValue) el.chipTempMinValue.textContent = "--°C";
-          if(el.chipTempMaxValue) el.chipTempMaxValue.textContent = "--°C";
-          if(el.chipTempAvgValue) el.chipTempAvgValue.textContent = "--°C";
-          if(el.chipTempStateValue) el.chipTempStateValue.textContent = "NO DATA";
-          if(el.chipTempChartNote) el.chipTempChartNote.textContent = "데이터 대기 중";
-        }
-        drawChart("chipTempChart", [], "#16a34a", {windowMs:30000, startMs:null});
-        return;
-      }
-      const values = [];
-      for(let i=0;i<chipTempHistory.length;i++){
-        const v = Number(chipTempHistory[i]);
-        if(isFinite(v)) values.push(v);
-      }
-      const current = (lastChipTempC != null && isFinite(Number(lastChipTempC)))
-        ? Number(lastChipTempC)
-        : (values.length ? Number(values[values.length - 1]) : NaN);
-      let min = NaN;
-      let max = NaN;
-      let avg = NaN;
-      if(values.length){
-        let sum = 0;
-        min = values[0];
-        max = values[0];
-        for(let i=0;i<values.length;i++){
-          const v = values[i];
-          sum += v;
-          if(v < min) min = v;
-          if(v > max) max = v;
-        }
-        avg = sum / values.length;
-      }
-
-      if(shouldUpdateText){
-        if(el.chipTempNowValue) el.chipTempNowValue.textContent = isFinite(current) ? (current.toFixed(1) + "°C") : "--°C";
-        if(el.chipTempMinValue) el.chipTempMinValue.textContent = isFinite(min) ? (min.toFixed(1) + "°C") : "--°C";
-        if(el.chipTempMaxValue) el.chipTempMaxValue.textContent = isFinite(max) ? (max.toFixed(1) + "°C") : "--°C";
-        if(el.chipTempAvgValue) el.chipTempAvgValue.textContent = isFinite(avg) ? (avg.toFixed(1) + "°C") : "--°C";
-        if(el.chipTempStateValue) el.chipTempStateValue.textContent = getChipTempStateLabel(current);
-        if(el.chipTempChartNote){
-          el.chipTempChartNote.textContent = "최근 30초 · 35~85°C";
-        }
-      }
-      drawChart(
-        "chipTempChart",
-        chipTempHistory,
-        "#16a34a",
-        {windowMs:30000, startMs:null},
-        {
-          yMin:35,
-          yMax:85,
-          thresholdLines:[
-            {value:60, label:"WARN 60°C", color:"rgba(245,158,11,0.92)"},
-            {value:75, label:"HOT 75°C", color:"rgba(239,68,68,0.92)"}
-          ]
-        }
-      );
-    }
-    function showChipTempModal(){
-      hideMobileControlsPanel();
-      setOverlayVisible(el.chipTempOverlay, true);
-      chipTempModalLastRenderMs = 0;
-      if(el.chipTempChart){
-        el.chipTempChart._cssW = null;
-        el.chipTempChart._cssH = null;
-      }
-      renderChipTempModal(true);
-    }
-    function hideChipTempModal(){
-      setOverlayVisible(el.chipTempOverlay, false);
-    }
     function formatPerfPct(value){
       return (value != null && isFinite(Number(value)))
         ? (Math.round(Number(value)) + "%")
@@ -385,102 +300,98 @@
       if(Number(loadPct) >= 70) return "BUSY";
       return "NORMAL";
     }
-    function isPerfModalVisible(){
-      return !!(el.perfOverlay && !el.perfOverlay.classList.contains("hidden"));
-    }
-    function renderPerfModal(force){
-      if(!isPerfModalVisible()) return;
+
+    // The chip temperature and performance windows are the same window over different readings.
+    // `name` starts the element ids: chipTempOverlay, chipTempNowValue, chipTempChart and so on.
+    const CHIP_TEMP_MODAL = {
+      name:"chipTemp",
+      lastRenderMs:0,
+      hasSample:()=>lastChipTempSampleMs > 0,
+      history:()=>chipTempHistory,
+      latest:()=>lastChipTempC,
+      format:(value)=>isFinite(value) ? (value.toFixed(1) + "°C") : "--°C",
+      stateLabel:getChipTempStateLabel,
+      note:"최근 30초 · 35~85°C",
+      color:"#16a34a",
+      scale:{
+        yMin:35,
+        yMax:85,
+        thresholdLines:[
+          {value:60, label:"WARN 60°C", color:"rgba(245,158,11,0.92)"},
+          {value:75, label:"HOT 75°C", color:"rgba(239,68,68,0.92)"}
+        ]
+      }
+    };
+    const PERF_MODAL = {
+      name:"perf",
+      lastRenderMs:0,
+      hasSample:()=>lastPerfSampleMs > 0,
+      history:()=>perfLoadHistory,
+      latest:()=>lastPerfLoadPct,
+      format:formatPerfPct,
+      // The shown load is smoothed. When the raw one is far from it, show that too.
+      formatNow:(current)=>{
+        const raw = lastPerfLoadRawPct != null ? Number(lastPerfLoadRawPct) : NaN;
+        const farOff = isFinite(raw) && isFinite(current) && Math.abs(raw - current) >= 8;
+        return formatPerfPct(current) + (farOff ? " (raw " + Math.round(raw) + "%)" : "");
+      },
+      stateLabel:getPerfStateLabel,
+      note:"최근 30초 · CPU/LOOP 점유율 (EMA)",
+      color:"#0ea5e9",
+      scale:{
+        yMin:0,
+        yMax:100,
+        thresholdLines:[
+          {value:70, label:"WARN 70%", color:"rgba(245,158,11,0.92)"},
+          {value:90, label:"CRIT 90%", color:"rgba(239,68,68,0.92)"}
+        ]
+      }
+    };
+    function renderReadingModal(modal, force){
+      const overlay = el[modal.name + "Overlay"];
+      if(!overlay || overlay.classList.contains("hidden")) return;
+      const hasSample = modal.hasSample();
       const nowMs = Date.now();
-      const shouldUpdateText = !!force || ((nowMs - perfModalLastRenderMs) >= 3000);
-      if(shouldUpdateText) perfModalLastRenderMs = nowMs;
-      const hasValidPerf = lastPerfSampleMs > 0;
-      if(!hasValidPerf){
-        if(shouldUpdateText){
-          if(el.perfNowValue) el.perfNowValue.textContent = "--%";
-          if(el.perfMinValue) el.perfMinValue.textContent = "--%";
-          if(el.perfMaxValue) el.perfMaxValue.textContent = "--%";
-          if(el.perfAvgValue) el.perfAvgValue.textContent = "--%";
-
-          if(el.perfStateValue) el.perfStateValue.textContent = "NO DATA";
-          if(el.perfChartNote) el.perfChartNote.textContent = "데이터 대기 중";
-        }
-        drawChart("perfChart", [], "#0ea5e9", {windowMs:30000, startMs:null});
-        return;
+      if(force || (nowMs - modal.lastRenderMs) >= 3000){
+        modal.lastRenderMs = nowMs;
+        const values = hasSample ? modal.history().map(Number).filter(isFinite) : [];
+        const latest = modal.latest();
+        let current = NaN;
+        if(hasSample && latest != null && isFinite(Number(latest))) current = Number(latest);
+        else if(values.length) current = values[values.length - 1];
+        const count = values.length;
+        const setText = (part, text)=>{
+          const node = el[modal.name + part];
+          if(node) node.textContent = text;
+        };
+        setText("NowValue", (modal.formatNow || modal.format)(current));
+        setText("MinValue", modal.format(count ? Math.min(...values) : NaN));
+        setText("MaxValue", modal.format(count ? Math.max(...values) : NaN));
+        setText("AvgValue", modal.format(count ? values.reduce((sum, value)=>sum + value, 0) / count : NaN));
+        setText("StateValue", modal.stateLabel(current));
+        setText("ChartNote", hasSample ? modal.note : "데이터 대기 중");
       }
-
-      const values = [];
-      for(let i=0;i<perfLoadHistory.length;i++){
-        const v = Number(perfLoadHistory[i]);
-        if(isFinite(v)) values.push(v);
-      }
-      const current = (lastPerfLoadPct != null && isFinite(Number(lastPerfLoadPct)))
-        ? Number(lastPerfLoadPct)
-        : (values.length ? Number(values[values.length - 1]) : NaN);
-      const currentRaw = (lastPerfLoadRawPct != null && isFinite(Number(lastPerfLoadRawPct)))
-        ? Number(lastPerfLoadRawPct)
-        : NaN;
-      let min = NaN;
-      let max = NaN;
-      let avg = NaN;
-      if(values.length){
-        let sum = 0;
-        min = values[0];
-        max = values[0];
-        for(let i=0;i<values.length;i++){
-          const v = values[i];
-          sum += v;
-          if(v < min) min = v;
-          if(v > max) max = v;
-        }
-        avg = sum / values.length;
-      }
-
-      if(shouldUpdateText){
-        if(el.perfNowValue){
-          const nowText = formatPerfPct(current);
-          if(isFinite(currentRaw) && isFinite(current) && Math.abs(currentRaw - current) >= 8){
-            el.perfNowValue.textContent = nowText + " (raw " + Math.round(currentRaw) + "%)";
-          }else{
-            el.perfNowValue.textContent = nowText;
-          }
-        }
-        if(el.perfMinValue) el.perfMinValue.textContent = formatPerfPct(min);
-        if(el.perfMaxValue) el.perfMaxValue.textContent = formatPerfPct(max);
-        if(el.perfAvgValue) el.perfAvgValue.textContent = formatPerfPct(avg);
-
-        if(el.perfStateValue) el.perfStateValue.textContent = getPerfStateLabel(current);
-        if(el.perfChartNote){
-          el.perfChartNote.textContent = "최근 30초 · CPU/LOOP 점유율 (EMA)";
-        }
-      }
-      drawChart(
-        "perfChart",
-        perfLoadHistory,
-        "#0ea5e9",
-        {windowMs:30000, startMs:null},
-        {
-          yMin:0,
-          yMax:100,
-          thresholdLines:[
-            {value:70, label:"WARN 70%", color:"rgba(245,158,11,0.92)"},
-            {value:90, label:"CRIT 90%", color:"rgba(239,68,68,0.92)"}
-          ]
-        }
-      );
+      const chartId = modal.name + "Chart";
+      const range = {windowMs:30000, startMs:null};
+      if(hasSample) drawChart(chartId, modal.history(), modal.color, range, modal.scale);
+      else drawChart(chartId, [], modal.color, range);
     }
-    function showPerfModal(){
+    function showReadingModal(modal){
       hideMobileControlsPanel();
-      setOverlayVisible(el.perfOverlay, true);
-      perfModalLastRenderMs = 0;
-      if(el.perfChart){
-        el.perfChart._cssW = null;
-        el.perfChart._cssH = null;
+      setOverlayVisible(el[modal.name + "Overlay"], true);
+      const chart = el[modal.name + "Chart"];
+      if(chart){
+        chart._cssW = null;
+        chart._cssH = null;
       }
-      renderPerfModal(true);
+      renderReadingModal(modal, true);
     }
-    function hidePerfModal(){
-      setOverlayVisible(el.perfOverlay, false);
-    }
+    function renderChipTempModal(){ renderReadingModal(CHIP_TEMP_MODAL); }
+    function showChipTempModal(){ showReadingModal(CHIP_TEMP_MODAL); }
+    function hideChipTempModal(){ setOverlayVisible(el.chipTempOverlay, false); }
+    function renderPerfModal(){ renderReadingModal(PERF_MODAL); }
+    function showPerfModal(){ showReadingModal(PERF_MODAL); }
+    function hidePerfModal(){ setOverlayVisible(el.perfOverlay, false); }
     function isLoadcellModalVisible(){
       return !!(el.loadcellOverlay && !el.loadcellOverlay.classList.contains("hidden"));
     }
@@ -1077,7 +988,7 @@
       if(!isFinite(durMs)){
         durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
       }
-      durMs = Math.max(10, Math.min(30000, durMs));
+      durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
       el.pyroControlDurationInput.value = String(durMs);
       if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
     }

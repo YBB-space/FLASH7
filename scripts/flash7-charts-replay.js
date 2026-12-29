@@ -880,11 +880,7 @@
       if(el.mobileChartPickerClose){
         el.mobileChartPickerClose.addEventListener("click", ()=>setMobileChartPickerVisible(false));
       }
-      if(el.mobileChartPickerOverlay){
-        el.mobileChartPickerOverlay.addEventListener("click", (ev)=>{
-          if(ev.target === el.mobileChartPickerOverlay) setMobileChartPickerVisible(false);
-        });
-      }
+      bindBackdropClose(el.mobileChartPickerOverlay, ()=>setMobileChartPickerVisible(false));
       if(el.mobileChartPickerReset){
         el.mobileChartPickerReset.addEventListener("click", ()=>{
           mobileChartSelectedKeys = [];
