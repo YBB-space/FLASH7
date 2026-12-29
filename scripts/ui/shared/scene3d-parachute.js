@@ -19,7 +19,7 @@ function resetGyroRecovery(){Object.assign(gyroRecoveryState,{source:"",deployed
 // Received telemetry (live or replay). First ejection opens the drogue, a second one the main canopy.
 function updateGyroRecoverySignals(data,now=Date.now()){
   const state=gyroRecoveryState;
-  if(simEnabled && !replaySourceActive && !replayUiActive) return;
+  if(simEnabled && !isReplayDataSourceActive && !isReplayScreenActive) return;
   if(state.source!=="signal"){resetGyroRecovery();state.source="signal";}
   const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0,phase=Number(data?.flight_phase_code)||0;
   const primary=(deployment>=2 && !(flags&(1<<3))) || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
@@ -37,7 +37,7 @@ function updateGyroRecoverySignals(data,now=Date.now()){
 }
 function getGyroRecoveryTimes(now=Date.now()){
   if(gyroRocketMeshKey!=="araea_i" || !gyroGl?.recovery) return null;
-  const state=gyroRecoveryState,simulated=simEnabled && !replaySourceActive && !replayUiActive;
+  const state=gyroRecoveryState,simulated=simEnabled && !isReplayDataSourceActive && !isReplayScreenActive;
   if(simulated){
     state.source="sim";state.deployedMs=simState.drogueDeployed?simState.drogueDeployedMs:null;
     state.mainMs=simState.mainDeployed?simState.mainDeployedMs:null;state.landedMs=simState.landed?simState.landedMs:null;

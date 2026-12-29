@@ -62,10 +62,10 @@ const routes=[
   assert.equal(stages.uiSettings.flashLinkNodeId,2,'simulation must preserve the real board node configuration');
   assert.equal(stages.flashLinkUiStage2Mode,true,'real dual-stage link configuration remains intact');
  }
- const gate=vm.createContext({simEnabled:true,replaySourceActive:false,replayUiActive:false,devParachuteDrop:false,simState:{st:0,flightStartMs:null},uiSettings:{selectedMission:'araea_i'},getDisplayOperationModeValue:()=> 'flight',normalizeSelectedMission:v=>v||'araea_i'});
+ const gate=vm.createContext({simEnabled:true,isReplayDataSourceActive:false,isReplayScreenActive:false,devParachuteDrop:false,simState:{st:0,flightStartMs:null},uiSettings:{selectedMission:'araea_i'},getDisplayOperationModeValue:()=> 'flight',normalizeSelectedMission:v=>v||'araea_i'});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/araea-flight-sim.js'),'utf8'),gate);
  assert.equal(vm.runInContext('isAraeaFlightSimulation()',gate),true);
- for(const flag of ['replaySourceActive','replayUiActive']){
+ for(const flag of ['isReplayDataSourceActive','isReplayScreenActive']){
   gate[flag]=true;assert.equal(vm.runInContext('isAraeaFlightSimulation()',gate),false,'replay keeps its own recorded stage behavior');gate[flag]=false;
  }
  gate.simState={st:2,flightStartMs:1,flightProfile:'pioneer_i'};

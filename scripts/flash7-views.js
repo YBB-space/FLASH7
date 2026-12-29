@@ -363,7 +363,7 @@
       syncDesktopMapFlightHud();
       if(!el.statusMapViewport || !el.cameraMapMount) return;
       const shouldMount = isDesktopLayout() &&
-        document.body.classList.contains("camera-view-active") &&
+        document.body.classList.contains("flight-dashboard-view-active") &&
         document.body.classList.contains("camera-dashboard-default");
       if(shouldMount){
         if(statusMapViewportPortalState.mountedToBody) return;
@@ -2482,29 +2482,31 @@
     function updateFlashLinkStatusUi(data, renderUi){
       const src = data || {};
       const shouldRender = renderUi !== false;
-      const flashLinkEnabled = getSettingsOperationModeValue() === "flash_link";
-      const linked = Number(src.fl_link ?? src.flash_link_connected ?? 0) !== 0;
-      const remoteValid = Number(src.fl_remote_valid ?? src.flash_link_remote_valid ?? 0) !== 0;
-      const rxHz = Number(src.fl_rx_hz ?? src.flash_link_rx_hz);
-      const lossPermille = Number(src.fl_loss_permille ?? src.flash_link_loss_permille);
-      const rssiDbm = Number(src.fl_rssi_dbm ?? src.flash_link_rssi_dbm);
-      const rssiAgeMs = Number(src.fl_rssi_age_ms ?? src.flash_link_rssi_age_ms);
-      const peer = String(src.fl_peer ?? src.flash_link_peer ?? "").trim();
-      const stage2ModeRaw = src.fl_stage2_mode ?? src.flash_link_stage2_mode;
-      const stage2ModeEnabled = stage2ModeRaw == null
-        ? !!(uiSettings && uiSettings.flashLinkStage2Mode)
-        : Number(stage2ModeRaw) !== 0;
-      const nodeId = normalizeFlashLinkNodeId(src.fl_node ?? src.flash_link_node_id ?? (uiSettings && uiSettings.flashLinkNodeId));
-      const targetNodeId = normalizeFlashLinkNodeId(src.fl_target ?? src.flash_link_target_node_id ?? (uiSettings && uiSettings.flashLinkTargetNodeId));
-      const stage1Linked = Number(src.fl_stage1 ?? src.flash_link_stage1_connected ?? 0) !== 0;
-      const stage2LinkedRaw = src.fl_stage2 ?? src.flash_link_stage2_connected ?? null;
-      const stage2Linked = Number(stage2LinkedRaw ?? 0) !== 0;
-      const stage1RouteRaw = src.fl_stage1_route ?? src.flash_link_stage1_route ?? null;
-      const stage1DirectRaw = src.fl_stage1_direct ?? src.flash_link_stage1_direct_connected ?? null;
-      const stage1RelayRaw = src.fl_stage1_relay ?? src.flash_link_stage1_relay_connected ?? null;
-      const stage2RouteRaw = src.fl_stage2_route ?? src.flash_link_stage2_route ?? null;
-      const stage2DirectRaw = src.fl_stage2_direct ?? src.flash_link_stage2_direct_connected ?? null;
-      const stage2RelayRaw = src.fl_stage2_relay ?? src.flash_link_stage2_relay_connected ?? null;
+      const status = readFlashLinkStatusFields(src);
+      const {rssiDbm, rssiAgeMs, peer} = status;
+      const {wasOperational, operational} = applyFlashLinkConnectionState(src, status);
+      if(shouldRender) renderFlashLinkMetrics(status, operational);
+      const rssiValid = isFinite(rssiDbm) && rssiDbm > -126 &&
+        (!isFinite(rssiAgeMs) || rssiAgeMs <= 6000);
+      flashLinkUiRssiDbm = rssiDbm;
+      flashLinkUiRssiValid = rssiValid;
+      flashLinkUiPeer = peer && peer !== "--" ? peer : "--";
+      if(shouldRender && el.flashLinkRssi){
+        el.flashLinkRssi.textContent = rssiValid
+          ? (Math.round(rssiDbm) + " dBm")
+          : "-- dBm";
+      }
+      recordFlashLinkStatusHistory(src, status, operational, rssiValid);
+      if(!shouldRender) return;
+      renderFlashLinkStatus(src, peer, wasOperational, operational);
+    }
+    function applyFlashLinkConnectionState(src, status){
+      const {
+        linked, remoteValid, rxHz, lossPermille, stage2ModeEnabled,
+        nodeId, targetNodeId, stage1Linked, stage2LinkedRaw, stage2Linked,
+        stage1RouteRaw, stage1DirectRaw, stage1RelayRaw, stage2RouteRaw, stage2DirectRaw,
+        stage2RelayRaw
+      } = status;
       const wasOperational = flashLinkUiLinked &&
         (flashLinkUiRemoteValid || flashLinkUiRole === "avionics");
       flashLinkUiRole = normalizeFlashLinkRole(
@@ -2565,50 +2567,54 @@
       }
       const avionicsRole = flashLinkUiRole === "avionics";
       const operational = linked && (remoteValid || avionicsRole);
-      if(shouldRender){
-        if(el.flashLinkStageStatus){
-          const stage1 = el.flashLinkStageStatus.querySelector('[data-stage-link="1"]');
-          const stage2 = el.flashLinkStageStatus.querySelector('[data-stage-link="2"]');
-          if(stage1){
-            stage1.classList.toggle("is-linked", stage1Linked);
-            stage1.textContent = (currentLang === "ko" ? "1단 " : "S1 ") + (stage1Linked ? "LINK" : "--");
-          }
-          if(stage2){
-            stage2.classList.toggle("is-linked", stage2ModeEnabled && stage2Linked);
-            stage2.textContent = !stage2ModeEnabled
-              ? (currentLang === "ko" ? "2단 사용 안 함" : "S2 DISABLED")
-              : (currentLang === "ko" ? "2단 " : "S2 ") + (stage2Linked ? "LINK" : "--");
-          }
+      return {wasOperational, operational};
+    }
+
+    function renderFlashLinkMetrics(status, operational){
+      const {
+        flashLinkEnabled, rxHz, lossPermille, stage2ModeEnabled, stage1Linked,
+        stage2Linked
+      } = status;
+      if(el.flashLinkStageStatus){
+        const stage1 = el.flashLinkStageStatus.querySelector('[data-stage-link="1"]');
+        const stage2 = el.flashLinkStageStatus.querySelector('[data-stage-link="2"]');
+        if(stage1){
+          stage1.classList.toggle("is-linked", stage1Linked);
+          stage1.textContent = (currentLang === "ko" ? "1단 " : "S1 ") + (stage1Linked ? "LINK" : "--");
         }
-        if(el.flashLinkStatus){
-          el.flashLinkStatus.classList.toggle("is-linked", operational);
-        }
-        if(el.flashLinkStatusText){
-          el.flashLinkStatusText.textContent = !flashLinkEnabled
-            ? "OFF"
-            : operational
-            ? "LINKED"
-            : "OFFLINE";
-        }
-        if(el.flashLinkRate){
-          el.flashLinkRate.textContent = isFinite(rxHz) ? (Math.max(0, Math.round(rxHz)) + " Hz") : "-- Hz";
-        }
-        if(el.flashLinkLoss){
-          el.flashLinkLoss.textContent = isFinite(lossPermille)
-            ? ((Math.max(0, lossPermille) / 10).toFixed(1) + "%")
-            : "--";
+        if(stage2){
+          stage2.classList.toggle("is-linked", stage2ModeEnabled && stage2Linked);
+          stage2.textContent = !stage2ModeEnabled
+            ? (currentLang === "ko" ? "2단 사용 안 함" : "S2 DISABLED")
+            : (currentLang === "ko" ? "2단 " : "S2 ") + (stage2Linked ? "LINK" : "--");
         }
       }
-      const rssiValid = isFinite(rssiDbm) && rssiDbm > -126 &&
-        (!isFinite(rssiAgeMs) || rssiAgeMs <= 6000);
-      flashLinkUiRssiDbm = rssiDbm;
-      flashLinkUiRssiValid = rssiValid;
-      flashLinkUiPeer = peer && peer !== "--" ? peer : "--";
-      if(shouldRender && el.flashLinkRssi){
-        el.flashLinkRssi.textContent = rssiValid
-          ? (Math.round(rssiDbm) + " dBm")
-          : "-- dBm";
+      if(el.flashLinkStatus){
+        el.flashLinkStatus.classList.toggle("is-linked", operational);
       }
+      if(el.flashLinkStatusText){
+        el.flashLinkStatusText.textContent = !flashLinkEnabled
+          ? "OFF"
+          : operational
+          ? "LINKED"
+          : "OFFLINE";
+      }
+      if(el.flashLinkRate){
+        el.flashLinkRate.textContent = isFinite(rxHz) ? (Math.max(0, Math.round(rxHz)) + " Hz") : "-- Hz";
+      }
+      if(el.flashLinkLoss){
+        el.flashLinkLoss.textContent = isFinite(lossPermille)
+          ? ((Math.max(0, lossPermille) / 10).toFixed(1) + "%")
+          : "--";
+      }
+    }
+
+    function recordFlashLinkStatusHistory(src, status, operational, rssiValid){
+      const {
+        flashLinkEnabled, linked, remoteValid, rxHz, lossPermille,
+        rssiDbm, rssiAgeMs, peer, stage2ModeEnabled, nodeId,
+        targetNodeId
+      } = status;
       if(flashLinkEnabled){
         recordFlashLinkChartSample({
           rssi:rssiValid ? rssiDbm : null,
@@ -2635,7 +2641,41 @@
         appRxHz:isFinite(Number(rxHzWindow)) ? Math.max(0, Number(rxHzWindow)) : null,
         transportOnline:!!(connOk || linked)
       });
-      if(!shouldRender) return;
+    }
+
+    function readFlashLinkStatusFields(src){
+      const flashLinkEnabled = getSettingsOperationModeValue() === "flash_link";
+      const linked = Number(src.fl_link ?? src.flash_link_connected ?? 0) !== 0;
+      const remoteValid = Number(src.fl_remote_valid ?? src.flash_link_remote_valid ?? 0) !== 0;
+      const rxHz = Number(src.fl_rx_hz ?? src.flash_link_rx_hz);
+      const lossPermille = Number(src.fl_loss_permille ?? src.flash_link_loss_permille);
+      const rssiDbm = Number(src.fl_rssi_dbm ?? src.flash_link_rssi_dbm);
+      const rssiAgeMs = Number(src.fl_rssi_age_ms ?? src.flash_link_rssi_age_ms);
+      const peer = String(src.fl_peer ?? src.flash_link_peer ?? "").trim();
+      const stage2ModeRaw = src.fl_stage2_mode ?? src.flash_link_stage2_mode;
+      const stage2ModeEnabled = stage2ModeRaw == null
+        ? !!(uiSettings && uiSettings.flashLinkStage2Mode)
+        : Number(stage2ModeRaw) !== 0;
+      const nodeId = normalizeFlashLinkNodeId(src.fl_node ?? src.flash_link_node_id ?? (uiSettings && uiSettings.flashLinkNodeId));
+      const targetNodeId = normalizeFlashLinkNodeId(src.fl_target ?? src.flash_link_target_node_id ?? (uiSettings && uiSettings.flashLinkTargetNodeId));
+      const stage1Linked = Number(src.fl_stage1 ?? src.flash_link_stage1_connected ?? 0) !== 0;
+      const stage2LinkedRaw = src.fl_stage2 ?? src.flash_link_stage2_connected ?? null;
+      const stage2Linked = Number(stage2LinkedRaw ?? 0) !== 0;
+      const stage1RouteRaw = src.fl_stage1_route ?? src.flash_link_stage1_route ?? null;
+      const stage1DirectRaw = src.fl_stage1_direct ?? src.flash_link_stage1_direct_connected ?? null;
+      const stage1RelayRaw = src.fl_stage1_relay ?? src.flash_link_stage1_relay_connected ?? null;
+      const stage2RouteRaw = src.fl_stage2_route ?? src.flash_link_stage2_route ?? null;
+      const stage2DirectRaw = src.fl_stage2_direct ?? src.flash_link_stage2_direct_connected ?? null;
+      const stage2RelayRaw = src.fl_stage2_relay ?? src.flash_link_stage2_relay_connected ?? null;
+      return {
+      flashLinkEnabled, linked, remoteValid, rxHz, lossPermille,
+      rssiDbm, rssiAgeMs, peer, stage2ModeEnabled, nodeId,
+      targetNodeId, stage1Linked, stage2LinkedRaw, stage2Linked, stage1RouteRaw,
+      stage1DirectRaw, stage1RelayRaw, stage2RouteRaw, stage2DirectRaw, stage2RelayRaw
+    };
+    }
+
+    function renderFlashLinkStatus(src, peer, wasOperational, operational){
       if(el.flashLinkPeer){
         el.flashLinkPeer.textContent = peer && peer !== "--" ? peer : "--";
       }
@@ -2688,6 +2728,7 @@
 
       if(typeof updateFindingBuzzerUi === "function") updateFindingBuzzerUi();
     }
+
     function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
       sendCommand({http:"/set?daq_seq_pyro=" + channel, ser:"/set?daq_seq_pyro=" + channel}, !!logIt);
@@ -3201,7 +3242,7 @@
       let altitudeM = NaN;
       let speedMps = readTelemetryActualSpeedMps(data);
       const hasRecordedSpeedMps = isFinite(speedMps);
-      const useSimFlightMetrics = !!(simEnabled && !replaySourceActive && simState);
+      const useSimFlightMetrics = !!(simEnabled && !isReplayDataSourceActive && simState);
 
       if(useSimFlightMetrics){
         if(isFinite(simState.altM)) altitudeM = simState.altM;
@@ -3214,7 +3255,7 @@
       }
       if(!isFinite(altitudeM) && data && typeof data === "object"){
         const altCandidates = [
-          replaySourceActive ? data.altitude_corrected_m : null,
+          isReplayDataSourceActive ? data.altitude_corrected_m : null,
           data.alt_m, data.altitude_m,
           data.baro_alt_m, data.baroAltitudeM,
           data.altitude, data.alt
@@ -3701,11 +3742,6 @@
       
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       syncWelcomeConnectScreen(connected);
-      if(!connected){
-        
-      }else{
-        
-      }
     }
 
     function updateWifiInfoUI(info){
@@ -3969,7 +4005,7 @@
         userWaitingLocal
       );
       if(running) return "";
-      if(replaySourceActive) return "리플레이 모드에서는 진행 불가";
+      if(isReplayDataSourceActive) return "리플레이 모드에서는 진행 불가";
       if(!connOk && !simEnabled) return "수신기 미연결";
       if(lockoutLatched) return "제어 권한 제한";
       if(inspectionRunning) return "설비 점검이 진행 중입니다";
@@ -4216,7 +4252,7 @@
         lastMobilePreviewOnline = online;
         document.documentElement.classList.toggle("mobile-preview-offline", !online);
         document.documentElement.classList.toggle("board-connected", online);
-        if(!online && changed && !simEnabled && !replaySourceActive){
+        if(!online && changed && !simEnabled && !isReplayDataSourceActive){
           scheduleOfflineGyroDefaultPreview();
         }
       }catch(_e){}
@@ -4706,7 +4742,7 @@
     }
 
     function evaluateRuntimeAlarms(nowMs){
-      if(replaySourceActive || simEnabled){
+      if(isReplayDataSourceActive || simEnabled){
         setAlarmActive("WS_DISCONNECTED", false);
         setAlarmActive("DATA_TIMEOUT", false);
         setAlarmActive("RX_HZ_DROP", false);
@@ -4743,7 +4779,7 @@
     }
 
     function updateGpsFixAlarm(data, isReplaySample){
-      if(isReplaySample || simEnabled || replaySourceActive || !data) return;
+      if(isReplaySample || simEnabled || isReplayDataSourceActive || !data) return;
       const fix = telemetryBool(data.gps_fix ?? data.gpsFix ?? data.fix ?? null);
       if(fix == null) return;
 
@@ -4858,7 +4894,7 @@
     function canOperateLauncher(){
       const relayOn = latestTelemetry && latestTelemetry.rly === 1;
       const switchOn = latestTelemetry && latestTelemetry.sw === 1;
-      return !(lockoutLatched || safetyModeEnabled || replaySourceActive || currentSt !== 0 || relayOn || switchOn);
+      return !(lockoutLatched || safetyModeEnabled || isReplayDataSourceActive || currentSt !== 0 || relayOn || switchOn);
     }
 
     function updateInspectionPill(){
@@ -4919,9 +4955,9 @@
       const state = (st == null) ? currentSt : st;
       const running = !!(virtualMissionActive || sequenceActive || isFirmwareSequenceRunningState(state) || localTplusActive || userWaitingLocal);
       const storageGuard = getSequenceStorageGuard();
-      const startBlocked = !!(replaySourceActive || lockoutLatched || running || inspectionRunning || safetyModeEnabled || storageGuard.blocked);
-      const pauseBlocked = !!(replaySourceActive || lockoutLatched || !(state === 1 || userWaitingLocal));
-      const stopBlocked = !!(replaySourceActive || lockoutLatched || !running);
+      const startBlocked = !!(isReplayDataSourceActive || lockoutLatched || running || inspectionRunning || safetyModeEnabled || storageGuard.blocked);
+      const pauseBlocked = !!(isReplayDataSourceActive || lockoutLatched || !(state === 1 || userWaitingLocal));
+      const stopBlocked = !!(isReplayDataSourceActive || lockoutLatched || !running);
       const setBtn = (btn, blocked)=>{
         if(!btn) return;
         btn.disabled = !!blocked;
@@ -4989,7 +5025,7 @@
       cameraGyroPreviewPortalState.mounted = false;
     }
     function normalizeCameraLayerDom(){
-      if(!el.cameraView) return;
+      if(!el.flightDashboardView) return;
       const layers = [
         el.cameraGyroPlusStage,
         el.webcamPanel,
@@ -4997,7 +5033,7 @@
         el.cameraHud
       ];
       layers.forEach((layer)=>{
-        if(layer && layer.parentNode !== el.cameraView) el.cameraView.appendChild(layer);
+        if(layer && layer.parentNode !== el.flightDashboardView) el.flightDashboardView.appendChild(layer);
       });
     }
     function activateCameraGyroPlusViewport(){
@@ -5032,7 +5068,7 @@
       const cameraMount = gyroPlusLayout && el.cameraGyroPlusMount
         ? el.cameraGyroPlusMount
         : el.cameraGyroPreviewMount;
-      const shouldMount = document.body.classList.contains("camera-view-active") &&
+      const shouldMount = document.body.classList.contains("flight-dashboard-view-active") &&
         !gyroViewportPortalState.mountedToBody &&
         !isGyroViewportExpanded();
       if(shouldMount){
@@ -5121,7 +5157,7 @@
       );
     }
     function getControlsPanelTitle(){
-      if(replayUiActive) return "DATA REPLAY";
+      if(isReplayScreenActive) return "DATA REPLAY";
       if(launcherPanelActive || isMobileLauncherPanelVisible()) return "LAUNCHER CONTROL";
       if(isMobileServoPanelVisible()) return "SERVO MOTOR CONTROL";
       if(missionPanelActive || isMobileMissionPanelVisible()) return "MISSION PROFILE";
@@ -5138,7 +5174,7 @@
       }
     }
     function updateNavActionState(){
-      const replayActive = !!replayUiActive;
+      const replayActive = !!isReplayScreenActive;
       const replayToolsActive = replayActive && isReplayToolsPanelOpen();
       const launcherActive = !!launcherPanelActive || isLauncherOverlayVisible() || isMobileLauncherPanelVisible();
       const missionActive = !!missionPanelActive || isMissionOverlayVisible() || isMobileMissionPanelVisible();
@@ -5166,7 +5202,7 @@
       if(launcherPanelActive){
         setMissionPanelVisible(false);
         setInspectionPanelVisible(false);
-        if(replayUiActive){
+        if(isReplayScreenActive){
           exitReplayMode();
         }
         if(el.controlsCard){
@@ -5199,7 +5235,7 @@
         setOverlayVisible(el.missionOverlay, false);
         setLauncherPanelVisible(false);
         setInspectionPanelVisible(false);
-        if(replayUiActive){
+        if(isReplayScreenActive){
           exitReplayMode();
         }
         if(el.controlsCard){
@@ -5225,7 +5261,7 @@
         setOverlayVisible(el.inspectionOverlay, false);
         setLauncherPanelVisible(false);
         setMissionPanelVisible(false);
-        if(replayUiActive){
+        if(isReplayScreenActive){
           exitReplayMode();
         }
         if(el.controlsCard){
@@ -5245,7 +5281,7 @@
       updateNavActionState();
     }
     function resetControlsModesOnClose(){
-      if(replayUiActive){
+      if(isReplayScreenActive){
         exitReplayMode({returnHome:true});
       }
       setMissionPanelVisible(false);
@@ -5256,7 +5292,7 @@
       return document.documentElement.classList.contains("replay-tools-open");
     }
     function setReplayToolsPanelOpen(open){
-      const next = !!open && !!replayUiActive;
+      const next = !!open && !!isReplayScreenActive;
       document.documentElement.classList.toggle("replay-tools-open", next);
       if(el.replayToolsPanel){
         el.replayToolsPanel.classList.toggle("is-open", next);
@@ -5610,7 +5646,7 @@
         sequenceActive ||
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive ||
-        replaySourceActive
+        isReplayDataSourceActive
       );
       if(el.virtualMissionBtn){
         el.virtualMissionBtn.disabled = virtualMissionActive || realSequenceBusy;
@@ -5740,7 +5776,7 @@
       const waiting = !!missionStandbyUiActive;
       const busy = !!(
         virtualMissionActive || sequenceActive || isFirmwareSequenceRunningState(currentSt) ||
-        localTplusActive || replaySourceActive
+        localTplusActive || isReplayDataSourceActive
       );
       const storageGuard = getSequenceStorageGuard();
       const blocked = isAraeaFlightSimulation() ? isAraeaSimulationRunning() && !simState.landed : !waiting && (
@@ -6013,7 +6049,7 @@
         sequenceActive ||
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive ||
-        replaySourceActive ||
+        isReplayDataSourceActive ||
         safetyModeEnabled ||
         lockoutLatched
       );

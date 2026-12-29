@@ -454,8 +454,8 @@
     function syncMobileControlButtons(){
       if(!el.mobileControlButtonMap) return;
       const sequenceDisabled = !!(el.igniteBtn && el.igniteBtn.disabled);
-      const mobileSequenceBlocked = !!(replaySourceActive || lockoutLatched || sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive || userWaitingLocal || inspectionRunning || safetyModeEnabled);
-      const inspectionDisabled = !!(inspectionRunning || replaySourceActive);
+      const mobileSequenceBlocked = !!(isReplayDataSourceActive || lockoutLatched || sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive || userWaitingLocal || inspectionRunning || safetyModeEnabled);
+      const inspectionDisabled = !!(inspectionRunning || isReplayDataSourceActive);
       setMobileControlButtonState("sequence", sequenceDisabled);
       setMobileControlButtonState("inspection", inspectionDisabled);
       if(el.mobileSequenceWideBtn){

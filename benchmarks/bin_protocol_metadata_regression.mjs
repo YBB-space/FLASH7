@@ -145,7 +145,7 @@ const transitions = [];
 const proceedContext = vm.createContext({
   replayState:{samples:[{sample:{}}], dataMode:"flight"},
   replayAlarmEventsOpen:true,
-  replayUiActive:false,
+  isReplayScreenActive:false,
   DATA_SOURCE_REPLAY:"replay",
   el:{welcomeConnectScreen:{classList:{contains:()=>false}}},
   window:{__flashSetActiveView:view=>transitions.push("view:" + view)},

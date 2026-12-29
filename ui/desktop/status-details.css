@@ -7,7 +7,7 @@
   .camera-status-item[data-status-detail]:is(:hover,[aria-expanded="true"]) span{color:#fff}
   .camera-status-item[data-status-detail]:focus-visible{outline:1px solid #ffffffb3;outline-offset:3px;border-radius:3px}
 
-  body.camera-view-active .status-detail-card:not(.hidden){
+  body.flight-dashboard-view-active .status-detail-card:not(.hidden){
     position:fixed;top:var(--side-card-top);left:var(--side-card-left);z-index:90935;box-sizing:border-box;display:flex;flex-direction:column;
     width:min(350px,calc(100vw - 36px));max-height:calc(100dvh - var(--side-card-top) - 12px);padding:16px;overflow:hidden auto;scrollbar-width:none;
     border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;

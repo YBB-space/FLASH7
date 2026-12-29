@@ -1,6 +1,6 @@
 /* FLASH7 Wi-Fi fallback polling and periodic data acquisition. */
     async function updateData(){
-      if(replaySourceActive) return;
+      if(isReplayDataSourceActive) return;
       if(simEnabled){
         onIncomingSample(buildSimSample(), "SIM");
         return;

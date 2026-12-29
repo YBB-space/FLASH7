@@ -2,6 +2,589 @@
     // =====================
     // DOM Ready
     // =====================
+    function bindReplayFileAndPlaybackControls(){
+      if(el.replayOpenBtns && el.replayOpenBtns.length){
+        el.replayOpenBtns.forEach(btn=>{
+          btn.addEventListener("click",()=>{
+            if(isReplayScreenActive) return;
+            showReplayDataPicker();
+          });
+        });
+      }
+      replayFileLoader = async (fileOrFiles)=>{
+        const files = Array.from(
+          fileOrFiles && typeof fileOrFiles.length === "number" &&
+          typeof fileOrFiles !== "string" && !fileOrFiles.name
+            ? fileOrFiles
+            : (fileOrFiles ? [fileOrFiles] : [])
+        ).filter(Boolean);
+        if(!files.length) return;
+        if(files.length > 2){
+          showToast("비행 기록은 2개까지만 고를 수 있습니다", "notice", {key:"replay-file-limit"});
+          return;
+        }
+        setReplayFileSelectionMode(files.length === 2 ? "dual" : "single", {
+          preserveSelection:true
+        });
+        cancelReplaySeekProcessing();
+
+        if(el.replayFileBtn) el.replayFileBtn.classList.remove("is-dragover");
+        try{
+          const parsedEntries = await Promise.all(files.map(async(file)=>{
+            const parsed = await parseReplayFileAuto(file);
+            const mode = inferReplayDataMode(parsed.samples) || "flight";
+            if(mode === "flight") applyPressureRobustAltitudeToReplayFrames(parsed.samples);
+            return Object.assign({file, dataMode:mode}, parsed);
+          }));
+          const selection = buildSynchronizedReplaySelection(parsedEntries);
+          const samples = selection.samples;
+          const replayDataMode = inferReplayDataMode(samples) || "flight";
+          pauseReplayPlayback({silent:true});
+          setActiveDataSource(DATA_SOURCE_LIVE);
+          replayState.samples = samples;
+          replayState.fileName = files.map((file)=>file.name).join(" + ");
+          replayState.sourceFiles = files.map((file)=>({
+            name:file.name,
+            size:Number(file.size) || 0,
+            type:String(file.type || "")
+          }));
+          replayState.parserLabel = selection.parserLabel;
+          replayState.dataMode = replayDataMode;
+          replayState.synchronizedStages = selection.synchronized;
+          replayState.syncId = selection.syncId || 0;
+          const selectionKey = files.map((file)=>
+            [file.name, Number(file.size) || 0, Number(file.lastModified) || 0].join(":")
+          ).join("|");
+          replayRecentFileSelections = replayRecentFileSelections.filter(
+            (item)=>item && item.key !== selectionKey
+          );
+          replayRecentFileSelections.unshift({
+            key:selectionKey,
+            files:files.slice(),
+            synchronized:selection.synchronized,
+            selectedAt:Date.now()
+          });
+          replayRecentFileSelections = replayRecentFileSelections.slice(0, 8);
+          renderReplayDataSummary();
+          replayState.index = 0;
+          replayState.lastIndex = -1;
+          prepareReplayLinkQualityData(samples);
+          renderReplayPickerLibrary();
+
+          showToast(
+            (selection.synchronized
+              ? "1단과 2단 비행 기록을 불러왔습니다\n시간을 맞춰 두었습니다. 이제 재생할 수 있습니다."
+              : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다."),
+            "success",
+            {key:"replay-load"}
+          );
+        }catch(err){
+          const reason = (err && err.message) ? err.message : String(err || "unknown");
+          replayState.samples = [];
+          replayState.fileName = "";
+          replayState.sourceFiles = [];
+          replayState.parserLabel = "";
+          replayState.dataMode = null;
+          replayState.synchronizedStages = false;
+          replayState.syncId = 0;
+          replayState.index = 0;
+          replayState.lastIndex = -1;
+          prepareReplayLinkQualityData([]);
+          renderReplayDataSummary();
+          renderReplayAlarmEvents();
+          updateReplayModeUi();
+          updateExportButtonState();
+
+          notifyAlarm("REPLAY_FORMAT", {reason:noticeReason(reason)});
+        }finally{
+          if(el.replayFileInput) el.replayFileInput.value = "";
+        }
+      };
+      const loadReplayFile = (files)=>replayFileLoader(files);
+      if(el.replayDataPickerClose){
+        el.replayDataPickerClose.addEventListener("click",()=>setReplayDataPickerVisible(false));
+      }
+      if(el.replayDataPickerOverlay){
+        el.replayDataPickerOverlay.addEventListener("click",(event)=>{
+          if(event.target === el.replayDataPickerOverlay) setReplayDataPickerVisible(false);
+        });
+      }
+      const clearReplaySelectionForModeChange = ()=>{
+        if(!Array.isArray(replayState.samples) || !replayState.samples.length) return;
+        pauseReplayPlayback({silent:true});
+        replayState.samples = [];
+        replayState.fileName = "";
+        replayState.sourceFiles = [];
+        replayState.parserLabel = "";
+        replayState.dataMode = null;
+        replayState.synchronizedStages = false;
+        replayState.syncId = 0;
+        replayState.index = 0;
+        replayState.lastIndex = -1;
+        prepareReplayLinkQualityData([]);
+        renderReplayDataSummary();
+
+      };
+      const setReplayFileSelectionMode = (mode, options)=>{
+        const nextMode = mode === "dual" ? "dual" : "single";
+        const changed = replayFileSelectionMode !== nextMode;
+        replayFileSelectionMode = nextMode;
+        const dual = replayFileSelectionMode === "dual";
+        if(el.replayFileInput) el.replayFileInput.multiple = dual;
+        if(el.replayDualStageToggle){
+          el.replayDualStageToggle.classList.toggle("is-on", dual);
+          el.replayDualStageToggle.setAttribute("aria-checked", dual ? "true" : "false");
+        }
+        if(el.replayBrowseFileHint){
+          el.replayBrowseFileHint.textContent = dual
+            ? "1단·2단 비행 데이터 2개 선택 · 자동 동기화"
+            : "BIN, CSV, XLSX · 단일 비행 기록";
+        }
+        if(changed && !(options && options.preserveSelection)){
+          clearReplaySelectionForModeChange();
+        }
+      };
+      const openReplayFileSelection = ()=>{
+        if(!el.replayFileInput) return;
+        el.replayFileInput.multiple = replayFileSelectionMode === "dual";
+        el.replayFileInput.value = "";
+        el.replayFileInput.click();
+      };
+      const validateReplayFileSelection = (files, mode)=>{
+        const selected = Array.isArray(files) ? files : [];
+        if(mode === "dual" && selected.length !== 2){
+          showToast(
+            "비행 기록이 하나 더 필요합니다\n1단 기록과 2단 기록을 함께 고르세요.",
+            "notice",
+            {key:"replay-dual-file-count"}
+          );
+          return false;
+        }
+        if(mode === "single" && selected.length !== 1){
+          showToast("비행 기록을 1개만 고르세요", "notice", {key:"replay-single-file-count"});
+          return false;
+        }
+        return true;
+      };
+      if(el.replayBrowseFileBtn && el.replayFileInput){
+        el.replayBrowseFileBtn.addEventListener("click",()=>openReplayFileSelection());
+      }
+      if(el.replayDualStageToggle){
+        el.replayDualStageToggle.addEventListener("click",()=>{
+          setReplayFileSelectionMode(replayFileSelectionMode === "dual" ? "single" : "dual");
+        });
+      }
+      if(el.replayProceedBtn){
+        el.replayProceedBtn.addEventListener("click",()=>proceedWithSelectedReplay());
+      }
+      if(el.replayRecentFlightTab){
+        el.replayRecentFlightTab.addEventListener("click",()=>setReplayPickerTab("flight"));
+      }
+      if(el.replayRecentSelectedTab){
+        el.replayRecentSelectedTab.addEventListener("click",()=>setReplayPickerTab("selected"));
+      }
+      if(el.replayFileBtn && el.replayFileInput){
+        el.replayFileBtn.addEventListener("click",()=>showReplayDataPicker());
+      }
+      const bindReplayFileDropTarget = (target, mode)=>{
+        if(!target) return;
+        const hasDraggedFiles = (ev)=>{
+          const transfer = ev && ev.dataTransfer;
+          if(!transfer) return false;
+          if(transfer.files && transfer.files.length) return true;
+          return Array.from(transfer.types || []).indexOf("Files") >= 0;
+        };
+        const clearDragState = ()=>{
+          target.classList.remove("is-dragover");
+        };
+        target.addEventListener("dragenter",(ev)=>{
+          if(!hasDraggedFiles(ev)) return;
+          ev.preventDefault();
+          target.classList.add("is-dragover");
+        });
+        target.addEventListener("dragover",(ev)=>{
+          if(!hasDraggedFiles(ev)) return;
+          ev.preventDefault();
+          if(ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+          target.classList.add("is-dragover");
+        });
+        target.addEventListener("dragleave",(ev)=>{
+          const nextTarget = ev.relatedTarget;
+          if(nextTarget && target.contains(nextTarget)) return;
+          clearDragState();
+        });
+        target.addEventListener("drop",(ev)=>{
+          if(!hasDraggedFiles(ev)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          clearDragState();
+          const files = ev.dataTransfer && ev.dataTransfer.files
+            ? Array.from(ev.dataTransfer.files)
+            : [];
+          const selectionMode = mode === "current"
+            ? replayFileSelectionMode
+            : (mode === "dual" ? "dual" : (mode === "single" ? "single" : "auto"));
+          if(files.length &&
+             (selectionMode === "auto" || validateReplayFileSelection(files, selectionMode))){
+            loadReplayFile(files);
+          }
+        });
+      };
+      bindReplayFileDropTarget(el.replayFileBtn, "auto");
+      bindReplayFileDropTarget(el.replayBrowseFileBtn, "current");
+      if(el.replayFileInput){
+        el.replayFileInput.addEventListener("change", async ()=>{
+          const files = el.replayFileInput.files
+            ? Array.from(el.replayFileInput.files)
+            : [];
+          if(!files.length) return;
+          if(!validateReplayFileSelection(files, replayFileSelectionMode)) return;
+          await loadReplayFile(files);
+        });
+      }
+      if(el.replayStartBtn){
+        el.replayStartBtn.addEventListener("click",()=>{
+          if(replayState.playing) pauseReplayPlayback();
+          else startReplayPlayback();
+        });
+      }
+      if(el.replayRestartBtn){
+        el.replayRestartBtn.addEventListener("click",()=>{
+          if(!replayState.samples.length){
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
+            return;
+          }
+          seekReplayToIndex(0, false);
+
+        });
+      }
+      if(el.replayEndBtn){
+        el.replayEndBtn.addEventListener("click",()=>{
+          if(!replayState.samples.length){
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
+            return;
+          }
+          const last = Math.max(0, replayState.samples.length - 1);
+          seekReplayToIndex(last, false);
+
+        });
+      }
+      if(el.replayQuickBtn){
+        el.replayQuickBtn.addEventListener("click",()=>seekReplayToQuickStart());
+      }
+      if(el.replayAlarmToggleBtn){
+        el.replayAlarmToggleBtn.addEventListener("click",()=>{
+          setReplayAlarmEventsOpen(!replayAlarmEventsOpen);
+        });
+      }
+      if(el.replayAlarmEventsList){
+        el.replayAlarmEventsList.addEventListener("click",(ev)=>{
+          const row = ev.target && ev.target.closest
+            ? ev.target.closest(".replay-event-item")
+            : null;
+          if(!row) return;
+          const targetIndex = Number(row.getAttribute("data-replay-alarm-index"));
+          if(!isFinite(targetIndex) || targetIndex < 0 || !replayState.samples.length) return;
+          const resume = replayState.playing;
+          seekReplayToIndex(targetIndex, resume);
+
+        });
+      }
+      if(el.replayConvertBtn){
+        el.replayConvertBtn.addEventListener("click",()=>{
+          if(!replayState.samples.length){
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
+            return;
+          }
+          if(el.exportXlsxBtn) el.exportXlsxBtn.click();
+        });
+      }
+      if(el.replayDocxBtn){
+        el.replayDocxBtn.addEventListener("click",()=>{
+          if(!replayState.samples.length){
+            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
+            return;
+          }
+          if(el.exportXlsxBtn){
+            el.exportXlsxBtn.dataset.reportFormat = "docx";
+            el.exportXlsxBtn.click();
+          }
+        });
+      }
+    }
+
+    function bindReplaySeekAndSpeedControls(){
+      if(el.replaySeekRange){
+        const finishSeekInteraction = (force)=>{
+          if(!replaySeekInteracting && !force) return;
+          replaySeekInteracting = false;
+          const resume = replayState.playing;
+          seekReplayToIndex(Number(el.replaySeekRange.value), resume);
+        };
+        el.replaySeekRange.addEventListener("pointerdown",()=>{
+          replaySeekInteracting = true;
+        });
+        el.replaySeekRange.addEventListener("mousedown",()=>{
+          replaySeekInteracting = true;
+        });
+        el.replaySeekRange.addEventListener("touchstart",()=>{
+          replaySeekInteracting = true;
+        }, {passive:true});
+        el.replaySeekRange.addEventListener("pointerup", ()=>finishSeekInteraction(false));
+        el.replaySeekRange.addEventListener("pointercancel", ()=>finishSeekInteraction(false));
+        el.replaySeekRange.addEventListener("mouseup", ()=>finishSeekInteraction(false));
+        el.replaySeekRange.addEventListener("touchend", ()=>finishSeekInteraction(false));
+        el.replaySeekRange.addEventListener("touchcancel", ()=>finishSeekInteraction(false));
+        el.replaySeekRange.addEventListener("blur", ()=>finishSeekInteraction(false));
+        el.replaySeekRange.addEventListener("input",()=>{
+          updateReplaySeekUi(Number(el.replaySeekRange.value));
+        });
+        el.replaySeekRange.addEventListener("change",()=>{
+          finishSeekInteraction(true);
+        });
+        el.replaySeekRange.addEventListener("click",()=>{
+          finishSeekInteraction(true);
+        });
+      }
+      if(el.replaySpeedBtns && el.replaySpeedBtns.length){
+        el.replaySpeedBtns.forEach(btn=>{
+          btn.addEventListener("click",()=>{
+            const speed = Number(btn.getAttribute("data-replay-speed"));
+            if(!isFinite(speed) || speed <= 0) return;
+            replayState.speed = speed;
+            updateReplaySpeedUi();
+            if(replayState.playing){
+              clearReplayTimer();
+              if(replayState.lastIndex >= 0 && replayState.index < replayState.samples.length){
+                scheduleReplayTick(
+                  replayPlaybackDelayBetween(replayState.lastIndex, replayState.index),
+                  {rebase:true}
+                );
+              }else{
+                scheduleReplayTick(0, {rebase:true});
+              }
+            }
+          });
+        });
+      }
+    }
+
+    function bindBoardConnectionDialogs(){
+      if(el.connectMethodUsbBtn){
+        el.connectMethodUsbBtn.addEventListener("click", ()=>{
+          startConnectMethod("serial");
+        });
+      }
+      if(el.connectMethodWifiBtn){
+        el.connectMethodWifiBtn.addEventListener("click", ()=>{
+          startConnectMethod("wifi");
+        });
+      }
+
+      if(el.connectMethodCancelBtn){
+        el.connectMethodCancelBtn.addEventListener("click", ()=>{
+          hideConnectMethodModal();
+        });
+      }
+      if(el.connectMethodOverlay){
+        el.connectMethodOverlay.addEventListener("click",(ev)=>{
+          if(ev.target === el.connectMethodOverlay){
+            hideConnectMethodModal();
+          }
+        });
+      }
+      if(el.serialConnectNextBtn){
+        el.serialConnectNextBtn.addEventListener("click", async ()=>{
+          if(serialConnectStage === "success"){
+            closeSerialConnectWizard();
+            return;
+          }
+          await startSerialConnectFromWizard();
+        });
+      }
+
+      if(el.serialConnectCloseBtn){
+        el.serialConnectCloseBtn.addEventListener("click", ()=>{
+          closeSerialConnectWizard();
+        });
+      }
+      if(el.serialConnectOverlay){
+        el.serialConnectOverlay.addEventListener("click",(ev)=>{
+          if(ev.target === el.serialConnectOverlay){
+            closeSerialConnectWizard();
+          }
+        });
+      }
+    }
+
+    function bindReplayPanels(){
+      if(el.replayCloseBtn){
+        el.replayCloseBtn.addEventListener("click",(ev)=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          if(isMobileLayout()){
+            hideControlsModal();
+          }else if(isTabletControlsLayout()){
+            hideTabletControlsPanel();
+          }else{
+            setDesktopControlDrawerOpen(false);
+          }
+        });
+      }
+      if(el.replayDockMinimizeBtn){
+        el.replayDockMinimizeBtn.addEventListener("click",(ev)=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          setReplayDockHidden(true);
+        });
+      }
+      if(el.replayDockRestoreBtn){
+        el.replayDockRestoreBtn.addEventListener("click",(ev)=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          setReplayDockHidden(false);
+        });
+      }
+      if(el.replayToolsCloseBtn){
+        el.replayToolsCloseBtn.addEventListener("click",(ev)=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          setReplayToolsPanelOpen(false);
+        });
+      }
+      if(el.replayLinkStatusBtn){
+        el.replayLinkStatusBtn.addEventListener("click",(ev)=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          setReplayLinkStatusVisible(true);
+        });
+      }
+      if(el.replayLinkStatusCloseBtn){
+        el.replayLinkStatusCloseBtn.addEventListener("click",()=>{
+          setReplayLinkStatusVisible(false);
+        });
+      }
+      if(el.replayLinkStatusOverlay){
+        el.replayLinkStatusOverlay.addEventListener("click",(ev)=>{
+          if(ev.target === el.replayLinkStatusOverlay) setReplayLinkStatusVisible(false);
+        });
+      }
+      if(el.replayHudLiveBtn){
+        el.replayHudLiveBtn.addEventListener("click",(ev)=>{
+          ev.preventDefault();
+          ev.stopPropagation();
+          setReplayHudLiveVisible(true);
+        });
+      }
+      if(el.replayHudLiveCloseBtn){
+        el.replayHudLiveCloseBtn.addEventListener("click",()=>{
+          setReplayHudLiveVisible(false);
+        });
+      }
+      if(el.replayHudLiveOverlay){
+        el.replayHudLiveOverlay.addEventListener("click",(ev)=>{
+          if(ev.target === el.replayHudLiveOverlay) setReplayHudLiveVisible(false);
+        });
+      }
+      [el.replayHudLiveCopyBtn, el.replayHudLiveCopyActionBtn].forEach((button)=>{
+        if(button) button.addEventListener("click",()=>{ copyReplayHudLiveUrl(); });
+      });
+      if(el.replayHudLivePreviewBtn){
+        el.replayHudLivePreviewBtn.addEventListener("click",()=>{
+          window.open(buildReplayHudLiveUrl(), "_blank", "noopener,noreferrer");
+        });
+      }
+      if(el.replayLinkChartTabs && el.replayLinkChartTabs.length){
+        el.replayLinkChartTabs.forEach((tab)=>{
+          tab.addEventListener("click",()=>{
+            setReplayLinkChartMetric(tab.dataset.replayLinkMetric);
+          });
+        });
+      }
+      if(el.replayLinkQualityChart && typeof ResizeObserver === "function"){
+        replayLinkChartResizeObserver = new ResizeObserver(()=>{
+          scheduleReplayLinkStatusRender();
+        });
+        replayLinkChartResizeObserver.observe(el.replayLinkQualityChart);
+      }
+    }
+
+    function bindChartNavigationControls(chartLeft, chartRight, chartLive){
+      if(chartLeft){
+        chartLeft.addEventListener("click",()=>{
+          autoScrollChart=false;
+          chartView.allowSmallWindow=false;
+          const base = chartView.startMs || 0;
+          const step = Math.round((chartView.windowMs || CHART_WINDOW_MS_DEFAULT) * 0.2);
+          chartView.startMs = base - step;
+          redrawCharts();
+        });
+      }
+      if(chartRight){
+        chartRight.addEventListener("click",()=>{
+          autoScrollChart=false;
+          chartView.allowSmallWindow=false;
+          const base = chartView.startMs || 0;
+          const step = Math.round((chartView.windowMs || CHART_WINDOW_MS_DEFAULT) * 0.2);
+          chartView.startMs = base + step;
+          redrawCharts();
+        });
+      }
+      if(chartLive){
+        chartLive.addEventListener("click",()=>{ autoScrollChart=true; chartView.allowSmallWindow=false; redrawCharts(); });
+      }
+    }
+
+    function initializeNotificationAndControlElements(){
+      el.toastContainer = document.getElementById("toastContainer");
+      el.criticalAlertStack = document.getElementById("criticalAlertStack");
+      mountNotificationRail();
+      el.alarmHistoryToggle = document.getElementById("alarmHistoryToggle");
+      el.alarmHistoryPanel = document.getElementById("alarmHistoryPanel");
+      el.controlCenterToggle = document.getElementById("controlCenterToggle");
+      el.controlCenterPanel = document.getElementById("controlCenterPanel");
+      el.daqControlCenterBtn = document.getElementById("daqControlCenterBtn");
+      el.daqNotificationsBtn = document.getElementById("daqNotificationsBtn");
+      el.daqCurrentTime = document.getElementById("daqCurrentTime");
+      el.alarmHistoryCount = document.getElementById("alarmHistoryCount");
+      el.alarmHistoryClear = document.getElementById("alarmHistoryClear");
+      el.alarmHistoryList = document.getElementById("alarmHistoryList");
+      el.daqControlEventCount = document.getElementById("daqControlEventCount");
+      el.daqControlEventList = document.getElementById("daqControlEventList");
+      el.alarmControlButtons = document.querySelectorAll("[data-control-center-action]");
+      el.alarmControlMorePanel = document.getElementById("alarmControlMorePanel");
+      el.alarmControlProxyButtons = document.querySelectorAll("[data-control-center-proxy]");
+    }
+
+    function cacheReplayPickerElements(){
+      el.replayDataPickerOverlay = document.getElementById("replayDataPickerOverlay");
+      el.replayDataPickerClose = document.getElementById("replayDataPickerClose");
+      el.replayRecentList = document.getElementById("replayRecentList");
+      el.replayRecentCount = document.getElementById("replayRecentCount");
+      el.replayRecentTitle = document.getElementById("replayRecentTitle");
+      el.replayRecentFlightTab = document.getElementById("replayRecentFlightTab");
+      el.replayRecentSelectedTab = document.getElementById("replayRecentSelectedTab");
+      el.replayDataSummary = document.getElementById("replayDataSummary");
+      el.replayBrowseFileBtn = document.getElementById("replayBrowseFileBtn");
+      el.replayBrowseFileHint = document.getElementById("replayBrowseFileHint");
+      el.replayDualStageToggle = document.getElementById("replayDualStageToggle");
+      el.replayProceedBtn = document.getElementById("replayProceedBtn");
+    }
+
+    function cacheFlightDashboardStatusElements(){
+      el.cameraHudCountdown = document.getElementById("cameraHudCountdown");
+      el.cameraHudTimerTag = document.getElementById("cameraHudTimerTag");
+      el.cameraHudSpeedGauge = document.getElementById("cameraHudSpeedGauge");
+      el.cameraHudAltitudeGauge = document.getElementById("cameraHudAltitudeGauge");
+      el.cameraSystemStatusBar = document.getElementById("cameraSystemStatusBar");
+      el.cameraSystemClock = document.getElementById("cameraSystemClock");
+      el.cameraNotificationsBtn = document.getElementById("cameraNotificationsBtn");
+      el.cameraControlsBtn = document.getElementById("cameraControlsBtn");
+      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct", "BatteryFill"].forEach((suffix)=>{
+        el["cameraStage" + suffix] = document.getElementById("cameraStage" + suffix);
+      });
+    }
+
     const bootAfterDomReady = async ()=>{
       bootBeacon("dom_ready_start");
       try{
@@ -23,24 +606,7 @@
         setTimeout(removeLegacyLuceText, 400);
         setTimeout(removeLegacyLuceText, 1200);
 
-      el.toastContainer = document.getElementById("toastContainer");
-      el.criticalAlertStack = document.getElementById("criticalAlertStack");
-      mountNotificationRail();
-      el.alarmHistoryToggle = document.getElementById("alarmHistoryToggle");
-      el.alarmHistoryPanel = document.getElementById("alarmHistoryPanel");
-      el.controlCenterToggle = document.getElementById("controlCenterToggle");
-      el.controlCenterPanel = document.getElementById("controlCenterPanel");
-      el.daqControlCenterBtn = document.getElementById("daqControlCenterBtn");
-      el.daqNotificationsBtn = document.getElementById("daqNotificationsBtn");
-      el.daqCurrentTime = document.getElementById("daqCurrentTime");
-      el.alarmHistoryCount = document.getElementById("alarmHistoryCount");
-      el.alarmHistoryClear = document.getElementById("alarmHistoryClear");
-      el.alarmHistoryList = document.getElementById("alarmHistoryList");
-      el.daqControlEventCount = document.getElementById("daqControlEventCount");
-      el.daqControlEventList = document.getElementById("daqControlEventList");
-      el.alarmControlButtons = document.querySelectorAll("[data-control-center-action]");
-      el.alarmControlMorePanel = document.getElementById("alarmControlMorePanel");
-      el.alarmControlProxyButtons = document.querySelectorAll("[data-control-center-proxy]");
+      initializeNotificationAndControlElements();
       
       el.webcamPanel = document.getElementById("webcamPanel");
       el.webcamVideo = document.getElementById("webcamVideo");
@@ -79,18 +645,7 @@
       el.mobileChartPickerReset = document.getElementById("mobileChartPickerReset");
       el.mobileChartPickerApply = document.getElementById("mobileChartPickerApply");
       el.mobileChartOptions = document.querySelectorAll("[data-mobile-chart-option]");
-      el.replayDataPickerOverlay = document.getElementById("replayDataPickerOverlay");
-      el.replayDataPickerClose = document.getElementById("replayDataPickerClose");
-      el.replayRecentList = document.getElementById("replayRecentList");
-      el.replayRecentCount = document.getElementById("replayRecentCount");
-      el.replayRecentTitle = document.getElementById("replayRecentTitle");
-      el.replayRecentFlightTab = document.getElementById("replayRecentFlightTab");
-      el.replayRecentSelectedTab = document.getElementById("replayRecentSelectedTab");
-      el.replayDataSummary = document.getElementById("replayDataSummary");
-      el.replayBrowseFileBtn = document.getElementById("replayBrowseFileBtn");
-      el.replayBrowseFileHint = document.getElementById("replayBrowseFileHint");
-      el.replayDualStageToggle = document.getElementById("replayDualStageToggle");
-      el.replayProceedBtn = document.getElementById("replayProceedBtn");
+      cacheReplayPickerElements();
       initMobilePreviewCarousel();
       initMobileChartPicker();
       initMobileMockup3d();
@@ -106,12 +661,12 @@
       el.countdownInlineStatusText = document.getElementById("countdownInlineStatusText");
       el.countdownInlineStatusPill = document.getElementById("countdownInlineStatusPill");
       el.countdownMobile = document.getElementById("countdownMobile");
-      
+
       el.countdownHeader = document.querySelector(".countdown-header");
       el.countdownLabel = document.getElementById("countdownLabel");
 
       el.lockoutBg = document.getElementById("lockoutBg");
-      
+
       el.mobileBoardHeader = document.getElementById("mobileBoardHeader");
       el.mobileBoardSelectBtn = document.getElementById("mobileBoardSelectBtn");
 
@@ -139,15 +694,15 @@
       el.mobileSequenceNavAbortBtn = document.getElementById("mobileSequenceNavAbortBtn");
       el.mobileSequenceClock = document.getElementById("mobileSequenceClock");
       el.mobileSequenceClockSource = document.getElementById("mobileSequenceClockSource");
-      
+
       el.mobileSequenceStartBtn = document.getElementById("mobileSequenceStartBtn");
       el.mobileSequenceStartLabel = document.getElementById("mobileSequenceStartLabel");
       el.mobileSequencePauseBtn = document.getElementById("mobileSequencePauseBtn");
       el.mobileSequenceStopBtn = document.getElementById("mobileSequenceStopBtn");
       updateMobileSequenceCardButtons(currentSt);
 
-      el.cameraView = document.getElementById("cameraView");
-      el.cameraHud = el.cameraView ? el.cameraView.querySelector(".camera-hud") : null;
+      el.flightDashboardView = document.getElementById("flightDashboardView");
+      el.cameraHud = el.flightDashboardView ? el.flightDashboardView.querySelector(".camera-hud") : null;
       el.cameraGyroPlusStage = document.getElementById("cameraGyroPlusStage");
       el.dashboardView = document.getElementById("dashboardView");
       el.hardwareView = document.getElementById("hardwareView");
@@ -197,7 +752,7 @@
       el.gyro3dHudMetricSecondaryCard = document.getElementById("gyro3dHudMetricSecondaryCard");
       el.gyro3dHudMetricSecondaryLabel = document.getElementById("gyro3dHudMetricSecondaryLabel");
       el.gyro3dHudMetricSecondaryValue = document.getElementById("gyro3dHudMetricSecondaryValue");
-      
+
       el.cameraControlMenuLayer = document.getElementById("cameraControlMenuLayer");
       el.cameraControlMenu = document.getElementById("cameraControlMenu");
       el.cameraControlMenuClose = document.getElementById("cameraControlMenuClose");
@@ -211,18 +766,8 @@
       el.dashboardDrawerClose = document.getElementById("dashboardDrawerClose");
       el.cameraMenuDeviceSelect = document.getElementById("cameraMenuDeviceSelect");
 
-      el.cameraHudCountdown = document.getElementById("cameraHudCountdown");
-      el.cameraHudTimerTag = document.getElementById("cameraHudTimerTag");
-      el.cameraHudSpeedGauge = document.getElementById("cameraHudSpeedGauge");
-      el.cameraHudAltitudeGauge = document.getElementById("cameraHudAltitudeGauge");
-      el.cameraSystemStatusBar = document.getElementById("cameraSystemStatusBar");
-      el.cameraSystemClock = document.getElementById("cameraSystemClock");
-      el.cameraNotificationsBtn = document.getElementById("cameraNotificationsBtn");
-      el.cameraControlsBtn = document.getElementById("cameraControlsBtn");
-      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct", "BatteryFill"].forEach((suffix)=>{
-        el["cameraStage" + suffix] = document.getElementById("cameraStage" + suffix);
-      });
-      
+      cacheFlightDashboardStatusElements();
+
       initDesktopSplitEntry();
       el.cameraGyroPreviewMount = document.getElementById("cameraGyroPreviewMount");
       el.cameraGyroPlusMount = document.getElementById("cameraGyroPlusMount");
@@ -276,7 +821,7 @@
       el.gyroGlHidden = document.getElementById("gyroGl");
       el.thrustGauge = document.querySelector(".status-gauge.thrust");
       el.pressureGauge = document.querySelector(".status-gauge.pressure");
-      
+
       el.batteryStatus = document.getElementById("batteryStatus");
       el.chipTempWrap = document.getElementById("chipTempWrap");
       el.chipTempStatus = document.getElementById("chipTempStatus");
@@ -284,10 +829,10 @@
       el.perfWrap = document.getElementById("perfWrap");
       el.perfStatus = document.getElementById("perfStatus");
       el.mobilePreviewPerf = document.getElementById("mobilePreviewPerf");
-      
+
       el.mobilePreviewFlash = document.getElementById("mobilePreviewFlash");
       el.mobilePreviewArm = document.getElementById("mobilePreviewArm");
-      
+
       el.commStatus = document.getElementById("commStatus");
       el.statusBar = document.getElementById("statusBar");
       el.batteryFill = document.getElementById("batteryFill");
@@ -354,7 +899,7 @@
       el.missionOpenBtn = document.getElementById("missionOpenBtn");
       
       el.missionViewMount = document.getElementById("missionViewMount");
-      el.exportCsvBtn = document.getElementById("exportCsvBtn");
+      el.exportXlsxBtn = document.getElementById("exportXlsxBtn");
       el.exportDocxBtn = document.getElementById("exportDocxBtn");
       el.rebootBoardBtn = document.getElementById("rebootBoardBtn");
 
@@ -400,7 +945,7 @@
       el.missionBlockEditor = document.getElementById("missionBlockEditor");
       el.missionBlockPalette = document.getElementById("missionBlockPalette");
       el.missionBlockCanvas = document.getElementById("missionBlockCanvas");
-      
+
       el.missionCanvasZoomOut = document.getElementById("missionCanvasZoomOut");
       el.missionCanvasZoomIn = document.getElementById("missionCanvasZoomIn");
       el.missionCanvasZoomReset = document.getElementById("missionCanvasZoomReset");
@@ -449,7 +994,7 @@
       el.missionReviewS2Ejection = document.getElementById("missionReviewS2Ejection");
       el.ignTimeSave = document.getElementById("ignTimeSave");
       el.countdownSave = document.getElementById("countdownSave");
-      
+
       el.flashLinkEnabledPill = document.getElementById("flashLinkEnabledPill");
       el.flashLinkRoleAccessBtn = document.getElementById("flashLinkRoleAccessBtn");
       el.flashLinkRoleAccessHint = document.getElementById("flashLinkRoleAccessHint");
@@ -553,7 +1098,7 @@
       updateFlashLinkReportUi();
 
       el.gyro3dViewport = document.getElementById("gyro3dViewport");
-      
+
       el.gyro3dMapCloseBtn = document.getElementById("gyro3dMapCloseBtn");
       el.gyro3dExpandBtn = document.getElementById("gyro3dExpandBtn");
       el.gyroGlPreview = document.getElementById("gyroGlPreview");
@@ -578,7 +1123,7 @@
       el.igswitch = document.getElementById("igswitch");
       el.safeModeToggle = document.getElementById("safeModeToggle");
       el.armLockToggle = document.getElementById("armLockToggle");
-      
+
       el.safeModePill = document.getElementById("safeModePill");
       el.armLockPill = document.getElementById("armLockPill");
 
@@ -588,7 +1133,7 @@
       el.armLockTile = document.getElementById("armLockTile");
 
       el.controlsCard = document.getElementById("controlsCard");
-      
+
       el.tabletControlsClose = document.getElementById("tabletControlsClose");
       el.controlsCardTitle = document.getElementById("controlsCardTitle");
       el.controlsHeader = document.getElementById("controlsHeader");
@@ -661,7 +1206,7 @@
       el.replayDocxBtn = document.getElementById("replayDocxBtn");
       el.replaySeekRange = document.getElementById("replaySeekRange");
       el.replaySeekLabel = document.getElementById("replaySeekLabel");
-      
+
       el.replayAlarmEventsPanel = document.getElementById("replayAlarmEventsPanel");
       el.replayAlarmEventsCount = document.getElementById("replayAlarmEventsCount");
       el.replayAlarmEventsList = document.getElementById("replayAlarmEventsList");
@@ -807,7 +1352,7 @@
       el.intelligentCalibrationMapEmpty = document.getElementById("intelligentCalibrationMapEmpty");
       el.intelligentCalibrationCoordText = document.getElementById("intelligentCalibrationCoordText");
       el.tabletAbortBtn = document.getElementById("tabletAbortBtn");
-      
+
       el.mobileControlsHeadTitle = el.mobileControlsPanel ? el.mobileControlsPanel.querySelector(".mobile-controls-head-title") : null;
       el.mobileControlButtons = el.mobileControlsPanel ? el.mobileControlsPanel.querySelectorAll("[data-mobile-control]") : null;
       el.mobileControlButtonMap = {};
@@ -826,7 +1371,7 @@
 
       // ✅ LOCKOUT modal elements
       el.lockoutOverlay = document.getElementById("lockoutOverlay");
-      
+
       el.lockoutTitle = document.getElementById("lockoutTitle");
       el.lockoutText = document.getElementById("lockoutText");
       el.lockoutNote = document.getElementById("lockoutNote");
@@ -857,12 +1402,12 @@
       el.wifiConnectHint = document.getElementById("wifiConnectHint");
       el.wifiConnectSpinner = document.getElementById("wifiConnectSpinner");
       el.wifiConnectNextBtn = document.getElementById("wifiConnectNextBtn");
-      
+
       el.wifiConnectCloseBtn = document.getElementById("wifiConnectCloseBtn");
       el.connectMethodOverlay = document.getElementById("connectMethodOverlay");
       el.connectMethodUsbBtn = document.getElementById("connectMethodUsbBtn");
       el.connectMethodWifiBtn = document.getElementById("connectMethodWifiBtn");
-      
+
       el.connectMethodCancelBtn = document.getElementById("connectMethodCancelBtn");
       syncMobileBoardHeader();
       el.serialConnectOverlay = document.getElementById("serialConnectOverlay");
@@ -871,7 +1416,7 @@
       el.serialConnectHint = document.getElementById("serialConnectHint");
       el.serialConnectSpinner = document.getElementById("serialConnectSpinner");
       el.serialConnectNextBtn = document.getElementById("serialConnectNextBtn");
-      
+
       el.serialConnectCloseBtn = document.getElementById("serialConnectCloseBtn");
       el.gpsHelpOverlay = document.getElementById("gpsHelpOverlay");
       el.gpsHelpCloseBtn = document.getElementById("gpsHelpCloseBtn");
@@ -888,374 +1433,15 @@
       el.agentIssueImageTrack = document.getElementById("agentIssueImageTrack");
       el.agentIssueImageDots = document.getElementById("agentIssueImageDots");
 
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>{
-          btn.addEventListener("click",()=>{
-            if(replayUiActive) return;
-            showReplayDataPicker();
-          });
-        });
-      }
-      replayFileLoader = async (fileOrFiles)=>{
-        const files = Array.from(
-          fileOrFiles && typeof fileOrFiles.length === "number" &&
-          typeof fileOrFiles !== "string" && !fileOrFiles.name
-            ? fileOrFiles
-            : (fileOrFiles ? [fileOrFiles] : [])
-        ).filter(Boolean);
-        if(!files.length) return;
-        if(files.length > 2){
-          showToast("비행 기록은 2개까지만 고를 수 있습니다", "notice", {key:"replay-file-limit"});
-          return;
-        }
-        setReplayFileSelectionMode(files.length === 2 ? "dual" : "single", {
-          preserveSelection:true
-        });
-        cancelReplaySeekProcessing();
-        
-        if(el.replayFileBtn) el.replayFileBtn.classList.remove("is-dragover");
-        try{
-          const parsedEntries = await Promise.all(files.map(async(file)=>{
-            const parsed = await parseReplayFileAuto(file);
-            const mode = inferReplayDataMode(parsed.samples) || "flight";
-            if(mode === "flight") applyPressureRobustAltitudeToReplayFrames(parsed.samples);
-            return Object.assign({file, dataMode:mode}, parsed);
-          }));
-          const selection = buildSynchronizedReplaySelection(parsedEntries);
-          const samples = selection.samples;
-          const replayDataMode = inferReplayDataMode(samples) || "flight";
-          pauseReplayPlayback({silent:true});
-          setActiveDataSource(DATA_SOURCE_LIVE);
-          replayState.samples = samples;
-          replayState.fileName = files.map((file)=>file.name).join(" + ");
-          replayState.sourceFiles = files.map((file)=>({
-            name:file.name,
-            size:Number(file.size) || 0,
-            type:String(file.type || "")
-          }));
-          replayState.parserLabel = selection.parserLabel;
-          replayState.dataMode = replayDataMode;
-          replayState.synchronizedStages = selection.synchronized;
-          replayState.syncId = selection.syncId || 0;
-          const selectionKey = files.map((file)=>
-            [file.name, Number(file.size) || 0, Number(file.lastModified) || 0].join(":")
-          ).join("|");
-          replayRecentFileSelections = replayRecentFileSelections.filter(
-            (item)=>item && item.key !== selectionKey
-          );
-          replayRecentFileSelections.unshift({
-            key:selectionKey,
-            files:files.slice(),
-            synchronized:selection.synchronized,
-            selectedAt:Date.now()
-          });
-          replayRecentFileSelections = replayRecentFileSelections.slice(0, 8);
-          renderReplayDataSummary();
-          replayState.index = 0;
-          replayState.lastIndex = -1;
-          prepareReplayLinkQualityData(samples);
-          renderReplayPickerLibrary();
-          
-          showToast(
-            (selection.synchronized
-              ? "1단과 2단 비행 기록을 불러왔습니다\n시간을 맞춰 두었습니다. 이제 재생할 수 있습니다."
-              : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다."),
-            "success",
-            {key:"replay-load"}
-          );
-        }catch(err){
-          const reason = (err && err.message) ? err.message : String(err || "unknown");
-          replayState.samples = [];
-          replayState.fileName = "";
-          replayState.sourceFiles = [];
-          replayState.parserLabel = "";
-          replayState.dataMode = null;
-          replayState.synchronizedStages = false;
-          replayState.syncId = 0;
-          replayState.index = 0;
-          replayState.lastIndex = -1;
-          prepareReplayLinkQualityData([]);
-          renderReplayDataSummary();
-          renderReplayAlarmEvents();
-          updateReplayModeUi();
-          updateExportButtonState();
-          
-          notifyAlarm("REPLAY_FORMAT", {reason:noticeReason(reason)});
-        }finally{
-          if(el.replayFileInput) el.replayFileInput.value = "";
-        }
-      };
-      const loadReplayFile = (files)=>replayFileLoader(files);
-      if(el.replayDataPickerClose){
-        el.replayDataPickerClose.addEventListener("click",()=>setReplayDataPickerVisible(false));
-      }
-      if(el.replayDataPickerOverlay){
-        el.replayDataPickerOverlay.addEventListener("click",(event)=>{
-          if(event.target === el.replayDataPickerOverlay) setReplayDataPickerVisible(false);
-        });
-      }
-      const clearReplaySelectionForModeChange = ()=>{
-        if(!Array.isArray(replayState.samples) || !replayState.samples.length) return;
-        pauseReplayPlayback({silent:true});
-        replayState.samples = [];
-        replayState.fileName = "";
-        replayState.sourceFiles = [];
-        replayState.parserLabel = "";
-        replayState.dataMode = null;
-        replayState.synchronizedStages = false;
-        replayState.syncId = 0;
-        replayState.index = 0;
-        replayState.lastIndex = -1;
-        prepareReplayLinkQualityData([]);
-        renderReplayDataSummary();
-        
-      };
-      const setReplayFileSelectionMode = (mode, options)=>{
-        const nextMode = mode === "dual" ? "dual" : "single";
-        const changed = replayFileSelectionMode !== nextMode;
-        replayFileSelectionMode = nextMode;
-        const dual = replayFileSelectionMode === "dual";
-        if(el.replayFileInput) el.replayFileInput.multiple = dual;
-        if(el.replayDualStageToggle){
-          el.replayDualStageToggle.classList.toggle("is-on", dual);
-          el.replayDualStageToggle.setAttribute("aria-checked", dual ? "true" : "false");
-        }
-        if(el.replayBrowseFileHint){
-          el.replayBrowseFileHint.textContent = dual
-            ? "1단·2단 비행 데이터 2개 선택 · 자동 동기화"
-            : "BIN, CSV, XLSX · 단일 비행 기록";
-        }
-        if(changed && !(options && options.preserveSelection)){
-          clearReplaySelectionForModeChange();
-        }
-      };
-      const openReplayFileSelection = ()=>{
-        if(!el.replayFileInput) return;
-        el.replayFileInput.multiple = replayFileSelectionMode === "dual";
-        el.replayFileInput.value = "";
-        el.replayFileInput.click();
-      };
-      const validateReplayFileSelection = (files, mode)=>{
-        const selected = Array.isArray(files) ? files : [];
-        if(mode === "dual" && selected.length !== 2){
-          showToast(
-            "비행 기록이 하나 더 필요합니다\n1단 기록과 2단 기록을 함께 고르세요.",
-            "notice",
-            {key:"replay-dual-file-count"}
-          );
-          return false;
-        }
-        if(mode === "single" && selected.length !== 1){
-          showToast("비행 기록을 1개만 고르세요", "notice", {key:"replay-single-file-count"});
-          return false;
-        }
-        return true;
-      };
-      if(el.replayBrowseFileBtn && el.replayFileInput){
-        el.replayBrowseFileBtn.addEventListener("click",()=>openReplayFileSelection());
-      }
-      if(el.replayDualStageToggle){
-        el.replayDualStageToggle.addEventListener("click",()=>{
-          setReplayFileSelectionMode(replayFileSelectionMode === "dual" ? "single" : "dual");
-        });
-      }
-      if(el.replayProceedBtn){
-        el.replayProceedBtn.addEventListener("click",()=>proceedWithSelectedReplay());
-      }
-      if(el.replayRecentFlightTab){
-        el.replayRecentFlightTab.addEventListener("click",()=>setReplayPickerTab("flight"));
-      }
-      if(el.replayRecentSelectedTab){
-        el.replayRecentSelectedTab.addEventListener("click",()=>setReplayPickerTab("selected"));
-      }
-      if(el.replayFileBtn && el.replayFileInput){
-        el.replayFileBtn.addEventListener("click",()=>showReplayDataPicker());
-      }
-      const bindReplayFileDropTarget = (target, mode)=>{
-        if(!target) return;
-        const hasDraggedFiles = (ev)=>{
-          const transfer = ev && ev.dataTransfer;
-          if(!transfer) return false;
-          if(transfer.files && transfer.files.length) return true;
-          return Array.from(transfer.types || []).indexOf("Files") >= 0;
-        };
-        const clearDragState = ()=>{
-          target.classList.remove("is-dragover");
-        };
-        target.addEventListener("dragenter",(ev)=>{
-          if(!hasDraggedFiles(ev)) return;
-          ev.preventDefault();
-          target.classList.add("is-dragover");
-        });
-        target.addEventListener("dragover",(ev)=>{
-          if(!hasDraggedFiles(ev)) return;
-          ev.preventDefault();
-          if(ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-          target.classList.add("is-dragover");
-        });
-        target.addEventListener("dragleave",(ev)=>{
-          const nextTarget = ev.relatedTarget;
-          if(nextTarget && target.contains(nextTarget)) return;
-          clearDragState();
-        });
-        target.addEventListener("drop",(ev)=>{
-          if(!hasDraggedFiles(ev)) return;
-          ev.preventDefault();
-          ev.stopPropagation();
-          clearDragState();
-          const files = ev.dataTransfer && ev.dataTransfer.files
-            ? Array.from(ev.dataTransfer.files)
-            : [];
-          const selectionMode = mode === "current"
-            ? replayFileSelectionMode
-            : (mode === "dual" ? "dual" : (mode === "single" ? "single" : "auto"));
-          if(files.length &&
-             (selectionMode === "auto" || validateReplayFileSelection(files, selectionMode))){
-            loadReplayFile(files);
-          }
-        });
-      };
-      bindReplayFileDropTarget(el.replayFileBtn, "auto");
-      bindReplayFileDropTarget(el.replayBrowseFileBtn, "current");
-      if(el.replayFileInput){
-        el.replayFileInput.addEventListener("change", async ()=>{
-          const files = el.replayFileInput.files
-            ? Array.from(el.replayFileInput.files)
-            : [];
-          if(!files.length) return;
-          if(!validateReplayFileSelection(files, replayFileSelectionMode)) return;
-          await loadReplayFile(files);
-        });
-      }
-      if(el.replayStartBtn){
-        el.replayStartBtn.addEventListener("click",()=>{
-          if(replayState.playing) pauseReplayPlayback();
-          else startReplayPlayback();
-        });
-      }
-      if(el.replayRestartBtn){
-        el.replayRestartBtn.addEventListener("click",()=>{
-          if(!replayState.samples.length){
-            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
-            return;
-          }
-          seekReplayToIndex(0, false);
-          
-        });
-      }
-      if(el.replayEndBtn){
-        el.replayEndBtn.addEventListener("click",()=>{
-          if(!replayState.samples.length){
-            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
-            return;
-          }
-          const last = Math.max(0, replayState.samples.length - 1);
-          seekReplayToIndex(last, false);
-          
-        });
-      }
-      if(el.replayQuickBtn){
-        el.replayQuickBtn.addEventListener("click",()=>seekReplayToQuickStart());
-      }
-      if(el.replayAlarmToggleBtn){
-        el.replayAlarmToggleBtn.addEventListener("click",()=>{
-          setReplayAlarmEventsOpen(!replayAlarmEventsOpen);
-        });
-      }
-      if(el.replayAlarmEventsList){
-        el.replayAlarmEventsList.addEventListener("click",(ev)=>{
-          const row = ev.target && ev.target.closest
-            ? ev.target.closest(".replay-event-item")
-            : null;
-          if(!row) return;
-          const targetIndex = Number(row.getAttribute("data-replay-alarm-index"));
-          if(!isFinite(targetIndex) || targetIndex < 0 || !replayState.samples.length) return;
-          const resume = replayState.playing;
-          seekReplayToIndex(targetIndex, resume);
-          
-        });
-      }
-      if(el.replayConvertBtn){
-        el.replayConvertBtn.addEventListener("click",()=>{
-          if(!replayState.samples.length){
-            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
-            return;
-          }
-          if(el.exportCsvBtn) el.exportCsvBtn.click();
-        });
-      }
-      if(el.replayDocxBtn){
-        el.replayDocxBtn.addEventListener("click",()=>{
-          if(!replayState.samples.length){
-            showToast("먼저 비행 기록을 고르세요\n.xlsx, .csv, .bin 파일을 열 수 있습니다.", "notice", {key:"replay-no-file"});
-            return;
-          }
-          if(el.exportCsvBtn){
-            el.exportCsvBtn.dataset.reportFormat = "docx";
-            el.exportCsvBtn.click();
-          }
-        });
-      }
+      bindReplayFileAndPlaybackControls();
       if(el.exportDocxBtn){
         el.exportDocxBtn.addEventListener("click",()=>{
-          if(!el.exportCsvBtn) return;
-          el.exportCsvBtn.dataset.reportFormat = "docx";
-          el.exportCsvBtn.click();
+          if(!el.exportXlsxBtn) return;
+          el.exportXlsxBtn.dataset.reportFormat = "docx";
+          el.exportXlsxBtn.click();
         });
       }
-      if(el.replaySeekRange){
-        const finishSeekInteraction = (force)=>{
-          if(!replaySeekInteracting && !force) return;
-          replaySeekInteracting = false;
-          const resume = replayState.playing;
-          seekReplayToIndex(Number(el.replaySeekRange.value), resume);
-        };
-        el.replaySeekRange.addEventListener("pointerdown",()=>{
-          replaySeekInteracting = true;
-        });
-        el.replaySeekRange.addEventListener("mousedown",()=>{
-          replaySeekInteracting = true;
-        });
-        el.replaySeekRange.addEventListener("touchstart",()=>{
-          replaySeekInteracting = true;
-        }, {passive:true});
-        el.replaySeekRange.addEventListener("pointerup", ()=>finishSeekInteraction(false));
-        el.replaySeekRange.addEventListener("pointercancel", ()=>finishSeekInteraction(false));
-        el.replaySeekRange.addEventListener("mouseup", ()=>finishSeekInteraction(false));
-        el.replaySeekRange.addEventListener("touchend", ()=>finishSeekInteraction(false));
-        el.replaySeekRange.addEventListener("touchcancel", ()=>finishSeekInteraction(false));
-        el.replaySeekRange.addEventListener("blur", ()=>finishSeekInteraction(false));
-        el.replaySeekRange.addEventListener("input",()=>{
-          updateReplaySeekUi(Number(el.replaySeekRange.value));
-        });
-        el.replaySeekRange.addEventListener("change",()=>{
-          finishSeekInteraction(true);
-        });
-        el.replaySeekRange.addEventListener("click",()=>{
-          finishSeekInteraction(true);
-        });
-      }
-      if(el.replaySpeedBtns && el.replaySpeedBtns.length){
-        el.replaySpeedBtns.forEach(btn=>{
-          btn.addEventListener("click",()=>{
-            const speed = Number(btn.getAttribute("data-replay-speed"));
-            if(!isFinite(speed) || speed <= 0) return;
-            replayState.speed = speed;
-            updateReplaySpeedUi();
-            if(replayState.playing){
-              clearReplayTimer();
-              if(replayState.lastIndex >= 0 && replayState.index < replayState.samples.length){
-                scheduleReplayTick(
-                  replayPlaybackDelayBetween(replayState.lastIndex, replayState.index),
-                  {rebase:true}
-                );
-              }else{
-                scheduleReplayTick(0, {rebase:true});
-              }
-            }
-          });
-        });
-      }
+      bindReplaySeekAndSpeedControls();
       updateReplayModeUi();
 
       fetchSpiFlashStatus({force:true});
@@ -1433,7 +1619,7 @@
             "info",
             {key:"camera-enabled-toggle"}
           );
-          if(document.body.classList.contains("camera-view-active") &&
+          if(document.body.classList.contains("flight-dashboard-view-active") &&
              !document.body.classList.contains("camera-gyro-plus-layout")) await startWebcam();
         });
       }
@@ -2005,51 +2191,7 @@
           return;
         }
       });
-      if(el.connectMethodUsbBtn){
-        el.connectMethodUsbBtn.addEventListener("click", ()=>{
-          startConnectMethod("serial");
-        });
-      }
-      if(el.connectMethodWifiBtn){
-        el.connectMethodWifiBtn.addEventListener("click", ()=>{
-          startConnectMethod("wifi");
-        });
-      }
-      
-      if(el.connectMethodCancelBtn){
-        el.connectMethodCancelBtn.addEventListener("click", ()=>{
-          hideConnectMethodModal();
-        });
-      }
-      if(el.connectMethodOverlay){
-        el.connectMethodOverlay.addEventListener("click",(ev)=>{
-          if(ev.target === el.connectMethodOverlay){
-            hideConnectMethodModal();
-          }
-        });
-      }
-      if(el.serialConnectNextBtn){
-        el.serialConnectNextBtn.addEventListener("click", async ()=>{
-          if(serialConnectStage === "success"){
-            closeSerialConnectWizard();
-            return;
-          }
-          await startSerialConnectFromWizard();
-        });
-      }
-      
-      if(el.serialConnectCloseBtn){
-        el.serialConnectCloseBtn.addEventListener("click", ()=>{
-          closeSerialConnectWizard();
-        });
-      }
-      if(el.serialConnectOverlay){
-        el.serialConnectOverlay.addEventListener("click",(ev)=>{
-          if(ev.target === el.serialConnectOverlay){
-            closeSerialConnectWizard();
-          }
-        });
-      }
+      bindBoardConnectionDialogs();
       if(el.gpsHelpCloseBtn){
         el.gpsHelpCloseBtn.addEventListener("click", ()=>{
           hideGpsHelpModal();
@@ -2176,7 +2318,7 @@
             setLauncherPanelVisible(false);
             setMissionPanelVisible(false);
             setInspectionPanelVisible(false);
-            if(replayUiActive){
+            if(isReplayScreenActive){
               toggleReplayToolsPanel();
               return;
             }
@@ -2202,7 +2344,7 @@
             hideTabletControlsPanel();
             return;
           }
-          if(replayUiActive){
+          if(isReplayScreenActive){
             exitReplayMode();
             return;
           }
@@ -2234,107 +2376,19 @@
       if(el.controlsOverlayClose){
         el.controlsOverlayClose.addEventListener("click", hideControlsModal);
       }
-      if(el.replayCloseBtn){
-        el.replayCloseBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          if(isMobileLayout()){
-            hideControlsModal();
-          }else if(isTabletControlsLayout()){
-            hideTabletControlsPanel();
-          }else{
-            setDesktopControlDrawerOpen(false);
-          }
-        });
-      }
-      if(el.replayDockMinimizeBtn){
-        el.replayDockMinimizeBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          setReplayDockHidden(true);
-        });
-      }
-      if(el.replayDockRestoreBtn){
-        el.replayDockRestoreBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          setReplayDockHidden(false);
-        });
-      }
-      if(el.replayToolsCloseBtn){
-        el.replayToolsCloseBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          setReplayToolsPanelOpen(false);
-        });
-      }
-      if(el.replayLinkStatusBtn){
-        el.replayLinkStatusBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          setReplayLinkStatusVisible(true);
-        });
-      }
-      if(el.replayLinkStatusCloseBtn){
-        el.replayLinkStatusCloseBtn.addEventListener("click",()=>{
-          setReplayLinkStatusVisible(false);
-        });
-      }
-      if(el.replayLinkStatusOverlay){
-        el.replayLinkStatusOverlay.addEventListener("click",(ev)=>{
-          if(ev.target === el.replayLinkStatusOverlay) setReplayLinkStatusVisible(false);
-        });
-      }
-      if(el.replayHudLiveBtn){
-        el.replayHudLiveBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          setReplayHudLiveVisible(true);
-        });
-      }
-      if(el.replayHudLiveCloseBtn){
-        el.replayHudLiveCloseBtn.addEventListener("click",()=>{
-          setReplayHudLiveVisible(false);
-        });
-      }
-      if(el.replayHudLiveOverlay){
-        el.replayHudLiveOverlay.addEventListener("click",(ev)=>{
-          if(ev.target === el.replayHudLiveOverlay) setReplayHudLiveVisible(false);
-        });
-      }
-      [el.replayHudLiveCopyBtn, el.replayHudLiveCopyActionBtn].forEach((button)=>{
-        if(button) button.addEventListener("click",()=>{ copyReplayHudLiveUrl(); });
-      });
-      if(el.replayHudLivePreviewBtn){
-        el.replayHudLivePreviewBtn.addEventListener("click",()=>{
-          window.open(buildReplayHudLiveUrl(), "_blank", "noopener,noreferrer");
-        });
-      }
-      if(el.replayLinkChartTabs && el.replayLinkChartTabs.length){
-        el.replayLinkChartTabs.forEach((tab)=>{
-          tab.addEventListener("click",()=>{
-            setReplayLinkChartMetric(tab.dataset.replayLinkMetric);
-          });
-        });
-      }
-      if(el.replayLinkQualityChart && typeof ResizeObserver === "function"){
-        replayLinkChartResizeObserver = new ResizeObserver(()=>{
-          scheduleReplayLinkStatusRender();
-        });
-        replayLinkChartResizeObserver.observe(el.replayLinkQualityChart);
-      }
+      bindReplayPanels();
       if(el.controlsOverlay){
         el.controlsOverlay.addEventListener("click",(ev)=>{ if(ev.target === el.controlsOverlay) hideControlsModal(); });
       }
 
       document.addEventListener("pointerdown",(ev)=>{
-        if(replayUiActive && isReplayToolsPanelOpen()){
+        if(isReplayScreenActive && isReplayToolsPanelOpen()){
           if(el.replayToolsPanel && el.replayToolsPanel.contains(ev.target)) return;
           setReplayToolsPanelOpen(false);
           return;
         }
         if(isDesktopControlDrawerOpen()){
-          if(replayUiActive) return;
+          if(isReplayScreenActive) return;
           if(el.controlsCard && el.controlsCard.contains(ev.target)) return;
           setDesktopControlDrawerOpen(false);
         }
@@ -2554,1033 +2608,11 @@
         });
       }
 
-      if(el.exportCsvBtn){
-        el.exportCsvBtn.addEventListener("click",()=>{
-          const requestedReportFormat = el.exportCsvBtn.dataset.reportFormat === "docx" ? "docx" : "xlsx";
-          delete el.exportCsvBtn.dataset.reportFormat;
-          const now = new Date();
-          const pad = (n)=>String(n).padStart(2,"0");
-          const fileDateSuffix = (date)=>
-            date.getFullYear().toString()+
-            pad(date.getMonth()+1)+pad(date.getDate())+"_"+pad(date.getHours())+pad(date.getMinutes())+pad(date.getSeconds());
-          const safeName = (s)=>String(s || "UNKNOWN").trim().replace(/\s+/g,"_").replace(/[^a-zA-Z0-9._-]/g,"");
-          const usingReplayExport = !!(replayUiActive && replayState && Array.isArray(replayState.samples) && replayState.samples.length > 0);
-          const sourceExportRows = usingReplayExport ? buildReplayExportRows() : (Array.isArray(logData) ? logData.slice() : []);
-          if(!sourceExportRows.length){
-            showToast("저장할 데이터가 없습니다\n보드를 연결하거나 비행 기록을 먼저 불러오세요.", "warn");
-            return;
-          }
-          const replayExportMode = usingReplayExport
-            ? (replayState.dataMode || inferReplayDataMode(replayState.samples))
-            : null;
-          const hasRecordedFlightPhase = sourceExportRows.some(row=>flightPhaseCodeFromExportRow(row) >= 1);
-          const flightExportMode = isFlightModeUi() || replayExportMode === "flight" || hasRecordedFlightPhase;
-          const motorLabel = safeName(selectedMotorName || (el.missionName && el.missionName.value) || "NO_MOTOR");
-          const testLabel = safeName((el.missionTestCount && el.missionTestCount.value) || "NA");
-          const exportDigits = getStorageExportDigits();
-          const exportMetric = (value)=>{
-            const rounded = roundFixedNumber(value, exportDigits);
-            return rounded == null ? "" : rounded;
-          };
-          const exportMetricText = (value)=>{
-            const rounded = roundFixedNumber(value, exportDigits);
-            return rounded == null ? "-" : rounded;
-          };
-          const flightRecordWindow = flightExportMode ? selectFlightRecordWindow(sourceExportRows) : null;
-          const exportRows = flightExportMode ? flightRecordWindow.rows : sourceExportRows;
-          if(flightExportMode && !exportRows.length){
-            showToast("보고서를 만들 수 없습니다\n데이터에서 비행이 시작된 시점을 찾지 못했습니다.", "warn", {key:"flight-export-window"});
-            return;
-          }
-          if(flightExportMode && !flightRecordWindow.landed){
-            showToast("착지 기록이 없습니다\n마지막으로 받은 데이터까지 보고서에 넣습니다.", "notice", {key:"flight-export-incomplete"});
-          }
-          const exportStartMs = Date.parse(exportRows[0].time);
-          const exportEndMs = Date.parse(exportRows[exportRows.length - 1].time);
-          const detectedLaunchTimeMs = flightExportMode &&
-            flightRecordWindow.launchTimeMs != null &&
-            isFinite(Number(flightRecordWindow.launchTimeMs))
-            ? Number(flightRecordWindow.launchTimeMs)
-            : exportStartMs;
-          const hasRecordedCalendarTime = isFinite(exportStartMs);
-          const reportReferenceDate = flightExportMode && hasRecordedCalendarTime
-            ? new Date(detectedLaunchTimeMs)
-            : now;
-          const fnameSuffix = flightExportMode && !hasRecordedCalendarTime
-            ? "NO_DATE"
-            : fileDateSuffix(reportReferenceDate);
-          const filenamePrefix = flightExportMode ? "ALTIS_FLASH_FLIGHT_" : "ALTIS_FLASH_DAQ_";
-          const filenameSubject = flightExportMode ? "AVIONICS" : motorLabel;
-          const filenameBase = filenamePrefix + filenameSubject + "_T" + testLabel + "_" + fnameSuffix + "_data";
-          const filenameXlsx = filenameBase + ".xlsx";
-          const filenameDocx = filenameBase + ".docx";
-          const filenameEng = filenameBase + ".eng";
-          const filenameZip = filenameBase + ".zip";
-
-          const hasIgnitionWindowLive =
-            ignitionAnalysis &&
-            ignitionAnalysis.windowStartMs!=null &&
-            ignitionAnalysis.windowEndMs!=null &&
-            ignitionAnalysis.thresholdMs!=null &&
-            ignitionAnalysis.lastAboveMs!=null;
-          const hasIgnitionWindow = hasIgnitionWindowLive || usingReplayExport;
-
-          const windowStartMs = hasIgnitionWindowLive
-            ? ignitionAnalysis.windowStartMs
-            : (isFinite(exportStartMs) ? exportStartMs : null);
-          const windowEndMs = hasIgnitionWindowLive
-            ? ignitionAnalysis.windowEndMs
-            : (isFinite(exportEndMs) ? exportEndMs : null);
-          const windowStartElapsedMs = (hasIgnitionWindowLive && isFinite(Number(firstSampleMs)))
-            ? Math.max(0, Number(windowStartMs) - Number(firstSampleMs))
-            : null;
-          const windowEndElapsedMs = (hasIgnitionWindowLive && isFinite(Number(firstSampleMs)))
-            ? Math.max(0, Number(windowEndMs) - Number(firstSampleMs))
-            : null;
-          const rowInIgnitionWindow = (row, parsedMs)=>{
-            if(!hasIgnitionWindow) return false;
-            if(hasIgnitionWindowLive){
-              const elapsed = Number(row && row.elapsed);
-              if(
-                isFinite(elapsed) &&
-                windowStartElapsedMs != null &&
-                windowEndElapsedMs != null &&
-                isFinite(windowStartElapsedMs) &&
-                isFinite(windowEndElapsedMs)
-              ){
-                return elapsed >= windowStartElapsedMs && elapsed <= windowEndElapsedMs;
-              }
-            }
-            return isFinite(parsedMs) && parsedMs>=windowStartMs && parsedMs<=windowEndMs;
-          };
-
-          const delayRounded = roundFixedNumber(ignitionAnalysis.delaySec, exportDigits);
-          const durRounded = roundFixedNumber(ignitionAnalysis.durationSec, exportDigits);
-
-          const missionMotor = (selectedMotorName || (el.missionName && el.missionName.value) || "").trim();
-          const missionDiameterMm = parseFloat(el.missionMotorDia && el.missionMotorDia.value);
-          const missionLengthMm = parseFloat(el.missionMotorLen && el.missionMotorLen.value);
-          const missionDelaySec = parseFloat(el.missionIgnDelay && el.missionIgnDelay.value);
-          const missionGrainMassG = parseFloat(el.missionGrainMass && el.missionGrainMass.value);
-          const missionTotalMassG = parseFloat(el.missionTotalMass && el.missionTotalMass.value);
-          const missionVendor = (el.missionVendor && el.missionVendor.value) ? el.missionVendor.value.trim() : "";
-          const calcNiceUnit = (min, max, targetTicks)=>{
-            if(!isFinite(min) || !isFinite(max)) return null;
-            const range = max - min;
-            if(!(range > 0)) return null;
-            const rough = range / targetTicks;
-            const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
-            const n = rough / pow10;
-            let step;
-            if(n <= 1) step = 1;
-            else if(n <= 2) step = 2;
-            else if(n <= 5) step = 5;
-            else step = 10;
-            return step * pow10;
-          };
-          const axisMinMax = (min, max, step)=>{
-            if(!isFinite(min) || !isFinite(max) || !isFinite(step) || !(step > 0)) return {min:null, max:null};
-            const low = (min >= 0) ? 0 : Math.floor(min / step) * step;
-            const high = Math.ceil(max / step) * step;
-            return {min:low, max:high};
-          };
-
-          let thrustMin = Infinity;
-          let thrustMax = -Infinity;
-          let thrustSum = 0;
-          let thrustCount = 0;
-          let thrustNMin = Infinity;
-          let thrustNMax = -Infinity;
-          let thrustNSum = 0;
-          let thrustNCount = 0;
-          let pressureMin = Infinity;
-          let pressureMax = -Infinity;
-          let pressureSum = 0;
-          let pressureCount = 0;
-          let baseElapsedSec = null;
-          let xMaxSec = null;
-          let xDeltaSum = 0;
-          let xDeltaCount = 0;
-          let lastXVal = null;
-
-          const KGF_TO_N = 9.80665;
-          const t0ms = Date.parse(exportRows[0].time);
-          const rowRelSeconds = (row, parsedMs)=>{
-            if(row && row.elapsed != null && isFinite(Number(row.elapsed))){
-              return Number(row.elapsed) / 1000;
-            }
-            if(t0ms!=null && isFinite(parsedMs)) return (parsedMs - t0ms) / 1000;
-            return "";
-          };
-          const rowFiniteOrNaN = (value)=>{
-            if(value == null) return NaN;
-            const n = Number(value);
-            return isFinite(n) ? n : NaN;
-          };
-          const engRows = [];
-          let engBaseSec = null;
-          let engBaseMs = null;
-
-          const summaryRows = [
-            [t("hdrTimeIso"), t("hdrMessage"), t("hdrIgnWindow"), t("hdrIgnDelay"), t("hdrBurn"), t("hdrThreshold"), t("hdrAvgThrust"), t("hdrMaxThrust"), t("hdrAvgThrustN"), t("hdrMaxThrustN"), t("hdrAvgPressure"), t("hdrMaxPressure")],
-            [
-              now.toISOString(),
-              hasIgnitionWindow ? t("ignWindowDetected") : t("ignWindowNone"),
-              hasIgnitionWindow ? 1 : 0,
-              delayRounded != null ? delayRounded : "",
-              durRounded != null ? durRounded : "",
-              exportMetric(IGN_PRESSURE_BURN_THRESHOLD_MPA),
-              "",
-              "",
-              "",
-              "",
-              "",
-              ""
-            ],
-            [],
-            [t("hdrElapsedMs"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"]
-          ];
-
-          const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")]];
-          for(const e of eventLog){
-            eventRows.push([e.time || "", e.tag || "", e.message || ""]);
-          }
-
-          const rawRows = [[
-            t("hdrTimeIso"), "ORIGIN", t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"),
-            t("hdrGpsLat"), t("hdrGpsLon"), t("hdrGpsAlt"),
-            t("hdrAltitudeM"), t("hdrSpeedMps"),
-            t("hdrAccelX"), t("hdrAccelY"), t("hdrAccelZ"),
-            t("hdrGyroX"), t("hdrGyroY"), t("hdrGyroZ"),
-            t("hdrLoopMs"), t("hdrElapsedMs"), t("hdrHxHz"), t("hdrCpuUs"), t("hdrSwitch"), t("hdrIgnOk"), t("hdrRelay"),
-            t("hdrIgs"), t("hdrState"), t("hdrTdMs"), t("hdrRelTime"), t("hdrIgnWindowFlag")
-          ]];
-
-          if(flightExportMode){
-            let altMin = Infinity;
-            let altMax = -Infinity;
-            let speedMin = Infinity;
-            let speedMax = -Infinity;
-            let ascentAccelMin = Infinity;
-            let ascentAccelMax = -Infinity;
-            let gyroMin = Infinity;
-            let gyroMax = -Infinity;
-            let maxAltitude = null;
-            let maxSpeed = null;
-            let xMaxSec = null;
-            let xDeltaSum = 0;
-            let xDeltaCount = 0;
-            let lastXVal = null;
-            const flightRows = [[
-              t("hdrElapsedMs"), t("hdrFlightPhase"), t("hdrAltitudeM"), "FLIGHT_ACCEL_G", "SPEED_MPS",
-              "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis",
-              "GYRO_X_DPS", "GYRO_Y_DPS", "GYRO_Z_DPS"
-            ]];
-            const flightEventRows = buildStoredFlightEventRows(sourceExportRows, flightRecordWindow);
-            const flightRawRows = [[
-              t("hdrTimeIso"), "ORIGIN", "BARO_PRESSURE_MPA",
-              t("hdrGpsLat"), t("hdrGpsLon"), t("hdrGpsAlt"),
-              "BARO_ALTITUDE_RAW_M", "ALTITUDE_CORRECTED_M",
-              "SPEED_MPS", "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS",
-              t("hdrAccelX"), t("hdrAccelY"), t("hdrAccelZ"),
-              t("hdrGyroX"), t("hdrGyroY"), t("hdrGyroZ"),
-              t("hdrLoopMs"), t("hdrElapsedMs"), t("hdrCpuUs"),
-              "ARM_PHYSICAL", "ARM_EFFECTIVE", t("hdrIgnOk"), t("hdrRelay"),
-              t("hdrState"), t("hdrTdMs"), "FLIGHT_PHASE", "DEPLOYMENT_STATE", "DEPLOYMENT_FLAGS",
-              "FLIGHT_ACCEL_RAW_G", "COAST_ACCEL_FILTERED_G",
-              "FAST_VERTICAL_SPEED_MPS", "DISPLAY_VERTICAL_SPEED_MPS",
-              "RECENT_APOGEE_M", "COAST_HOLD_MS", "DESCENT_HOLD_MS",
-              "TRANSITION_REASON", "TRANSITION_AT_MS", "BACKUP_EXECUTED"
-            ]];
-
-            let reportGpsAltBase = null;
-            const reportTimeMsValues = exportRows.map((row, index)=>{
-              if(row && row.elapsed != null && isFinite(Number(row.elapsed))){
-                return Number(row.elapsed);
-              }
-              const parsedMs = Date.parse(row && row.time);
-              return isFinite(parsedMs) ? parsedMs : (index * 10);
-            });
-            const reportRawAltitudeMValues = exportRows.map((row)=>{
-              const directAltitudeM = rowFiniteOrNaN(row && row.alt_m);
-              if(isFinite(directAltitudeM)) return directAltitudeM;
-              const gpsAltitudeM = rowFiniteOrNaN(row && row.gps_alt);
-              if(!isFinite(gpsAltitudeM)) return NaN;
-              if(reportGpsAltBase == null) reportGpsAltBase = gpsAltitudeM;
-              return gpsAltitudeM - reportGpsAltBase;
-            });
-            const reportAltitudeMValues = buildPressureRobustAltitudeSeries(
-              reportTimeMsValues,
-              reportRawAltitudeMValues
-            );
-            const reportAltitudeRateMps = deriveAltitudeSpeedSeries(
-              reportTimeMsValues,
-              reportAltitudeMValues,
-              2400
-            );
-            const reportAltitudeSpeedMps = reportAltitudeRateMps.map((rateMps)=>{
-              const rate = Number(rateMps);
-              return isFinite(rate) ? rate : NaN;
-            });
-            const reportFastAltitudeSpeedMps = deriveAltitudeSpeedSeries(
-              reportTimeMsValues,
-              reportAltitudeMValues,
-              600
-            ).map((rateMps)=>{
-              const rate = Number(rateMps);
-              return isFinite(rate) ? rate : NaN;
-            });
-            let reportApogeeIndex = -1;
-            let reportApogeeAltitudeM = -Infinity;
-            reportAltitudeMValues.forEach((altitudeM, index)=>{
-              const altitude = Number(altitudeM);
-              if(isFinite(altitude) && altitude > reportApogeeAltitudeM){
-                reportApogeeAltitudeM = altitude;
-                reportApogeeIndex = index;
-              }
-            });
-            let reportDescentSpeedMps = reportAltitudeSpeedMps.map((speedMps, index)=>{
-              const speed = Number(speedMps);
-              if(!isFinite(speed) || speed >= 0) return NaN;
-              const phaseCode = flightPhaseCodeFromExportRow(exportRows[index]);
-              const phaseConfirmsDescent = phaseCode === 3;
-              const phaseUnavailable = phaseCode < 0;
-              const afterApogee = reportApogeeIndex >= 0 && index >= reportApogeeIndex;
-              return (phaseConfirmsDescent || (phaseUnavailable && afterApogee)) ? Math.abs(speed) : NaN;
-            });
-            let terminalSpeedMps = reportDescentSpeedMps.reduce((maxValue, speedMps)=>{
-              const speed = Number(speedMps);
-              return isFinite(speed) ? Math.max(maxValue, speed) : maxValue;
-            }, 0);
-            if(!(terminalSpeedMps > 0)){
-              reportDescentSpeedMps = reportAltitudeSpeedMps.map((speedMps, index)=>{
-                const speed = Number(speedMps);
-                const afterApogee = reportApogeeIndex >= 0 && index >= reportApogeeIndex;
-                return isFinite(speed) && speed < 0 && afterApogee ? Math.abs(speed) : NaN;
-              });
-              terminalSpeedMps = reportAltitudeSpeedMps.reduce((maxValue, speedMps, index)=>{
-                const speed = Number(speedMps);
-                const afterApogee = reportApogeeIndex >= 0 && index >= reportApogeeIndex;
-                return isFinite(speed) && speed < 0 && afterApogee
-                  ? Math.max(maxValue, Math.abs(speed))
-                  : maxValue;
-              }, 0);
-            }
-            const reportTerminalSpeedMps = reportDescentSpeedMps.map((speedMps)=>
-              isFinite(Number(speedMps)) && terminalSpeedMps > 0 ? terminalSpeedMps : NaN
-            );
-            const launchElapsedSec = flightRecordWindow.launchElapsedMs != null &&
-              isFinite(Number(flightRecordWindow.launchElapsedMs))
-              ? (Number(flightRecordWindow.launchElapsedMs) / 1000)
-              : null;
-            const firstExportElapsedSec = exportRows[0] && isFinite(Number(exportRows[0].elapsed))
-              ? (Number(exportRows[0].elapsed) / 1000)
-              : null;
-            const launchTimeIso = hasRecordedCalendarTime && isFinite(detectedLaunchTimeMs)
-              ? new Date(detectedLaunchTimeMs).toISOString()
-              : "";
-            const trajectory3d = buildFlightTrajectory3dArtifact(
-              exportRows,
-              reportAltitudeMValues,
-              launchTimeIso,
-              launchElapsedSec,
-              reportFastAltitudeSpeedMps
-            );
-            const reportActualSpeedMps = exportRows.map((row, index)=>{
-              const recordedSpeedSource = String(
-                row && row.actual_speed_source || ""
-              ).trim().toUpperCase();
-              const recordedSpeedIsTrusted =
-                !usingReplayExport ||
-                recordedSpeedSource === "IMPORTED" ||
-                recordedSpeedSource === "SENSOR" ||
-                recordedSpeedSource === "GPS";
-              const recordedSpeedMps = recordedSpeedIsTrusted
-                ? rowFiniteOrNaN(row && (row.actual_speed_mps ?? row.speed_mps))
-                : NaN;
-              const trajectorySpeedMps = rowFiniteOrNaN(
-                trajectory3d && Array.isArray(trajectory3d.actualSpeedMps)
-                  ? trajectory3d.actualSpeedMps[index]
-                  : NaN
-              );
-              return selectReportScalarSpeedMps(
-                recordedSpeedMps,
-                trajectorySpeedMps,
-                recordedSpeedIsTrusted
-              );
-            });
-
-            for(let rowIndex = 0; rowIndex < exportRows.length; rowIndex++){
-              const row = exportRows[rowIndex];
-              const ms = Date.parse(row.time);
-              const altVal = reportAltitudeMValues[rowIndex];
-              const speedVal = reportActualSpeedMps[rowIndex];
-              const descentSpeedVal = reportDescentSpeedMps[rowIndex];
-              const terminalSpeedVal = reportTerminalSpeedMps[rowIndex];
-              const axVal = rowFiniteOrNaN(row.ax);
-              const ayVal = rowFiniteOrNaN(row.ay);
-              const azVal = rowFiniteOrNaN(row.az);
-              const gxVal = rowFiniteOrNaN(row.gx);
-              const gyVal = rowFiniteOrNaN(row.gy);
-              const gzVal = rowFiniteOrNaN(row.gz);
-              const ascentAccelVal = calcAscentAccelG(axVal, ayVal, azVal);
-              const pVal = rowFiniteOrNaN(row.p);
-
-              let xVal = "";
-              if(row.elapsed != null && isFinite(Number(row.elapsed))){
-                const elapsedSec = Number(row.elapsed) / 1000;
-                xVal = launchElapsedSec != null
-                  ? (elapsedSec - launchElapsedSec)
-                  : (firstExportElapsedSec != null ? (elapsedSec - firstExportElapsedSec) : "");
-              }else if(isFinite(ms) && isFinite(detectedLaunchTimeMs)){
-                xVal = (ms - detectedLaunchTimeMs) / 1000;
-              }
-              if(xVal !== "" && isFinite(xVal)){
-                if(lastXVal != null){
-                  const d = xVal - lastXVal;
-                  if(isFinite(d) && d > 0){
-                    xDeltaSum += d;
-                    xDeltaCount += 1;
-                  }
-                }
-                lastXVal = xVal;
-                if(xMaxSec == null || xVal > xMaxSec) xMaxSec = xVal;
-              }else{
-                xVal = "";
-              }
-              const xNum = (xVal !== "" ? Number(xVal.toFixed(3)) : "");
-              const xLabel = "";
-
-              if(isFinite(altVal)){
-                if(altVal < altMin) altMin = altVal;
-                if(altVal > altMax) altMax = altVal;
-                if(maxAltitude == null || altVal > maxAltitude) maxAltitude = altVal;
-              }
-              if(isFinite(speedVal)){
-                if(speedVal < speedMin) speedMin = speedVal;
-                if(speedVal > speedMax) speedMax = speedVal;
-                if(maxSpeed == null || speedVal > maxSpeed) maxSpeed = speedVal;
-              }
-              if(isFinite(ascentAccelVal)){
-                if(ascentAccelVal < ascentAccelMin) ascentAccelMin = ascentAccelVal;
-                if(ascentAccelVal > ascentAccelMax) ascentAccelMax = ascentAccelVal;
-              }
-              [gxVal, gyVal, gzVal].forEach((gyroValue)=>{
-                if(!isFinite(gyroValue)) return;
-                if(gyroValue < gyroMin) gyroMin = gyroValue;
-                if(gyroValue > gyroMax) gyroMax = gyroValue;
-              });
-
-              flightRows.push([
-                xNum,
-                flightPhaseTextFromExportRow(row, currentLang),
-                (isFinite(altVal) ? Number(altVal.toFixed(2)) : ""),
-                (isFinite(ascentAccelVal) ? Number(ascentAccelVal.toFixed(3)) : ""),
-                (isFinite(speedVal) ? Number(speedVal.toFixed(2)) : ""),
-                (isFinite(descentSpeedVal) ? Number(descentSpeedVal.toFixed(2)) : ""),
-                (isFinite(terminalSpeedVal) ? Number(terminalSpeedVal.toFixed(2)) : ""),
-                xLabel,
-                (isFinite(gxVal) ? Number(gxVal.toFixed(3)) : ""),
-                (isFinite(gyVal) ? Number(gyVal.toFixed(3)) : ""),
-                (isFinite(gzVal) ? Number(gzVal.toFixed(3)) : "")
-              ]);
-
-              flightRawRows.push([
-                row.time || "",
-                dataOriginLabel(row.origin || currentDataOrigin),
-                exportMetric(pVal),
-                (row.gps_lat != null && isFinite(Number(row.gps_lat))) ? Number(Number(row.gps_lat).toFixed(7)) : "",
-                (row.gps_lon != null && isFinite(Number(row.gps_lon))) ? Number(Number(row.gps_lon).toFixed(7)) : "",
-                (row.gps_alt != null && isFinite(Number(row.gps_alt))) ? Number(Number(row.gps_alt).toFixed(2)) : "",
-                isFinite(reportRawAltitudeMValues[rowIndex])
-                  ? Number(reportRawAltitudeMValues[rowIndex].toFixed(2))
-                  : "",
-                isFinite(altVal) ? Number(altVal.toFixed(2)) : "",
-                isFinite(speedVal) ? Number(speedVal.toFixed(2)) : "",
-                isFinite(descentSpeedVal) ? Number(descentSpeedVal.toFixed(2)) : "",
-                isFinite(terminalSpeedVal) ? Number(terminalSpeedVal.toFixed(2)) : "",
-                (row.ax != null && isFinite(Number(row.ax))) ? Number(Number(row.ax).toFixed(3)) : "",
-                (row.ay != null && isFinite(Number(row.ay))) ? Number(Number(row.ay).toFixed(3)) : "",
-                (row.az != null && isFinite(Number(row.az))) ? Number(Number(row.az).toFixed(3)) : "",
-                (row.gx != null && isFinite(Number(row.gx))) ? Number(Number(row.gx).toFixed(3)) : "",
-                (row.gy != null && isFinite(Number(row.gy))) ? Number(Number(row.gy).toFixed(3)) : "",
-                (row.gz != null && isFinite(Number(row.gz))) ? Number(Number(row.gz).toFixed(3)) : "",
-                (row.lt ?? ""),
-                (row.elapsed != null && isFinite(Number(row.elapsed)) ? Number(Number(row.elapsed).toFixed(0)) : ""),
-                (row.ct ?? ""),
-                (row.sp ?? ""),
-                (row.s  ?? 0),
-                (row.ic ?? 0),
-                (row.r  ?? 0),
-                (row.st ?? 0),
-                (row.td ?? 0),
-                row.flight_phase || (flightPhaseCodeFromExportRow(row) >= 0
-                  ? FLIGHT_PHASE_CODE_NAMES[flightPhaseCodeFromExportRow(row)]
-                  : ""),
-                (row.deployment_state != null && isFinite(Number(row.deployment_state)))
-                  ? Number(row.deployment_state)
-                  : "",
-                (row.deployment_flags != null && isFinite(Number(row.deployment_flags)))
-                  ? Number(row.deployment_flags)
-                  : "",
-                (row.flight_accel_raw_g != null && isFinite(Number(row.flight_accel_raw_g)))
-                  ? Number(Number(row.flight_accel_raw_g).toFixed(3))
-                  : (isFinite(axVal) && isFinite(ayVal) && isFinite(azVal)
-                    ? Number(Math.sqrt((axVal * axVal) + (ayVal * ayVal) + (azVal * azVal)).toFixed(3))
-                    : ""),
-                (row.flight_accel_filtered_g != null && isFinite(Number(row.flight_accel_filtered_g)))
-                  ? Number(Number(row.flight_accel_filtered_g).toFixed(3))
-                  : "",
-                (row.flight_fast_vertical_speed_mps != null && isFinite(Number(row.flight_fast_vertical_speed_mps)))
-                  ? Number(Number(row.flight_fast_vertical_speed_mps).toFixed(2))
-                  : "",
-                (row.flight_display_vertical_speed_mps != null && isFinite(Number(row.flight_display_vertical_speed_mps)))
-                  ? Number(Number(row.flight_display_vertical_speed_mps).toFixed(2))
-                  : "",
-                (row.apogee_m != null && isFinite(Number(row.apogee_m)))
-                  ? Number(Number(row.apogee_m).toFixed(2))
-                  : "",
-                (row.coast_hold_ms != null && isFinite(Number(row.coast_hold_ms)))
-                  ? Number(row.coast_hold_ms)
-                  : "",
-                (row.descent_hold_ms != null && isFinite(Number(row.descent_hold_ms)))
-                  ? Number(row.descent_hold_ms)
-                  : "",
-                (row.flight_transition_reason != null && isFinite(Number(row.flight_transition_reason)))
-                  ? (FLIGHT_TRANSITION_REASON_NAMES[Number(row.flight_transition_reason)] ||
-                    ("REASON_" + Number(row.flight_transition_reason)))
-                  : "",
-                (row.flight_transition_at_ms != null && isFinite(Number(row.flight_transition_at_ms)))
-                  ? Number(row.flight_transition_at_ms)
-                  : "",
-                (row.backup_executed != null && isFinite(Number(row.backup_executed)))
-                  ? Number(row.backup_executed)
-                  : (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0)
-              ]);
-            }
-
-            const altUnit = calcNiceUnit(altMin, altMax, 6);
-            const speedUnit = calcNiceUnit(speedMin, speedMax, 6);
-            const ascentAccelUnit = calcNiceUnit(ascentAccelMin, ascentAccelMax, 6);
-            const gyroUnit = calcNiceUnit(gyroMin, gyroMax, 6);
-            const terminalSpeedUnit = calcNiceUnit(0, terminalSpeedMps, 6);
-            const altAxis = axisMinMax(altMin, altMax, altUnit || 1);
-            const speedAxis = axisMinMax(speedMin, speedMax, speedUnit || 1);
-            const ascentAccelAxis = axisMinMax(ascentAccelMin, ascentAccelMax, ascentAccelUnit || 1);
-            const gyroAxis = (isFinite(gyroMin) && isFinite(gyroMax) && gyroMax === gyroMin)
-              ? {min:Math.min(0, gyroMin - 1), max:Math.max(0, gyroMax + 1)}
-              : axisMinMax(gyroMin, gyroMax, gyroUnit || 1);
-            const terminalSpeedAxis = axisMinMax(0, terminalSpeedMps, terminalSpeedUnit || 1);
-            const xMajorUnit = 0.5;
-            const minLabelIntervalSec = 5.0;
-            const xLabelIntervalSec = (xMaxSec != null && isFinite(xMaxSec) && xMaxSec > 0)
-              ? Math.max(minLabelIntervalSec, xMaxSec / 10)
-              : minLabelIntervalSec;
-            const avgDelta = (xDeltaCount > 0) ? (xDeltaSum / xDeltaCount) : null;
-            const xTickSkip = (avgDelta && isFinite(avgDelta) && avgDelta > 0)
-              ? Math.max(1, Math.round(xLabelIntervalSec / avgDelta))
-              : 1;
-            let lastLabelX = null;
-            for(let i = 1; i < flightRows.length; i++){
-              const x = Number(flightRows[i][0]);
-              if(!isFinite(x)){
-                flightRows[i][7] = "";
-                continue;
-              }
-              const shouldShow = ((i - 1) % xTickSkip) === 0 || i === (flightRows.length - 1);
-              if(!shouldShow){
-                flightRows[i][7] = "";
-                continue;
-              }
-              if(lastLabelX != null && Math.abs(x - lastLabelX) < (xLabelIntervalSec * 0.5)){
-                flightRows[i][7] = "";
-                continue;
-              }
-              flightRows[i][7] = Number(x.toFixed(1));
-              lastLabelX = x;
-            }
-            const xMax = (xMaxSec != null && isFinite(xMaxSec)) ? Math.max(xMajorUnit, Math.ceil(xMaxSec / xMajorUnit) * xMajorUnit) : null;
-            const flightChartTimesSec = flightRows.slice(1).map((row)=>row[0]);
-            const flightTelemetryChartImages = buildFlightTelemetryChartImages(
-              flightChartTimesSec,
-              [
-                {
-                  title:"ALTITUDE PROFILE",
-                  subtitle:"PRESSURE-ROBUST BAROMETRIC ALTITUDE · FLIGHT TIME",
-                  axisYTitle:"ALTITUDE (m)",
-                  yMin:altAxis.min,
-                  yMax:altAxis.max,
-                  summaryUnit:" m",
-                  series:[{label:"ALTITUDE", color:"#10b981", values:flightRows.slice(1).map((row)=>row[2])}]
-                },
-                {
-                  title:"VEHICLE SPEED",
-                  subtitle:"MODEL-CONSTRAINED BARO + IMU SPEED",
-                  axisYTitle:"SPEED (m/s)",
-                  yMin:speedAxis.min,
-                  yMax:speedAxis.max,
-                  summaryUnit:" m/s",
-                  series:[{label:"SPEED", color:"#3b82f6", values:flightRows.slice(1).map((row)=>row[4])}]
-                },
-                {
-                  title:"FLIGHT ACCELERATION",
-                  subtitle:"NET ACCELERATION · GRAVITY-REMOVED MAGNITUDE",
-                  axisYTitle:"NET ACCELERATION (g)",
-                  yMin:ascentAccelAxis.min,
-                  yMax:ascentAccelAxis.max,
-                  summaryUnit:" g",
-                  series:[{label:"ACCELERATION", color:"#f59e0b", values:flightRows.slice(1).map((row)=>row[3])}]
-                },
-                {
-                  title:"FLIGHT DYNAMICS",
-                  subtitle:"ALTITUDE / SPEED / ACCELERATION",
-                  axisYTitle:"NORMALIZED PROFILE (%)",
-                  normalizeSeries:true,
-                  series:[
-                    {label:"ALTITUDE", color:"#10b981", values:flightRows.slice(1).map((row)=>row[2])},
-                    {label:"SPEED", color:"#3b82f6", values:flightRows.slice(1).map((row)=>row[4])},
-                    {label:"ACCELERATION", color:"#f59e0b", values:flightRows.slice(1).map((row)=>row[3])}
-                  ]
-                },
-                {
-                  title:"DESCENT PERFORMANCE",
-                  subtitle:"DESCENT SPEED / TERMINAL SPEED",
-                  axisYTitle:"DOWNWARD SPEED (m/s)",
-                  yMin:Math.max(0, terminalSpeedAxis.min),
-                  yMax:terminalSpeedAxis.max,
-                  series:[
-                    {label:"DESCENT SPEED", color:"#0ea5e9", values:flightRows.slice(1).map((row)=>row[5])},
-                    {label:"TERMINAL SPEED", color:"#ef4444", dashed:true, values:flightRows.slice(1).map((row)=>row[6])}
-                  ]
-                },
-                {
-                  title:"GYROSCOPE",
-                  subtitle:"ANGULAR VELOCITY · X / Y / Z",
-                  axisYTitle:"ANGULAR VELOCITY (dps)",
-                  yMin:gyroAxis.min,
-                  yMax:gyroAxis.max,
-                  series:[
-                    {label:"GYRO X", color:"#ef4444", values:flightRows.slice(1).map((row)=>row[8])},
-                    {label:"GYRO Y", color:"#22c55e", values:flightRows.slice(1).map((row)=>row[9])},
-                    {label:"GYRO Z", color:"#3b82f6", values:flightRows.slice(1).map((row)=>row[10])}
-                  ]
-                }
-              ],
-              launchTimeIso
-            );
-            const chartConfig = (flightRows.length >= 3) ? {
-              sheetName:"FLIGHT_RECORD",
-              drawingSheetName:"INFO",
-              drawingColumns:1,
-              cardStyle:"flightCard",
-              renderChartsAsImages:true,
-              chartImages:flightTelemetryChartImages,
-              trajectoryFirst:true,
-              startRow:2,
-              endRow:flightRows.length,
-              axisTitleX:"FLIGHT TIME (s)",
-              hideXGridlines:true,
-              xMajorUnit:xMajorUnit,
-              xNumFmt:"0.0",
-              xTickSkip:xTickSkip,
-              xMin:(xMax != null ? 0 : null),
-              xMax:xMax,
-              xLabelCol:"H",
-              trajectoryImage:trajectory3d.pngBytes,
-              chart1:{
-                title:"ALTITUDE PROFILE",
-                subtitle:"PRESSURE-ROBUST BAROMETRIC ALTITUDE · FLIGHT TIME",
-                axisYTitle:"ALTITUDE (m)",
-                majorUnit:altUnit,
-                yMin:altAxis.min,
-                yMax:altAxis.max,
-                series:[{col:"C", nameCell:"FLIGHT_RECORD!$C$1", color:"10B981"}]
-              },
-              chart2:{
-                title:"VEHICLE SPEED",
-                subtitle:"MODEL-CONSTRAINED BARO + IMU SPEED",
-                axisYTitle:"SPEED (m/s)",
-                majorUnit:speedUnit,
-                yMin:speedAxis.min,
-                yMax:speedAxis.max,
-                series:[{col:"E", nameCell:"FLIGHT_RECORD!$E$1", color:"3B82F6"}]
-              },
-              chart3:{
-                title:"FLIGHT ACCELERATION",
-                subtitle:"NET ACCELERATION · GRAVITY-REMOVED MAGNITUDE",
-                axisYTitle:"NET ACCELERATION (g)",
-                majorUnit:ascentAccelUnit,
-                yMin:ascentAccelAxis.min,
-                yMax:ascentAccelAxis.max,
-                series:[
-                  {col:"D", nameCell:"FLIGHT_RECORD!$D$1", color:"F59E0B"}
-                ]
-              },
-              chart4:{
-                title:"FLIGHT DYNAMICS",
-                subtitle:"ALTITUDE / SPEED / ACCELERATION",
-                axisYTitle:"VALUE",
-                majorUnit:null,
-                yMin:null,
-                yMax:null,
-                series:[
-                  {col:"C", nameCell:"FLIGHT_RECORD!$C$1", color:"10B981"},
-                  {col:"E", nameCell:"FLIGHT_RECORD!$E$1", color:"3B82F6"},
-                  {col:"D", nameCell:"FLIGHT_RECORD!$D$1", color:"F59E0B"}
-                ]
-              },
-              chart5:{
-                title:"DESCENT PERFORMANCE",
-                subtitle:"DESCENT SPEED / TERMINAL SPEED",
-                axisYTitle:"DOWNWARD SPEED (m/s)",
-                majorUnit:terminalSpeedUnit,
-                yMin:Math.max(0, terminalSpeedAxis.min),
-                yMax:terminalSpeedAxis.max,
-                series:[
-                  {col:"F", nameCell:"FLIGHT_RECORD!$F$1", color:"0EA5E9"},
-                  {col:"G", nameCell:"FLIGHT_RECORD!$G$1", color:"EF4444"}
-                ]
-              },
-              chart6:{
-                title:"GYROSCOPE",
-                subtitle:"ANGULAR VELOCITY · X / Y / Z",
-                axisYTitle:"ANGULAR VELOCITY (dps)",
-                majorUnit:gyroUnit,
-                yMin:gyroAxis.min,
-                yMax:gyroAxis.max,
-                series:[
-                  {col:"I", nameCell:"FLIGHT_RECORD!$I$1", color:"EF4444"},
-                  {col:"J", nameCell:"FLIGHT_RECORD!$J$1", color:"22C55E"},
-                  {col:"K", nameCell:"FLIGHT_RECORD!$K$1", color:"3B82F6"}
-                ]
-              }
-            } : null;
-            const infoMaxAltitude = (maxAltitude != null && isFinite(maxAltitude)) ? maxAltitude : 0;
-            const infoMaxSpeed = (maxSpeed != null && isFinite(maxSpeed)) ? maxSpeed : 0;
-            const formatInfoEventTPlus = (value)=>value != null && isFinite(Number(value))
-              ? ("T+" + Number(value).toFixed(3) + "초")
-              : "기록 없음";
-            const infoRows = [
-              {cells:["FLIGHT RECORD"], style:2},
-              {cells:["운용 모드: AVIONICS"], style:3},
-              {cells:["실험 회차: " + ((el.missionTestCount && el.missionTestCount.value) ? el.missionTestCount.value.trim() : "-")], style:3},
-              {cells:["기록 범위: T+0 → " + (flightRecordWindow.landed ? "LANDED" : "LAST SAMPLE")], style:3},
-              {cells:["시작 판정: " + flightRecordWindow.startReason], style:3},
-              {cells:["포함 샘플: " + exportRows.length], style:3},
-              {cells:["최대 고도 (m): " + exportMetricText(infoMaxAltitude)], style:3},
-              {cells:["최대 실제 속도 (m/s): " + exportMetricText(infoMaxSpeed)], style:3},
-              {cells:["속도 계산: 저장된 센서 속도 우선 · 없으면 IMU/기압 기반 모델 로켓 동역학 추정"], style:3},
-              {cells:["종단 속도 (최대 하강 속력, m/s): " + exportMetricText(terminalSpeedMps)], style:3},
-              {cells:["3D 비행 궤적: " + (
-                trajectory3d.positionMode === "IMU_LOCAL"
-                  ? "자이로·가속도 로컬 추정 + 기압 고도 · GPS는 거리 범위 검증에만 사용"
-                  : (trajectory3d.positionMode === "IMU_GPS_FUSION"
-                  ? "초기 IMU 추정 + GPS 결합 + 기압 고도"
-                  : (trajectory3d.gpsAvailable ? "GPS + 고도" : "GPS 없음 · 수직 고도 프로파일"))
-              )], style:3},
-              {cells:["초기 수평 궤적: " + (
-                trajectory3d.positionMode === "IMU_LOCAL"
-                  ? "발사 자세 기준 로컬 X/Z · GPS 경로/절대 방위 미사용"
-                  : (trajectory3d.positionMode === "IMU_GPS_FUSION"
-                  ? ("IMU 추정 후 T+" + Number(trajectory3d.imuAssistEndElapsedSec || 0).toFixed(3) + "초부터 GPS에 점진 수렴")
-                  : "GPS 좌표 사용")
-              )], style:3},
-              {cells:["궤적 기울기 판정: 발사 자세 대비 3° 초과부터 횡가속도 반영"], style:3},
-              {cells:["궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증"], style:3},
-              {cells:["단분리 시점 (서보 CH1): " + formatInfoEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
-              {cells:["사출 시점 (서보 CH2): " + formatInfoEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
-              {cells:["이벤트 원본: BIN/텔레메트리 저장 레코드"], style:3},
-              {cells:["발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")], style:3}
-            ];
-            if(requestedReportFormat === "docx"){
-              const reportDateText = reportReferenceDate.getFullYear() + "-" +
-                pad(reportReferenceDate.getMonth() + 1) + "-" + pad(reportReferenceDate.getDate()) + " " +
-                pad(reportReferenceDate.getHours()) + ":" + pad(reportReferenceDate.getMinutes()) + ":" + pad(reportReferenceDate.getSeconds());
-              const maximumAccelerationG = isFinite(ascentAccelMax) ? Math.max(0, ascentAccelMax) : null;
-              const flightDurationSec = xMaxSec != null && isFinite(xMaxSec) ? Math.max(0, xMaxSec) : null;
-              const docxEventRows = [["Sequence (T+)", "이벤트", "비고"]];
-              flightEventRows.slice(1, 13).forEach((row)=>{
-                docxEventRows.push([row[1] || "", row[2] || "", row[3] || ""]);
-              });
-              while(docxEventRows.length < 7) docxEventRows.push(["", "", ""]);
-              const selectedDocxCharts = [flightTelemetryChartImages[0], flightTelemetryChartImages[2]]
-                .filter((entry)=>entry && entry.pngBytes instanceof Uint8Array && entry.pngBytes.length > 0);
-              const docxBytes = buildDocxBytes({
-                title:"ALTIS FLASH FLIGHT T" + testLabel + " FIRST STAGE REPORT",
-                subtitle:"모델 로켓 1단부 비행 데이터 보고서",
-                dateText:reportDateText,
-                sourceText:"Avionics Flash Memory Flight Record (bin / telemetry)",
-                createdDate:reportReferenceDate,
-                overviewRows:[
-                  ["항목", "결과"],
-                  ["최고고도", exportMetricText(infoMaxAltitude) + " m"],
-                  ["최고속도", exportMetricText(infoMaxSpeed) + " m/s"],
-                  ["최대가속도", maximumAccelerationG == null ? "" : (exportMetricText(maximumAccelerationG) + " G")],
-                  ["총 비행시간", flightDurationSec == null ? "" : (exportMetricText(flightDurationSec) + " s")],
-                  ["데이터 기록", flightRecordWindow.landed ? "정상" : "마지막 수신 데이터까지"],
-                  ["이벤트 기록", flightEventRows.length > 1 ? "정상" : "기록 없음"]
-                ],
-                chartImages:selectedDocxCharts,
-                eventRows:docxEventRows,
-                stageRows:[
-                  ["항목", "결과"],
-                  ["시점", formatInfoEventTPlus(trajectory3d.stageSeparationTPlusSec)],
-                  ["고도", ""],
-                  ["상승속도", ""]
-                ],
-                ejectionRows:[
-                  ["항목", "결과"],
-                  ["시점", formatInfoEventTPlus(trajectory3d.ejectionTPlusSec)],
-                  ["고도", ""],
-                  ["상승속도", ""]
-                ]
-              });
-              downloadBlobAsFile(
-                new Blob([docxBytes], {type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}),
-                filenameDocx
-              );
-              reportExportedRevision = logDataRevision;
-              reportExportedOnce = true;
-              updateExportGuardUi();
-              addLogLine("Flight DOCX export: " + filenameDocx, "INFO");
-              showToast("비행 보고서를 Word 파일로 저장했습니다", "success");
-              return;
-            }
-            const xlsxBytes = buildXlsxBytes([
-              {name:"INFO", rows:infoRows},
-              {name:"FLIGHT_RECORD", rows:flightRows},
-              {name:"TRAJECTORY_3D", rows:trajectory3d.rows},
-              {name:"EVENT", rows:flightEventRows},
-              {name:"RAW", rows:flightRawRows}
-            ], chartConfig);
-            downloadBlobAsFile(
-              new Blob([xlsxBytes], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),
-              filenameXlsx
-            );
-            reportExportedRevision = logDataRevision;
-            reportExportedOnce = true;
-            updateExportGuardUi();
-            addLogLine("Flight XLSX export: " + filenameXlsx, "INFO");
-            showToast("비행 데이터를 엑셀 파일로 저장했습니다", "success");
-            return;
-          }
-
-          if(requestedReportFormat === "docx"){
-            showToast("Word 보고서를 만들 수 없습니다\nFlight 모드의 비행 데이터가 필요합니다.", "notice", {key:"docx-flight-only"});
-            return;
-          }
-
-          for(const row of exportRows){
-            const ms = Date.parse(row.time);
-            const rel = rowRelSeconds(row, ms);
-            const inWin = rowInIgnitionWindow(row, ms) ? 1 : 0;
-            const tVal = rowFiniteOrNaN(row.t);
-            const pVal = rowFiniteOrNaN(row.p);
-            const tNVal = isFinite(tVal) ? (tVal * KGF_TO_N) : NaN;
-            if(inWin){
-              if(isFinite(tVal)){
-                if(tVal < thrustMin) thrustMin = tVal;
-                if(tVal > thrustMax) thrustMax = tVal;
-                thrustSum += tVal;
-                thrustCount += 1;
-              }
-              if(isFinite(tNVal)){
-                if(tNVal < thrustNMin) thrustNMin = tNVal;
-                if(tNVal > thrustNMax) thrustNMax = tNVal;
-                thrustNSum += tNVal;
-                thrustNCount += 1;
-              }
-              if(isFinite(pVal)){
-                if(pVal < pressureMin) pressureMin = pVal;
-                if(pVal > pressureMax) pressureMax = pVal;
-                pressureSum += pVal;
-                pressureCount += 1;
-              }
-              const elapsedSec = (row.elapsed != null && isFinite(Number(row.elapsed))) ? (Number(row.elapsed) / 1000) : null;
-              let xVal = "";
-              if(elapsedSec != null && isFinite(elapsedSec)){
-                if(baseElapsedSec == null) baseElapsedSec = elapsedSec;
-                xVal = elapsedSec - baseElapsedSec;
-                if(isFinite(xVal)){
-                  if(lastXVal != null){
-                    const d = xVal - lastXVal;
-                    if(isFinite(d) && d > 0){
-                      xDeltaSum += d;
-                      xDeltaCount += 1;
-                    }
-                  }
-                  lastXVal = xVal;
-                  if(xMaxSec == null || xVal > xMaxSec) xMaxSec = xVal;
-                }else{
-                  xVal = "";
-                }
-              }
-              const xNum = (xVal !== "" ? Number(xVal.toFixed(3)) : "");
-              const xLabel = (xNum !== "" && isFinite(xNum)) ? Number(xNum.toFixed(1)) : "";
-              summaryRows.push([
-                xNum,
-                exportMetric(tVal),
-                exportMetric(tNVal),
-                exportMetric(pVal),
-                xLabel
-              ]);
-            }
-            rawRows.push([
-              row.time || "",
-              dataOriginLabel(row.origin || currentDataOrigin),
-              exportMetric(tVal),
-              exportMetric(tNVal),
-              exportMetric(pVal),
-              (row.gps_lat != null && isFinite(Number(row.gps_lat))) ? Number(Number(row.gps_lat).toFixed(7)) : "",
-              (row.gps_lon != null && isFinite(Number(row.gps_lon))) ? Number(Number(row.gps_lon).toFixed(7)) : "",
-              (row.gps_alt != null && isFinite(Number(row.gps_alt))) ? Number(Number(row.gps_alt).toFixed(2)) : "",
-              (row.alt_m != null && isFinite(Number(row.alt_m))) ? Number(Number(row.alt_m).toFixed(2)) : "",
-              (row.speed_mps != null && isFinite(Number(row.speed_mps))) ? Number(Number(row.speed_mps).toFixed(2)) : "",
-              (row.ax != null && isFinite(Number(row.ax))) ? Number(Number(row.ax).toFixed(3)) : "",
-              (row.ay != null && isFinite(Number(row.ay))) ? Number(Number(row.ay).toFixed(3)) : "",
-              (row.az != null && isFinite(Number(row.az))) ? Number(Number(row.az).toFixed(3)) : "",
-              (row.gx != null && isFinite(Number(row.gx))) ? Number(Number(row.gx).toFixed(3)) : "",
-              (row.gy != null && isFinite(Number(row.gy))) ? Number(Number(row.gy).toFixed(3)) : "",
-              (row.gz != null && isFinite(Number(row.gz))) ? Number(Number(row.gz).toFixed(3)) : "",
-              (row.lt ?? ""),
-              (row.elapsed != null && isFinite(Number(row.elapsed)) ? Number(Number(row.elapsed).toFixed(0)) : ""),
-              (row.hz ?? ""),
-              (row.ct ?? ""),
-              (row.s  ?? 0),
-              (row.ic ?? 0),
-              (row.r  ?? 0),
-              (row.gs ?? 0),
-              (row.st ?? 0),
-              (row.td ?? 0),
-              (rel !== "" ? Number(rel.toFixed(3)) : ""),
-              inWin
-            ]);
-          }
-
-          for(const row of exportRows){
-            const ms = Date.parse(row.time);
-            if(hasIgnitionWindow && !rowInIgnitionWindow(row, ms)){
-              continue;
-            }
-            const tVal = rowFiniteOrNaN(row.t);
-            if(!isFinite(tVal)) continue;
-            let sec = null;
-            if(row.elapsed != null && isFinite(Number(row.elapsed))){
-              const elapsedSec = Number(row.elapsed) / 1000;
-              if(engBaseSec == null) engBaseSec = elapsedSec;
-              sec = elapsedSec - engBaseSec;
-            }else if(isFinite(ms)){
-              if(engBaseMs == null) engBaseMs = ms;
-              sec = (ms - engBaseMs) / 1000;
-            }
-            if(sec == null || !isFinite(sec)) continue;
-            engRows.push([sec, tVal * KGF_TO_N]);
-          }
-
-          const avgThrustVal = (thrustCount > 0) ? (thrustSum / thrustCount) : null;
-          const avgThrustNVal = (thrustNCount > 0) ? (thrustNSum / thrustNCount) : null;
-          const avgPressureVal = (pressureCount > 0) ? (pressureSum / pressureCount) : null;
-          summaryRows[1][6] = exportMetric(avgThrustVal);
-          summaryRows[1][7] = exportMetric((isFinite(thrustMax) && thrustMax !== -Infinity) ? thrustMax : null);
-          summaryRows[1][8] = exportMetric(avgThrustNVal);
-          summaryRows[1][9] = exportMetric((isFinite(thrustNMax) && thrustNMax !== -Infinity) ? thrustNMax : null);
-          summaryRows[1][10] = exportMetric(avgPressureVal);
-          summaryRows[1][11] = exportMetric((isFinite(pressureMax) && pressureMax !== -Infinity) ? pressureMax : null);
-
-          if(summaryRows.length === 4){
-            summaryRows.push(["","","","",""]);
-          }
-
-          const thrustMajorUnit = calcNiceUnit(thrustMin, thrustMax, 6);
-          const thrustNMajorUnit = calcNiceUnit(thrustNMin, thrustNMax, 6);
-          const pressureMajorUnit = calcNiceUnit(pressureMin, pressureMax, 6);
-          const thrustAxis = axisMinMax(thrustMin, thrustMax, thrustMajorUnit || 1);
-          const thrustNAxis = axisMinMax(thrustNMin, thrustNMax, thrustNMajorUnit || 1);
-          const pressureAxis = axisMinMax(pressureMin, pressureMax, pressureMajorUnit || 1);
-          const xMajorUnit = 0.5;
-          const avgDelta = (xDeltaCount > 0) ? (xDeltaSum / xDeltaCount) : null;
-          const xTickSkip = (avgDelta && isFinite(avgDelta) && avgDelta > 0)
-            ? Math.max(1, Math.round(xMajorUnit / avgDelta))
-            : 1;
-          const xMax = (xMaxSec != null && isFinite(xMaxSec)) ? Math.max(xMajorUnit, Math.ceil(xMaxSec / xMajorUnit) * xMajorUnit) : null;
-
-          const chartStartRow = 5;
-          const chartEndRow = summaryRows.length;
-          const chartConfig = (chartEndRow >= chartStartRow)
-            ? {
-                sheetName:"IGN_SUMMARY",
-                startRow:chartStartRow,
-                endRow:chartEndRow,
-                titleThrust:t("chartTitleThrust"),
-                titlePressure:t("chartTitlePressure"),
-                titleThrustN:t("chartTitleThrustN"),
-                seriesNameThrust:"IGN_SUMMARY!$B$4",
-                seriesNameThrustN:"IGN_SUMMARY!$C$4",
-                seriesNamePressure:"IGN_SUMMARY!$D$4",
-                axisTitleThrust:t("hdrThrust"),
-                axisTitleThrustN:t("hdrThrustN"),
-                axisTitlePressure:t("hdrPressure"),
-                axisTitleX:"time",
-                majorUnitThrust:thrustMajorUnit,
-                majorUnitThrustN:thrustNMajorUnit,
-                majorUnitPressure:pressureMajorUnit,
-                xMajorUnit:xMajorUnit,
-                xNumFmt:"0.0",
-                xTickSkip:xTickSkip,
-                xMin:(xMax != null ? 0 : null),
-                xMax:xMax,
-                yMinThrust:thrustAxis.min,
-                yMaxThrust:thrustAxis.max,
-                yMinThrustN:thrustNAxis.min,
-                yMaxThrustN:thrustNAxis.max,
-                yMinPressure:pressureAxis.min,
-                yMaxPressure:pressureAxis.max,
-                xLabelCol:"E"
-              }
-            : null;
-
-          const infoRows = [
-            {cells:["INFO SUMMARY"], style:2},
-            {cells:["모터 이름: " + (missionMotor || "-")], style:3},
-            {cells:["실험 회차: " + ((el.missionTestCount && el.missionTestCount.value) ? el.missionTestCount.value.trim() : "-")], style:3},
-            {cells:["실험 총 평가: -"], style:3},
-            {cells:["최대 추력 (kgf): " + exportMetricText((isFinite(thrustMax) && thrustMax !== -Infinity) ? thrustMax : null)], style:3},
-            {cells:["평균 추력 (kgf): " + exportMetricText(avgThrustVal)], style:3},
-            {cells:["최대 압력 (MPa): " + exportMetricText((isFinite(pressureMax) && pressureMax !== -Infinity) ? pressureMax : null)], style:3},
-            {cells:["평균 압력 (MPa): " + exportMetricText(avgPressureVal)], style:3},
-            {cells:["점화 지연 (s): " + exportMetricText(delayRounded)], style:3},
-            {cells:["연소 시간 (s): " + exportMetricText(durRounded)], style:3},
-            {cells:["시험 날짜: " + now.toISOString()], style:3}
-          ];
-
-          const xlsxBytes = buildXlsxBytes([
-            {name:"INFO", rows:infoRows},
-            {name:"IGN_SUMMARY", rows:summaryRows},
-            {name:"EVENT", rows:eventRows},
-            {name:"RAW", rows:rawRows}
-          ], chartConfig);
-
-          const engText = buildEngText(engRows, {
-            name: missionMotor,
-            diameterMm: missionDiameterMm,
-            lengthMm: missionLengthMm,
-            delaySec: missionDelaySec,
-            propMassKg: isFinite(missionGrainMassG) ? (missionGrainMassG / 1000) : null,
-            totalMassKg: isFinite(missionTotalMassG) ? (missionTotalMassG / 1000) : null,
-            vendor: missionVendor,
-            timeIso: now.toISOString()
-          }, {valueDigits:exportDigits});
-          const zipBytes = buildZip([
-            {name:filenameXlsx, dataBytes:xlsxBytes},
-            {name:filenameEng, data:engText}
-          ]);
-          downloadBlobAsFile(new Blob([zipBytes], {type:"application/zip"}), filenameZip);
-
-          reportExportedRevision = logDataRevision;
-          reportExportedOnce = true;
-          updateExportGuardUi();
-          addLogLine(t("xlsxExportLog", {filename:filenameZip}), "INFO");
-          showToast(t("xlsxExportToast"), "success");
+      if(el.exportXlsxBtn){
+        el.exportXlsxBtn.addEventListener("click",()=>{
+          const requestedReportFormat = el.exportXlsxBtn.dataset.reportFormat === "docx" ? "docx" : "xlsx";
+          delete el.exportXlsxBtn.dataset.reportFormat;
+          exportFlightReport(requestedReportFormat);
         });
       }
 
@@ -3673,7 +2705,7 @@
         }
         
         syncMobileSequenceStatus();
-        if(el.cameraView) el.cameraView.classList.toggle("hidden", !isCamera);
+        if(el.flightDashboardView) el.flightDashboardView.classList.toggle("hidden", !isCamera);
         if(el.dashboardView) el.dashboardView.classList.toggle("hidden", !isDashboard);
         if(el.hardwareView) el.hardwareView.classList.toggle("hidden", !isHardware);
         if(el.terminalView) el.terminalView.classList.toggle("hidden", !isTerminal);
@@ -3704,7 +2736,7 @@
         document.body.classList.toggle("hardware-view-active", isHardware);
         document.body.classList.toggle("terminal-view-active", isTerminal);
         document.body.classList.toggle("mission-view-active", isMission);
-        document.body.classList.toggle("camera-view-active", isCamera);
+        document.body.classList.toggle("flight-dashboard-view-active", isCamera);
         document.body.classList.toggle("camera-dashboard-default", dashboardUsesCamera);
         document.body.classList.toggle("daq-simulation-main", daqSimulationMain);
         if(dashboardUsesCamera && !options.preserveCameraVideo){
@@ -3816,7 +2848,7 @@
           syncCameraGyroPreviewMount();
           return;
         }
-        if(!document.body.classList.contains("camera-view-active")) return;
+        if(!document.body.classList.contains("flight-dashboard-view-active")) return;
         if(isMKey){
           const open = el.cameraControlMenuLayer && el.cameraControlMenuLayer.classList.contains("hidden");
           setCameraControlMenuOpen(open);
@@ -3835,7 +2867,7 @@
         sideNavItems.forEach(item=>{
           item.addEventListener("click",()=>{
             const title = item.dataset.pageTitle || item.textContent.trim();
-            if(replayUiActive && String(title || "").toLowerCase() === "dashboard"){
+            if(isReplayScreenActive && String(title || "").toLowerCase() === "dashboard"){
               exitReplayMode();
             }
             sideNavItems.forEach(btn=>btn.classList.remove("active"));
@@ -3946,7 +2978,7 @@
         // Replay owns an offline attitude stream. Its zero reference must stay
         // local to the viewer instead of sending a calibration command to a
         // connected (or absent) avionics board.
-        if(simEnabled || replayUiActive){
+        if(simEnabled || isReplayScreenActive){
           if(!applyGyroZeroReference()){
             showToast(t("gyroZeroUnavailableToast"), "warn");
             return;
@@ -4045,7 +3077,7 @@
       }
       if(navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function"){
         navigator.mediaDevices.addEventListener("devicechange",()=>{
-          if(isCameraUseEnabled() && document.body.classList.contains("camera-view-active")) refreshWebcamDeviceOptions();
+          if(isCameraUseEnabled() && document.body.classList.contains("flight-dashboard-view-active")) refreshWebcamDeviceOptions();
         });
       }
       if(el.missionOpenBtn) el.missionOpenBtn.addEventListener("click",()=>showMission());
@@ -4273,44 +3305,10 @@
           el.missionBlockCanvas.classList.remove("drop-active");
           const current = buildMissionBlocksFromUi();
           if(branchTarget){
-            let targetIdx = missionBranchInsertIndexFromTarget(branchTarget, current.length);
-            const parentCondIdx = parseInt(String(branchTarget.getAttribute("data-cond-index") || ""), 10);
-            const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-            const paletteKind = missionPaletteKindFromTransfer(ev);
-            if(paletteKind){
-              const inserted = missionBlockTemplate(paletteKind);
-              inserted.level = nestedLevel;
-              current.splice(targetIdx, 0, inserted);
-              missionBlocksState = current;
-              renderMissionBlocksEditor(current);
-              return;
-            }
-            const fromIdx = missionDragIndexFromTransfer(ev);
-            if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-            if(missionIndexInSubtree(current, fromIdx, parentCondIdx)) return;
-            const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel:nestedLevel, resetUi:true});
-            missionBlocksState = moved.list;
-            renderMissionBlocksEditor(missionBlocksState);
+            applyMissionBranchDrop(current, ev, branchTarget);
             return;
           }
-          const paletteKind = missionPaletteKindFromTransfer(ev);
-          if(paletteKind){
-            const place = missionLinearDropPlacement(current, ev);
-            const targetIdx = place ? Math.max(0, Math.min(current.length, place.targetIdx)) : current.length;
-            const inserted = missionBlockTemplate(paletteKind);
-            if(place) inserted.level = normalizeMissionLevel(place.insertLevel);
-            current.splice(targetIdx, 0, inserted);
-            missionBlocksState = current;
-            renderMissionBlocksEditor(current);
-            return;
-          }
-          const fromIdx = missionDragIndexFromTransfer(ev);
-          if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-          const place = missionLinearDropPlacement(current, ev);
-          const targetIdx = place ? place.targetIdx : current.length;
-          const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel: place ? place.insertLevel : undefined, resetUi:true});
-          missionBlocksState = moved.list;
-          renderMissionBlocksEditor(missionBlocksState);
+          applyMissionLinearDrop(current, ev);
         });
       }
       const mobileControlActions = {
@@ -5603,28 +4601,7 @@
           redrawCharts();
         });
       }
-      if(chartLeft){
-        chartLeft.addEventListener("click",()=>{
-          autoScrollChart=false;
-          chartView.allowSmallWindow=false;
-          const base = chartView.startMs || 0;
-          const step = Math.round((chartView.windowMs || CHART_WINDOW_MS_DEFAULT) * 0.2);
-          chartView.startMs = base - step;
-          redrawCharts();
-        });
-      }
-      if(chartRight){      chartRight.addEventListener("click",()=>{
-          autoScrollChart=false;
-          chartView.allowSmallWindow=false;
-          const base = chartView.startMs || 0;
-          const step = Math.round((chartView.windowMs || CHART_WINDOW_MS_DEFAULT) * 0.2);
-          chartView.startMs = base + step;
-          redrawCharts();
-        });
-      }
-      if(chartLive){
-        chartLive.addEventListener("click",()=>{ autoScrollChart=true; chartView.allowSmallWindow=false; redrawCharts(); });
-      }
+      bindChartNavigationControls(chartLeft, chartRight, chartLive);
 
       [el.alarmHistoryToggle, el.cameraNotificationsBtn, el.daqNotificationsBtn].forEach(button=>{
         if(button) button.addEventListener("click", event=>{

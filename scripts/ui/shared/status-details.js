@@ -13,7 +13,7 @@ const STATUS_DETAILS=Object.freeze({
 });
 
 function getStatusSource(stage){
-  if(replaySourceActive || replayUiActive) return "replay:"+stage;
+  if(isReplayDataSourceActive || isReplayScreenActive) return "replay:"+stage;
   return (simEnabled?"sim:":"live:")+stage;
 }
 // Called with every status bar update. NaN marks a value that is not there; the chart leaves a gap.
@@ -177,7 +177,7 @@ function renderStatusDetail(now=Date.now()){
   const card=document.getElementById("statusDetailCard"),kind=statusDetail.kind;
   if(!card || !kind) return;
   // The card belongs to the status bar; another page has its own.
-  if(!document.body.classList.contains("camera-view-active")){hideStatusDetail();return;}
+  if(!document.body.classList.contains("flight-dashboard-view-active")){hideStatusDetail();return;}
   const {value,text,tone,rows}=describeStatusDetail(kind,now),set=(node,next)=>{if(node.textContent!==next) node.textContent=next;};
   set(card.querySelector("h2"),STATUS_DETAILS[kind].title);
   const big=card.querySelector(".status-detail-value");set(big,value);

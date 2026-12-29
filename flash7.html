@@ -630,7 +630,7 @@
           <div class="alarm-control-more-grid">
           <button type="button" data-control-center-proxy="safeModePill" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.6 2.8 8.3 7 10 4.2-1.7 7-5.4 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>안전 모드</span><small>켜면 진행 중인 시퀀스도 중단됩니다</small></button>
           <button type="button" data-control-center-proxy="armLockPill" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>ARM 잠금</span><small>ARM 전환을 잠급니다</small></button>
-          <button type="button" data-control-center-proxy="exportCsvBtn" data-row-action="열기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>비행 보고서</span><small>Excel 파일로 내보냅니다</small></button>
+          <button type="button" data-control-center-proxy="exportXlsxBtn" data-row-action="열기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg><span>비행 보고서</span><small>Excel 파일로 내보냅니다</small></button>
           <button type="button" data-control-center-proxy="rebootBoardBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/></svg><span>재부팅</span><small>보드를 다시 시작합니다</small></button>
           </div>
         </section>
@@ -755,8 +755,8 @@
 
         <div id="splitEntryIntro">
           <h1 id="splitEntryTitle" tabindex="-1">화면 스플릿</h1>
-          <p class="split-entry-description">2개의 화면으로 텔레메트리를 띄울 수 있습니다.</p>
-          <button class="split-entry-primary" type="button" data-split-action="start">스플릿 하기</button>
+          <p class="split-entry-description">설정 화면에서 ‘보조 화면 열기’를 누르면 텔레메트리가 새 창에 표시됩니다.</p>
+          <button class="split-entry-primary" type="button" data-split-action="start">보조 화면 설정</button>
         </div>
         <div id="splitEntryWaiting" class="hidden">
           <h2 id="splitEntryWaitingTitle" tabindex="-1">보조 화면 대기중</h2>
@@ -1198,7 +1198,7 @@
 
     
 
-    <section id="cameraView" class="dashboard-view camera-view hidden">
+    <section id="flightDashboardView" class="dashboard-view flight-dashboard-view hidden">
       <section id="cameraGyroPlusStage" class="camera-gyro-plus-stage" aria-label="Gyro 3D Plus">
         <div id="cameraGyroPlusMount" class="camera-gyro-plus-mount"></div>
       </section>
@@ -2314,7 +2314,7 @@
                   <div class="control-tile-sub">Flight data export</div>
                 </div>
                 <div class="control-tile-actions control-tile-actions--dual">
-                  <button id="exportCsvBtn" class="pill pill-gray" type="button" aria-label="Excel 보고서 내보내기">XLSX</button>
+                  <button id="exportXlsxBtn" class="pill pill-gray" type="button" aria-label="Excel 보고서 내보내기">XLSX</button>
                   <button id="exportDocxBtn" class="pill pill-gray" type="button" aria-label="Word 보고서 내보내기" title="Word 보고서 내보내기">DOCX</button>
                 </div>
               </div>

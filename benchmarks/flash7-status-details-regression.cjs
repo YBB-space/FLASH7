@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const c=vm.createContext({console,Math,Date,replaySourceActive:false,replayUiActive:false,simEnabled:false,formatBytesCompact:n=>n+' B'});
+const c=vm.createContext({console,Math,Date,isReplayDataSourceActive:false,isReplayScreenActive:false,simEnabled:false,formatBytesCompact:n=>n+' B'});
 vm.runInContext(fs.readFileSync('scripts/ui/shared/status-details.js','utf8'),c);
 const run=(code,args={})=>{Object.assign(c,args);return vm.runInContext(code,c);},plain=value=>JSON.parse(JSON.stringify(value));
 const none={stage:1,connected:false,rate:NaN,volts:NaN,pct:NaN,temp:NaN,storage:NaN,arm:NaN,storageInfo:null,flags:{}};

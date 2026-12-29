@@ -12037,15 +12037,15 @@
     html[data-theme="dark"] .webcam-secondary-btn:hover{
       background:rgba(30,41,59,0.94);
     }
-    body.camera-view-active .top-bar{
+    body.flight-dashboard-view-active .top-bar{
       display:none;
     }
-    body.camera-view-active .page-wrap{
+    body.flight-dashboard-view-active .page-wrap{
       padding:0;
       gap:0;
       background:#020617;
     }
-    .camera-view{
+    .flight-dashboard-view{
       position:relative;
       flex:1 1 auto;
       min-height:0;
@@ -12054,10 +12054,10 @@
       background:#020617;
       border-radius:0;
     }
-    .camera-view.hidden{
+    .flight-dashboard-view.hidden{
       display:none !important;
     }
-    .camera-view .webcam-panel{
+    .flight-dashboard-view .webcam-panel{
       position:relative;
       left:auto;
       top:auto;
@@ -12073,7 +12073,7 @@
       overflow:hidden;
       z-index:auto;
     }
-    .camera-view .webcam-frame{
+    .flight-dashboard-view .webcam-frame{
       position:absolute;
       inset:0;
       width:100%;
@@ -12082,8 +12082,8 @@
       border:none;
       border-radius:0;
     }
-    .camera-view .webcam-panel video,
-    .camera-view #webcamVideo{
+    .flight-dashboard-view .webcam-panel video,
+    .flight-dashboard-view #webcamVideo{
       position:absolute;
       inset:0;
       width:100%;
@@ -12091,14 +12091,14 @@
       object-fit:cover;
       background:#020617;
     }
-    .camera-view .webcam-placeholder{
+    .flight-dashboard-view .webcam-placeholder{
       z-index:2;
       font-size:15px;
       color:#cbd5e1;
       background:
         linear-gradient(180deg,rgba(2,6,23,0.9),rgba(15,23,42,0.92));
     }
-    .camera-view .webcam-panel.is-live .webcam-placeholder{
+    .flight-dashboard-view .webcam-panel.is-live .webcam-placeholder{
       display:none;
     }
     .camera-shade{
@@ -19460,7 +19460,7 @@
       }
     }
 /* Camera page overlay skin: mirrors FLASH7/overlay.html inside the dashboard shell. */
-body.camera-view-active .top-bar{display:none !important}
+body.flight-dashboard-view-active .top-bar{display:none !important}
 html.sim-active.mode-daq body.daq-simulation-main .page-wrap{padding:8px clamp(12px,1.25vw,24px) 12px!important;gap:8px!important}
 .daq-board-status{display:none}
 html.sim-active.mode-daq body.daq-simulation-main .top-bar{min-height:28px;align-items:center!important;margin:0!important;padding:0!important}
@@ -19484,7 +19484,7 @@ html.sim-active.mode-daq body.daq-simulation-main :is(.alarm-history-toggle,.con
 @media(max-width:1100px){.daq-board-metrics{gap:9px}}
 @media(max-width:700px){.daq-board-metrics{display:none}.daq-board-tools{gap:10px}html.sim-active.mode-daq body.daq-simulation-main .daq-board-status{gap:10px;font-size:10px}}
 
-body.camera-view-active .page-wrap{
+body.flight-dashboard-view-active .page-wrap{
   padding:0 !important;
   gap:0 !important;
   background:#020617 !important;
@@ -20472,16 +20472,16 @@ body #stage2EarlyApogeeOverlay .stage2-early-apogee-eject:disabled{
     left:auto !important;
     bottom:0 !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-panel{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view .webcam-panel{
     display:none !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-gyro-plus-stage::after{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-gyro-plus-stage::after{
     display:none !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted{
     cursor:default !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted > .status-gyro-actions{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted > .status-gyro-actions{
     display:none !important;
   }
 }
@@ -21745,8 +21745,8 @@ body:has(#welcomeConnectScreen:not(.hidden)) #replayDataPickerOverlay.replay-dat
     min-height:150px;
   }
 }
-body.camera-view-active .mobile-board-header{display:none !important}
-.camera-view{
+body.flight-dashboard-view-active .mobile-board-header{display:none !important}
+.flight-dashboard-view{
   position:relative;
   flex:1 1 auto;
   height:100%;
@@ -21754,8 +21754,8 @@ body.camera-view-active .mobile-board-header{display:none !important}
   overflow:hidden;
   background:#020617;
 }
-.camera-view.hidden{display:none !important}
-.camera-view .webcam-panel{
+.flight-dashboard-view.hidden{display:none !important}
+.flight-dashboard-view .webcam-panel{
   position:relative !important;
   inset:auto !important;
   width:100% !important;
@@ -21769,8 +21769,8 @@ body.camera-view-active .mobile-board-header{display:none !important}
   overflow:hidden !important;
   color:rgba(248,250,252,.96);
 }
-.camera-view #webcamVideo,
-.camera-view .webcam-sim-image{
+.flight-dashboard-view #webcamVideo,
+.flight-dashboard-view .webcam-sim-image{
   position:absolute;
   inset:0;
   width:100%;
@@ -21778,14 +21778,14 @@ body.camera-view-active .mobile-board-header{display:none !important}
   object-fit:cover;
   background:#020617;
 }
-.camera-view .webcam-sim-image{
+.flight-dashboard-view .webcam-sim-image{
   display:none;
   z-index:1;
   object-position:center 52%;
 }
-.camera-view .webcam-panel.is-sim .webcam-sim-image{display:block}
-.camera-view .webcam-panel.is-sim #webcamVideo{visibility:hidden}
-.camera-view .webcam-placeholder{
+.flight-dashboard-view .webcam-panel.is-sim .webcam-sim-image{display:block}
+.flight-dashboard-view .webcam-panel.is-sim #webcamVideo{visibility:hidden}
+.flight-dashboard-view .webcam-placeholder{
   position:absolute;
   inset:0;
   z-index:5;
@@ -21807,41 +21807,41 @@ body.camera-view-active .mobile-board-header{display:none !important}
   background-size:44px 44px;
   background-position:center;
 }
-.camera-view .webcam-panel.is-camera-disabled .webcam-placeholder{
+.flight-dashboard-view .webcam-panel.is-camera-disabled .webcam-placeholder{
   z-index:4;
   pointer-events:auto;
   background-color:rgba(2,6,23,.90);
   backdrop-filter:blur(8px);
   -webkit-backdrop-filter:blur(8px);
 }
-.camera-view .webcam-placeholder img{
+.flight-dashboard-view .webcam-placeholder img{
   width:58px;
   height:58px;
   object-fit:contain;
   opacity:.96;
   filter:drop-shadow(0 10px 24px rgba(0,0,0,.42));
 }
-.camera-view .webcam-placeholder-copy{
+.flight-dashboard-view .webcam-placeholder-copy{
   display:flex;
   flex-direction:column;
   align-items:center;
   gap:8px;
   max-width:min(520px,88vw);
 }
-.camera-view .webcam-placeholder-copy strong{
+.flight-dashboard-view .webcam-placeholder-copy strong{
   color:#f8fafc;
   font-size:21px;
   font-weight:850;
   letter-spacing:-.01em;
 }
-.camera-view .webcam-placeholder-copy span{
+.flight-dashboard-view .webcam-placeholder-copy span{
   color:rgba(226,232,240,.82);
   font-size:13px;
   font-weight:750;
   letter-spacing:.08em;
   line-height:1.65;
 }
-.camera-view .webcam-placeholder-action{
+.flight-dashboard-view .webcam-placeholder-action{
   pointer-events:auto;
   min-height:42px;
   padding:0 20px;
@@ -21854,13 +21854,13 @@ body.camera-view-active .mobile-board-header{display:none !important}
   letter-spacing:.04em;
   box-shadow:none;
 }
-.camera-view .webcam-placeholder-action:hover{
+.flight-dashboard-view .webcam-placeholder-action:hover{
   background:rgba(255,255,255,.18);
 }
-.camera-view .webcam-placeholder-action.hidden{display:none !important}
-.camera-view .webcam-panel.is-camera-disabled #webcamVideo{visibility:hidden}
-.camera-view .webcam-panel.is-live .webcam-placeholder{display:none}
-.camera-view .webcam-panel::before{
+.flight-dashboard-view .webcam-placeholder-action.hidden{display:none !important}
+.flight-dashboard-view .webcam-panel.is-camera-disabled #webcamVideo{visibility:hidden}
+.flight-dashboard-view .webcam-panel.is-live .webcam-placeholder{display:none}
+.flight-dashboard-view .webcam-panel::before{
   content:"";
   position:absolute;
   top:0;
@@ -21871,7 +21871,7 @@ body.camera-view-active .mobile-board-header{display:none !important}
   pointer-events:none;
   background:linear-gradient(180deg,rgba(0,0,0,.46),rgba(0,0,0,.20) 50%,rgba(0,0,0,0));
 }
-.camera-view .webcam-panel::after{
+.flight-dashboard-view .webcam-panel::after{
   content:"";
   position:absolute;
   left:0;
@@ -22348,37 +22348,37 @@ body.camera-view-active .mobile-board-header{display:none !important}
     .camera-count-wrap{align-items:center;width:min(560px,96vw)}
   .camera-count-row{justify-content:center}
 }
-body.camera-view-active .side-nav-mobile{
+body.flight-dashboard-view-active .side-nav-mobile{
   display:none !important;
 }
-body.camera-view-active .app-shell{
+body.flight-dashboard-view-active .app-shell{
   display:block !important;
   width:100vw !important;
   height:100dvh !important;
   min-height:100dvh !important;
   overflow:hidden !important;
 }
-body.camera-view-active .page-wrap{
+body.flight-dashboard-view-active .page-wrap{
   width:100vw !important;
   height:100dvh !important;
   min-height:100dvh !important;
   max-width:none !important;
   overflow:hidden !important;
 }
-body.camera-view-active .camera-view{
+body.flight-dashboard-view-active .flight-dashboard-view{
   background:#000 !important;
 }
-body.camera-view-active .camera-view #webcamVideo{
+body.flight-dashboard-view-active .flight-dashboard-view #webcamVideo{
   filter:contrast(1.04) saturate(.92) brightness(.96);
 }
-body.camera-view-active .camera-view .webcam-sim-image{
+body.flight-dashboard-view-active .flight-dashboard-view .webcam-sim-image{
   filter:contrast(1.04) saturate(.92) brightness(.96);
 }
-body.camera-view-active .camera-view .webcam-panel::before{
+body.flight-dashboard-view-active .flight-dashboard-view .webcam-panel::before{
   height:220px !important;
   background:linear-gradient(180deg,rgba(0,0,0,.62) 0%,rgba(0,0,0,.28) 45%,rgba(0,0,0,0) 100%) !important;
 }
-body.camera-view-active .camera-view .webcam-panel::after{
+body.flight-dashboard-view-active .flight-dashboard-view .webcam-panel::after{
   height:34% !important;
   background:
     linear-gradient(180deg,
@@ -22387,16 +22387,16 @@ body.camera-view-active .camera-view .webcam-panel::after{
       rgba(0,0,0,.30) 70%,
       rgba(0,0,0,.68) 100%) !important;
 }
-body.camera-view-active .camera-hud::before{
+body.flight-dashboard-view-active .camera-hud::before{
   background:linear-gradient(180deg,
     rgba(0,0,0,0) 0%,
     rgba(0,0,0,0) 42%,
     rgba(0,0,0,.26) 74%,
     rgba(0,0,0,.66) 100%) !important;
 }
-body.camera-view-active .camera-mini-pill,
-body.camera-view-active .camera-status,
-body.camera-view-active .camera-stop-btn{
+body.flight-dashboard-view-active .camera-mini-pill,
+body.flight-dashboard-view-active .camera-status,
+body.flight-dashboard-view-active .camera-stop-btn{
   min-height:31px;
   border-radius:2px !important;
   background:rgba(0,0,0,.28) !important;
@@ -22409,37 +22409,37 @@ body.camera-view-active .camera-stop-btn{
   backdrop-filter:none !important;
   -webkit-backdrop-filter:none !important;
 }
-body.camera-view-active .camera-live-dot{
+body.flight-dashboard-view-active .camera-live-dot{
   width:6px !important;
   height:6px !important;
   box-shadow:none !important;
   background:rgba(255,255,255,.76) !important;
 }
-body.camera-view-active .camera-mini-pill.ok .camera-live-dot,
-body.camera-view-active .webcam-panel.is-live .camera-overlay-top .camera-mini-pill:not(.bad) .camera-live-dot{
+body.flight-dashboard-view-active .camera-mini-pill.ok .camera-live-dot,
+body.flight-dashboard-view-active .webcam-panel.is-live .camera-overlay-top .camera-mini-pill:not(.bad) .camera-live-dot{
   background:#ffffff !important;
 }
-body.camera-view-active .camera-mini-pill.warn .camera-live-dot{
+body.flight-dashboard-view-active .camera-mini-pill.warn .camera-live-dot{
   background:#ffffff !important;
 }
-body.camera-view-active .camera-mini-pill.bad .camera-live-dot{
+body.flight-dashboard-view-active .camera-mini-pill.bad .camera-live-dot{
   background:#ef4444 !important;
 }
-body.camera-view-active .camera-stop-btn:hover{
+body.flight-dashboard-view-active .camera-stop-btn:hover{
   background:rgba(255,255,255,.12) !important;
 }
-body.camera-view-active .camera-switch-btn:not(:disabled):hover{
+body.flight-dashboard-view-active .camera-switch-btn:not(:disabled):hover{
   background:rgba(255,255,255,.12) !important;
 }
 @media(max-width:600px){
-  body.camera-view-active .camera-status{
+  body.flight-dashboard-view-active .camera-status{
     display:none !important;
   }
 }
 
 /* Desktop dashboard keeps navigation while using the camera HUD as its canvas. */
 @media (min-width:901px){
-  body.camera-view-active.camera-dashboard-default .app-shell{
+  body.flight-dashboard-view-active.camera-dashboard-default .app-shell{
     display:flex !important;
     width:100vw !important;
     height:100dvh !important;
@@ -22447,10 +22447,10 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     align-items:stretch !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.camera-dashboard-default .side-nav-mobile{
+  body.flight-dashboard-view-active.camera-dashboard-default .side-nav-mobile{
     display:none !important;
   }
-  body.camera-view-active.camera-dashboard-default .page-wrap{
+  body.flight-dashboard-view-active.camera-dashboard-default .page-wrap{
     flex:1 1 auto !important;
     width:auto !important;
     min-width:0 !important;
@@ -22458,7 +22458,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     height:100dvh !important;
     min-height:100dvh !important;
   }
-  body.camera-view-active.camera-dashboard-default .camera-view{
+  body.flight-dashboard-view-active.camera-dashboard-default .flight-dashboard-view{
     width:100% !important;
     height:100% !important;
   }
@@ -22469,7 +22469,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
 .dashboard-drawer-head{display:none}
 
 @media (min-width:901px){
-  body.camera-view-active #dashboardView{
+  body.flight-dashboard-view-active #dashboardView{
     --dashboard-drawer-v-gap:clamp(24px,4vh,44px);
     position:fixed !important;
     inset:var(--dashboard-drawer-v-gap) clamp(18px,2vw,34px) var(--dashboard-drawer-v-gap) calc(72px + clamp(18px,2vw,34px)) !important;
@@ -22490,14 +22490,14 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     transform:translate3d(0,105%,0);
     transition:left .2s ease,transform .36s cubic-bezier(.18,.82,.22,1),opacity .24s ease,visibility 0s linear .36s;
   }
-  body.camera-view-active.dashboard-drawer-open #dashboardView{
+  body.flight-dashboard-view-active.dashboard-drawer-open #dashboardView{
     opacity:1;
     visibility:visible;
     pointer-events:auto;
     transform:translate3d(0,0,0);
     transition:left .2s ease,transform .36s cubic-bezier(.18,.82,.22,1),opacity .24s ease,visibility 0s;
   }
-  body.camera-view-active #dashboardView > .shell{
+  body.flight-dashboard-view-active #dashboardView > .shell{
     width:100% !important;
     height:100% !important;
     max-width:none !important;
@@ -22505,14 +22505,14 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     padding:68px clamp(16px,1.5vw,26px) 28px !important;
     background:transparent !important;
   }
-  body.camera-view-active #dashboardView .card-base{
+  body.flight-dashboard-view-active #dashboardView .card-base{
     background:rgba(20,22,27,.80) !important;
     border-color:rgba(255,255,255,.15) !important;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.035) !important;
     backdrop-filter:blur(12px) saturate(108%);
     -webkit-backdrop-filter:blur(12px) saturate(108%);
   }
-  body.camera-view-active #dashboardView .dashboard-drawer-head{
+  body.flight-dashboard-view-active #dashboardView .dashboard-drawer-head{
     position:absolute;
     inset:0 0 auto;
     z-index:6;
@@ -22565,7 +22565,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
 }
 
 @media (min-width:901px){
-  body.camera-view-active.camera-gyro-plus-layout .camera-view{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view{
     display:block !important;
     position:relative !important;
     width:100% !important;
@@ -22573,7 +22573,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     overflow:hidden !important;
     background:#080b11 !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-gyro-plus-stage{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-gyro-plus-stage{
     position:absolute;
     inset:0;
     z-index:0;
@@ -22583,7 +22583,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     overflow:hidden;
     background:#080b11;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-gyro-plus-stage::after{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-gyro-plus-stage::after{
     content:"GYRO 3D+";
     position:absolute;
     top:18px;
@@ -22598,12 +22598,12 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     letter-spacing:.08em;
     pointer-events:none;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-gyro-plus-mount{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-gyro-plus-mount{
     position:absolute;
     inset:0;
     overflow:hidden;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-panel{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view .webcam-panel{
     position:absolute !important;
     inset:clamp(32px,4vh,46px) auto auto clamp(32px,2.3vw,48px) !important;
     z-index:12 !important;
@@ -22618,8 +22618,8 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     background:#05070a !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-view #webcamVideo,
-  body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-sim-image{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view #webcamVideo,
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view .webcam-sim-image{
     position:absolute !important;
     inset:0 !important;
     z-index:1 !important;
@@ -22628,33 +22628,33 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     object-fit:cover !important;
     filter:contrast(1.03) saturate(.9) brightness(.92) !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-placeholder{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view .webcam-placeholder{
     z-index:5 !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-hud{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-hud{
     display:block !important;
     z-index:8 !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-hud{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-hud{
     height:300px !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-hud-inner{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-hud-inner{
     grid-template-columns:minmax(0,22vw) minmax(280px,1fr) minmax(0,22vw) !important;
     gap:26px !important;
     padding:30px 36px calc(26px + env(safe-area-inset-bottom, 0px)) !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-gyro-preview-mount{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .camera-gyro-preview-mount{
     display:none !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-panel::before{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view .webcam-panel::before{
     height:140px !important;
     background:linear-gradient(180deg,rgba(0,0,0,.48),transparent) !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout .camera-view .webcam-panel::after{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view .webcam-panel::after{
     height:45% !important;
     background:linear-gradient(0deg,rgba(0,0,0,.58),transparent) !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-preview-mounted.is-camera-gyro-plus-mounted{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-preview-mounted.is-camera-gyro-plus-mounted{
     position:absolute !important;
     inset:0 !important;
     display:block !important;
@@ -22671,7 +22671,7 @@ body.camera-view-active .camera-switch-btn:not(:disabled):hover{
     box-shadow:none !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted .gyro3d-canvas{
+  body.flight-dashboard-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted .gyro3d-canvas{
     display:block !important;
     width:100% !important;
     height:100% !important;
@@ -23878,22 +23878,22 @@ html.storage-download-active body > :not(#storageDownloadProgressOverlay){
     transition:none !important;
   }
 }
-body.camera-view-active .camera-hud-mission,
-body.camera-view-active .camera-mode-kicker,
-body.camera-view-active .camera-hud-meta{
+body.flight-dashboard-view-active .camera-hud-mission,
+body.flight-dashboard-view-active .camera-mode-kicker,
+body.flight-dashboard-view-active .camera-hud-meta{
   font-family:"Arial Narrow","Helvetica Neue",Arial,sans-serif !important;
   font-weight:700 !important;
   letter-spacing:.16em !important;
 }
-body.camera-view-active .camera-hud-meta,
-body.camera-view-active .camera-mode-kicker{
+body.flight-dashboard-view-active .camera-hud-meta,
+body.flight-dashboard-view-active .camera-mode-kicker{
   color:rgba(255,255,255,.70) !important;
 }
-body.camera-view-active .camera-hud-mission{
+body.flight-dashboard-view-active .camera-hud-mission{
   color:rgba(255,255,255,.82) !important;
   font-size:12px !important;
 }
-body.camera-view-active .camera-hud-state{
+body.flight-dashboard-view-active .camera-hud-state{
   font-family:"Arial Narrow","Helvetica Neue",Arial,sans-serif !important;
   color:#fff !important;
   font-size:18px !important;
@@ -23901,17 +23901,17 @@ body.camera-view-active .camera-hud-state{
   letter-spacing:.18em !important;
   text-shadow:0 3px 16px rgba(0,0,0,.86) !important;
 }
-body.camera-view-active .camera-hud-state.ok,
-body.camera-view-active .camera-hud-state.status-ok,
-body.camera-view-active .camera-hud-state.warn,
-body.camera-view-active .camera-hud-state.status-warn{
+body.flight-dashboard-view-active .camera-hud-state.ok,
+body.flight-dashboard-view-active .camera-hud-state.status-ok,
+body.flight-dashboard-view-active .camera-hud-state.warn,
+body.flight-dashboard-view-active .camera-hud-state.status-warn{
   color:#fff !important;
 }
-body.camera-view-active .camera-hud-state.bad,
-body.camera-view-active .camera-hud-state.status-bad{
+body.flight-dashboard-view-active .camera-hud-state.bad,
+body.flight-dashboard-view-active .camera-hud-state.status-bad{
   color:#ffb4b4 !important;
 }
-body.camera-view-active .camera-hud-meta strong{
+body.flight-dashboard-view-active .camera-hud-meta strong{
   color:#fff !important;
   font-weight:800 !important;
 }
@@ -24123,7 +24123,7 @@ body.camera-view-active .camera-hud-meta strong{
 .camera-attitude-ring--outer{inset:0;border-width:2px;border-color:rgba(235,240,246,.54)}
 .camera-attitude-ring--horizon{left:5%;right:5%;top:35%;bottom:35%}
 .camera-attitude-ring--meridian{left:34%;right:34%;top:5%;bottom:5%}
-body.camera-view-active #gyro3dViewport.is-camera-preview-mounted{
+body.flight-dashboard-view-active #gyro3dViewport.is-camera-preview-mounted{
   display:block !important;
   position:relative !important;
   width:100% !important;
@@ -24140,7 +24140,7 @@ body.camera-view-active #gyro3dViewport.is-camera-preview-mounted{
   -webkit-backdrop-filter:none !important;
   overflow:hidden !important;
 }
-body.camera-view-active #gyro3dViewport.is-camera-preview-mounted .gyro3d-canvas{
+body.flight-dashboard-view-active #gyro3dViewport.is-camera-preview-mounted .gyro3d-canvas{
   width:100% !important;
   height:100% !important;
   display:block !important;
@@ -24148,16 +24148,16 @@ body.camera-view-active #gyro3dViewport.is-camera-preview-mounted .gyro3d-canvas
   transform:translate3d(2%,3%,0) !important;
   transition:transform .38s cubic-bezier(.2,.8,.2,1) !important;
 }
-body.camera-view-active #gyro3dViewport.is-camera-preview-mounted:not(.is-camera-gyro-plus-mounted):not(.is-expanded) .gyro3d-canvas{
+body.flight-dashboard-view-active #gyro3dViewport.is-camera-preview-mounted:not(.is-camera-gyro-plus-mounted):not(.is-expanded) .gyro3d-canvas{
   filter:brightness(1.05) contrast(1.06) saturate(.46) drop-shadow(0 3px 7px rgba(0,0,0,.50)) !important;
 }
-body.camera-view-active .camera-hud-attitude-group.is-stage-separating #gyro3dViewport.is-camera-preview-mounted .gyro3d-canvas{
+body.flight-dashboard-view-active .camera-hud-attitude-group.is-stage-separating #gyro3dViewport.is-camera-preview-mounted .gyro3d-canvas{
   transform:translate3d(0,0,0) !important;
 }
-body.camera-view-active #gyro3dViewport.is-camera-preview-mounted .status-gyro-actions{
+body.flight-dashboard-view-active #gyro3dViewport.is-camera-preview-mounted .status-gyro-actions{
   display:none !important;
 }
-body.camera-view-active #gyro3dViewport.is-camera-preview-mounted .status-gyro-btn{
+body.flight-dashboard-view-active #gyro3dViewport.is-camera-preview-mounted .status-gyro-btn{
   min-width:28px !important;
   height:28px !important;
   border-radius:2px !important;
@@ -24167,7 +24167,7 @@ body.camera-view-active #gyro3dViewport.is-camera-preview-mounted .status-gyro-b
 }
 
 /* Compact broadcast instruments: label/unit and value. */
-body.camera-view-active .camera-hud-attitude-group{
+body.flight-dashboard-view-active .camera-hud-attitude-group{
   align-items:flex-end;
   gap:22px;
 }
@@ -24259,7 +24259,7 @@ body.camera-view-active .camera-hud-attitude-group{
   body .desktop-nav-abort.is-active:not(:disabled):hover{background:#231a1d;border-color:#8a4a54}
   body .desktop-nav-abort.is-active:not(:disabled):active{background:#2d1e22}
   body .desktop-nav-abort:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:3px}
-  body.camera-view-active #dashboardView{
+  body.flight-dashboard-view-active #dashboardView{
     left:clamp(18px,2vw,34px) !important;
     right:calc(14px + 72px + clamp(18px,2vw,34px)) !important;
   }
@@ -27344,7 +27344,7 @@ html.sim-active.mode-daq #dashboardView > .shell > .dashboard-section-tabs,
 html.sim-active.mode-daq #dashboardView > .shell > .row-top,
 html.sim-active.mode-daq #dashboardView > .shell > .row-bottom,
 html.sim-active.mode-daq #dashboardCommunicationCard{display:none!important}
-html.sim-active.mode-daq body.camera-view-active #dashboardView > .shell{
+html.sim-active.mode-daq body.flight-dashboard-view-active #dashboardView > .shell{
   overflow-x:hidden!important;
   overflow-y:auto!important;
   overscroll-behavior:contain;
@@ -28559,7 +28559,7 @@ html[data-theme="dark"] body :is(
 }
 .camera-flight-instruments{display:contents}
 @media(min-width:768px) and (pointer:fine){
-  body.camera-view-active{
+  body.flight-dashboard-view-active{
     --camera-bottom-map-width:clamp(200px,18vw,260px);
     --camera-bottom-map-height:calc(var(--camera-bottom-map-width)*.56);
     --camera-hud-edge:clamp(24px,2.2vw,36px);
@@ -28571,7 +28571,7 @@ html[data-theme="dark"] body :is(
     --camera-bar-height:46px;
     --camera-bottom-map-bottom:calc(var(--replay-transport-height,0px) + 32px + env(safe-area-inset-bottom,0px));
   }
-  body.camera-view-active .camera-data-stack{
+  body.flight-dashboard-view-active .camera-data-stack{
     --camera-data-width:var(--camera-bottom-map-width);
     --camera-map-height:var(--camera-bottom-map-height);
     top:auto;
@@ -28581,10 +28581,10 @@ html[data-theme="dark"] body :is(
     height:var(--camera-map-height);
     grid-template-rows:var(--camera-map-height);
   }
-  body.camera-view-active .camera-map-heading{color:#50565d;text-shadow:0 1px 3px rgba(255,255,255,.85)}
-  body.camera-view-active .camera-map-heading span{display:none}
+  body.flight-dashboard-view-active .camera-map-heading{color:#50565d;text-shadow:0 1px 3px rgba(255,255,255,.85)}
+  body.flight-dashboard-view-active .camera-map-heading span{display:none}
   /* Sequence time, altitude and speed: large light digits straight on the scene, small label above. */
-  body.camera-view-active .camera-flight-instruments{
+  body.flight-dashboard-view-active .camera-flight-instruments{
     position:fixed;left:var(--camera-instruments-left);bottom:var(--camera-bottom-map-bottom);
     display:flex;align-items:flex-end;gap:var(--camera-readout-gap);
   }
@@ -28604,13 +28604,13 @@ html[data-theme="dark"] body :is(
   .camera-readout i:first-child{margin-right:5px}
 }
 @media(min-width:768px) and (max-width:1000px) and (pointer:fine){
-  body.camera-view-active{--camera-readout-size:25px;--camera-readout-gap:24px}
+  body.flight-dashboard-view-active{--camera-readout-size:25px;--camera-readout-gap:24px}
 }
 
 /* The expanded map shares the actual flight instruments with the 3D view. */
 .camera-map-flight-hud{display:none}
 @media(min-width:901px) and (pointer:fine){
-  body.camera-view-active .camera-map-flight-hud:not([hidden]){
+  body.flight-dashboard-view-active .camera-map-flight-hud:not([hidden]){
     display:block;
     position:fixed;
     inset:0;
@@ -28618,18 +28618,18 @@ html[data-theme="dark"] body :is(
     pointer-events:none;
     color:rgba(248,250,252,.96);
   }
-  body.camera-view-active .camera-map-flight-hud::before{
+  body.flight-dashboard-view-active .camera-map-flight-hud::before{
     content:"";
     position:absolute;
     pointer-events:none;
   }
-  body.camera-view-active .camera-map-flight-hud::before{
+  body.flight-dashboard-view-active .camera-map-flight-hud::before{
     inset:auto 0 0;
     height:200px;
     background-image:linear-gradient(180deg,transparent,rgba(0,0,0,.38) 45%,rgba(0,0,0,.76)) !important;
   }
   /* The map is almost white: hold the shade behind both text lines before it fades. */
-  body.camera-view-active .camera-map-flight-hud #cameraSystemStatusBar::before{
+  body.flight-dashboard-view-active .camera-map-flight-hud #cameraSystemStatusBar::before{
     height:66px;background-image:linear-gradient(180deg,rgba(0,0,0,0.480) 0%,rgba(0,0,0,0.480) 32%,rgba(0,0,0,0.467) 39%,rgba(0,0,0,0.430) 46%,rgba(0,0,0,0.376) 52%,rgba(0,0,0,0.311) 59%,rgba(0,0,0,0.240) 66%,rgba(0,0,0,0.169) 73%,rgba(0,0,0,0.104) 80%,rgba(0,0,0,0.050) 86%,rgba(0,0,0,0.013) 93%,rgba(0,0,0,0.000) 100%) !important;
   }
   .camera-map-flight-hud > .camera-flight-instruments{z-index:2}
@@ -28638,7 +28638,7 @@ html[data-theme="dark"] body :is(
 
 .desktop-split-settings{display:none}
 @media(min-width:768px) and (pointer:fine){
-  body.camera-view-active .desktop-split-settings{display:flex;justify-content:space-between;width:100%;padding:13px 0;color:#dedede;background:none;border:0;border-top:1px solid #ffffff14;text-align:left;cursor:pointer;font:600 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  body.flight-dashboard-view-active .desktop-split-settings{display:flex;justify-content:space-between;width:100%;padding:13px 0;color:#dedede;background:none;border:0;border-top:1px solid #ffffff14;text-align:left;cursor:pointer;font:600 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   .desktop-split-settings span:last-child{color:#999;font-weight:400}
 }
 .split-entry{
@@ -29420,7 +29420,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 }
 
 @media (min-width:768px) and (pointer:fine){
-  body.camera-view-active .camera-system-statusbar{
+  body.flight-dashboard-view-active .camera-system-statusbar{
     position:fixed;
     top:0;
     left:0;
@@ -29443,15 +29443,15 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
     backdrop-filter:none;
     pointer-events:none;
   }
-  body.camera-view-active #cameraSystemStatusBar::before{
+  body.flight-dashboard-view-active #cameraSystemStatusBar::before{
     content:"";position:absolute;inset:0 0 auto;z-index:0;height:54px;
     background-image:linear-gradient(180deg,rgba(0,0,0,0.280) 0%,rgba(0,0,0,0.280) 10%,rgba(0,0,0,0.272) 19%,rgba(0,0,0,0.251) 28%,rgba(0,0,0,0.220) 37%,rgba(0,0,0,0.181) 46%,rgba(0,0,0,0.140) 55%,rgba(0,0,0,0.099) 64%,rgba(0,0,0,0.060) 73%,rgba(0,0,0,0.029) 82%,rgba(0,0,0,0.008) 91%,rgba(0,0,0,0.000) 100%) !important;
     pointer-events:none;
   }
-  body.camera-view-active .camera-system-statusbar::after{
+  body.flight-dashboard-view-active .camera-system-statusbar::after{
     display:none;
   }
-  body.camera-view-active .camera-system-statusbar > *{
+  body.flight-dashboard-view-active .camera-system-statusbar > *{
     position:relative;
     z-index:1;
     /* The shade above is faint, so the text carries its own soft edge. */
@@ -29512,8 +29512,8 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
   }
   .camera-system-action:is(:hover,.is-open,.is-active,.has-unread){color:#fff}
   .camera-system-action:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:0}
-  body.camera-view-active :is(.alarm-history-toggle,.control-center-toggle){display:none}
-  body.camera-view-active .alarm-history-panel{
+  body.flight-dashboard-view-active :is(.alarm-history-toggle,.control-center-toggle){display:none}
+  body.flight-dashboard-view-active .alarm-history-panel{
     top:calc(var(--camera-bar-height) + 6px);
     left:auto;
     right:18px;
@@ -29527,11 +29527,11 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
   .camera-status-item--storage{display:none}
 }
 @media (min-width:901px) and (max-width:1250px){
-  body.camera-view-active .camera-system-statusbar{
+  body.flight-dashboard-view-active .camera-system-statusbar{
     gap:10px;
     padding:0 12px;
   }
-  body.camera-view-active .alarm-history-panel{right:12px}
+  body.flight-dashboard-view-active .alarm-history-panel{right:12px}
   .camera-system-stage{--camera-status-gap:20px}
   .camera-status-item{gap:7px}
 }
@@ -29549,7 +29549,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 .control-center-toggle{left:calc(50% + 58px)}
 .settings-toggle{display:none}
 @media(min-width:768px) and (pointer:fine){
-  body:not(.camera-view-active):not(.daq-simulation-main) .settings-toggle{display:flex;left:calc(50% + 134px)}
+  body:not(.flight-dashboard-view-active):not(.daq-simulation-main) .settings-toggle{display:flex;left:calc(50% + 134px)}
 }
 :is(.alarm-history-toggle,.control-center-toggle):is(:hover,.is-open,.is-active){color:#fff;background:transparent}
 :is(.alarm-history-toggle,.control-center-toggle):focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:2px}
@@ -29763,7 +29763,7 @@ body[data-active-view="dashboard"] #controlCenterPanel:not(#_):not(#_) .control-
 .alarm-control-more-grid button:disabled{opacity:.35;cursor:not-allowed}
 #controlCenterPanel :is(button,a):focus-visible{outline:2px solid #d9dde3;outline-offset:2px}
 @media(min-width:768px) and (pointer:fine){
-  body.camera-view-active #controlCenterPanel .control-center-display{display:flex}
+  body.flight-dashboard-view-active #controlCenterPanel .control-center-display{display:flex}
 }
 
 #controlCenterPanel .control-center-sim-start{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px;padding:12px 14px;border:1px solid var(--center-border);border-radius:var(--center-card-radius);background:var(--center-surface);color:#edf1f4;text-align:left;cursor:pointer}
@@ -30033,7 +30033,7 @@ html.phone-landscape-layout .notification-rail{left:calc(12px + env(safe-area-in
 /* One map credit at the bottom centre replaces the ones on the map and the 3D ground. */
 .camera-map-credit{display:none}
 @media (min-width:768px) and (pointer:fine){
-  body.camera-view-active .camera-map-credit{
+  body.flight-dashboard-view-active .camera-map-credit{
     position:fixed;left:50%;bottom:calc(var(--camera-bottom-map-bottom) - 20px);z-index:12;
     display:block;margin:0;transform:translateX(-50%);pointer-events:none;white-space:nowrap;
     color:rgba(255,255,255,.7);font-size:10px;font-weight:400;line-height:14px;
@@ -30041,11 +30041,11 @@ html.phone-landscape-layout .notification-rail{left:calc(12px + env(safe-area-in
   .camera-map-credit a{color:inherit;text-decoration:none;pointer-events:auto}
   .camera-map-credit a:hover{color:#fff}
   .camera-map-credit [hidden]{display:none}
-  body.camera-view-active #gyro3dViewport #gyroTerrainCredit{display:none}
-  body.camera-view-active #gyro3dViewport .gyro-recovery-note:not([hidden]){top:calc(var(--camera-bar-height,38px) + 12px)}
+  body.flight-dashboard-view-active #gyro3dViewport #gyroTerrainCredit{display:none}
+  body.flight-dashboard-view-active #gyro3dViewport .gyro-recovery-note:not([hidden]){top:calc(var(--camera-bar-height,38px) + 12px)}
 }
 @media (min-width:901px) and (pointer:fine){
-  body.camera-view-active #statusMap .leaflet-control-attribution{display:none}
+  body.flight-dashboard-view-active #statusMap .leaflet-control-attribution{display:none}
 }
 
 @media (prefers-reduced-motion:reduce){
@@ -31156,25 +31156,25 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
    dedicated transport strip. Nothing in the flight HUD is covered by the
    playback controls. */
 @media (min-width:901px) and (pointer:fine){
-  html.replay-ui-active body.camera-view-active{
+  html.replay-ui-active body.flight-dashboard-view-active{
     --replay-transport-height:82px;
   }
 
-  html.replay-ui-active body.camera-view-active .app-shell,
-  html.replay-ui-active body.camera-view-active.camera-dashboard-default .app-shell{
+  html.replay-ui-active body.flight-dashboard-view-active .app-shell,
+  html.replay-ui-active body.flight-dashboard-view-active.camera-dashboard-default .app-shell{
     height:calc(100dvh - var(--replay-transport-height)) !important;
     min-height:calc(100dvh - var(--replay-transport-height)) !important;
   }
 
-  html.replay-ui-active body.camera-view-active .page-wrap,
-  html.replay-ui-active body.camera-view-active.camera-dashboard-default .page-wrap{
+  html.replay-ui-active body.flight-dashboard-view-active .page-wrap,
+  html.replay-ui-active body.flight-dashboard-view-active.camera-dashboard-default .page-wrap{
     height:calc(100dvh - var(--replay-transport-height)) !important;
     min-height:calc(100dvh - var(--replay-transport-height)) !important;
   }
 
-  html.replay-ui-active body.camera-view-active .camera-view,
-  html.replay-ui-active body.camera-view-active.camera-dashboard-default .camera-view,
-  html.replay-ui-active body.camera-view-active.camera-gyro-plus-layout .camera-view{
+  html.replay-ui-active body.flight-dashboard-view-active .flight-dashboard-view,
+  html.replay-ui-active body.flight-dashboard-view-active.camera-dashboard-default .flight-dashboard-view,
+  html.replay-ui-active body.flight-dashboard-view-active.camera-gyro-plus-layout .flight-dashboard-view{
     position:fixed !important;
     top:0 !important;
     right:0 !important;
@@ -31186,8 +31186,8 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     max-height:none !important;
   }
 
-  html.replay-ui-active.control-drawer-open body.camera-view-active #controlsCard.controls-card.replay-mode,
-  html.replay-ui-active.control-drawer-open body.camera-view-active .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode{
+  html.replay-ui-active.control-drawer-open body.flight-dashboard-view-active #controlsCard.controls-card.replay-mode,
+  html.replay-ui-active.control-drawer-open body.flight-dashboard-view-active .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode{
     top:auto !important;
     right:0 !important;
     bottom:0 !important;
@@ -31206,13 +31206,13 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     transform:none !important;
   }
 
-  html.replay-ui-active.control-drawer-open body.camera-view-active #controlsCard.controls-card.replay-mode::before,
-  html.replay-ui-active.control-drawer-open body.camera-view-active .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode::before{
+  html.replay-ui-active.control-drawer-open body.flight-dashboard-view-active #controlsCard.controls-card.replay-mode::before,
+  html.replay-ui-active.control-drawer-open body.flight-dashboard-view-active .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode::before{
     content:none !important;
     display:none !important;
   }
 
-  html.replay-ui-active body.camera-view-active #cameraView.camera-view::after{
+  html.replay-ui-active body.flight-dashboard-view-active #flightDashboardView.flight-dashboard-view::after{
     content:"" !important;
     position:absolute !important;
     top:auto !important;
@@ -31229,7 +31229,7 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     pointer-events:none !important;
   }
 
-  html.replay-ui-active body.camera-view-active #controlsCard.replay-mode .replay-panel{
+  html.replay-ui-active body.flight-dashboard-view-active #controlsCard.replay-mode .replay-panel{
     height:100% !important;
     padding:5px 122px !important;
     display:flex !important;
@@ -31237,46 +31237,46 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     justify-content:center !important;
   }
 
-  html.replay-ui-active body.camera-view-active #controlsCard.replay-mode .replay-layout-row{
+  html.replay-ui-active body.flight-dashboard-view-active #controlsCard.replay-mode .replay-layout-row{
     width:min(1380px,calc(100vw - 244px)) !important;
     margin:0 auto !important;
     grid-template-columns:minmax(170px,230px) minmax(420px,1fr) !important;
     gap:22px !important;
   }
 
-  html.replay-ui-active body.camera-view-active #controlsCard.replay-mode .replay-file-row{
+  html.replay-ui-active body.flight-dashboard-view-active #controlsCard.replay-mode .replay-file-row{
     padding-top:12px !important;
   }
 
-  html.replay-ui-active body.camera-view-active #controlsCard.replay-mode .replay-dropzone{
+  html.replay-ui-active body.flight-dashboard-view-active #controlsCard.replay-mode .replay-dropzone{
     min-height:40px !important;
     max-height:40px !important;
   }
 
-  html.replay-ui-active body.camera-view-active #controlsCard.replay-mode .replay-dock-close{
+  html.replay-ui-active body.flight-dashboard-view-active #controlsCard.replay-mode .replay-dock-close{
     top:50% !important;
     right:24px !important;
     transform:translateY(-50%) !important;
   }
 
-  html.replay-ui-active body.camera-view-active #controlsCard.replay-mode .replay-dock-minimize{
+  html.replay-ui-active body.flight-dashboard-view-active #controlsCard.replay-mode .replay-dock-minimize{
     top:50% !important;
     right:60px !important;
     transform:translateY(-50%) !important;
   }
 
-  html.replay-ui-active body.camera-view-active .replay-tools-panel{
+  html.replay-ui-active body.flight-dashboard-view-active .replay-tools-panel{
     top:calc((100dvh - var(--replay-transport-height)) / 2) !important;
   }
 
-  html.replay-ui-active.replay-dock-hidden body.camera-view-active{
+  html.replay-ui-active.replay-dock-hidden body.flight-dashboard-view-active{
     --replay-transport-height:0px;
   }
 
   html.replay-ui-active.replay-dock-hidden #controlsCard.controls-card.replay-mode,
   html.replay-ui-active.replay-dock-hidden .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode,
-  html.replay-ui-active.replay-dock-hidden.control-drawer-open body.camera-view-active #controlsCard.controls-card.replay-mode,
-  html.replay-ui-active.replay-dock-hidden.control-drawer-open body.camera-view-active .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode{
+  html.replay-ui-active.replay-dock-hidden.control-drawer-open body.flight-dashboard-view-active #controlsCard.controls-card.replay-mode,
+  html.replay-ui-active.replay-dock-hidden.control-drawer-open body.flight-dashboard-view-active .desktop-control-drawer-mount #controlsCard.controls-card.replay-mode{
     display:none !important;
   }
 
@@ -31682,17 +31682,17 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
 }
 
 @media (min-width:1101px) and (pointer:fine){
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active .page-wrap{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active .page-wrap{
     min-height:0 !important;
     overflow-y:hidden !important;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView{
     display:flex;
     flex:1 1 0 !important;
     min-height:0 !important;
     overflow:hidden;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView > .shell{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView > .shell{
     display:flex !important;
     flex:1 1 0;
     min-height:0 !important;
@@ -31700,10 +31700,10 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     flex-direction:column;
     align-content:normal;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-section-tabs{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-section-tabs{
     flex:0 0 auto;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-communication-card{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-communication-card{
     flex:1 1 0;
     align-self:stretch;
     min-height:0 !important;
@@ -32141,7 +32141,7 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
 }
 
 @media (min-width:768px) and (pointer:fine){
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active .page-wrap{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active .page-wrap{
     display:flex !important;
     height:100dvh !important;
     min-height:0 !important;
@@ -32151,10 +32151,10 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     gap:12px !important;
     padding-bottom:12px !important;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active .top-bar{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active .top-bar{
     flex:0 0 auto !important;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView{
     display:flex !important;
     flex:1 1 0 !important;
     height:auto !important;
@@ -32162,7 +32162,7 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     min-height:0 !important;
     overflow:hidden !important;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView > .shell{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView > .shell{
     display:flex !important;
     flex:1 1 0 !important;
     width:100% !important;
@@ -32173,10 +32173,10 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     gap:12px !important;
     overflow:hidden !important;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-section-tabs{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-section-tabs{
     flex:0 0 auto !important;
   }
-  body:not(.camera-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .comm-v3-screen{
+  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .comm-v3-screen{
     flex:1 1 0 !important;
     height:auto !important;
     max-height:100% !important;
@@ -32185,13 +32185,13 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
 }
 
 @media (min-width:901px) and (pointer:fine){
-  body.camera-view-active.dashboard-view-active #dashboardView{
+  body.flight-dashboard-view-active.dashboard-view-active #dashboardView{
     width:auto !important;
     height:auto !important;
     max-height:none !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.dashboard-view-active #dashboardView > .shell{
+  body.flight-dashboard-view-active.dashboard-view-active #dashboardView > .shell{
     display:grid !important;
     width:100% !important;
     height:100% !important;
@@ -32203,22 +32203,22 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     gap:12px !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.dashboard-view-active #dashboardView .dashboard-section-tabs{
+  body.flight-dashboard-view-active.dashboard-view-active #dashboardView .dashboard-section-tabs{
     min-height:0 !important;
   }
-  body.camera-view-active.dashboard-view-active.dashboard-communication-active #dashboardView > .shell{
+  body.flight-dashboard-view-active.dashboard-view-active.dashboard-communication-active #dashboardView > .shell{
     grid-template-rows:64px minmax(0,1fr) !important;
   }
-  body.camera-view-active.dashboard-view-active.dashboard-communication-active #dashboardView .comm-v3-screen{
+  body.flight-dashboard-view-active.dashboard-view-active.dashboard-communication-active #dashboardView .comm-v3-screen{
     width:100% !important;
     height:100% !important;
     max-height:none !important;
     min-height:0 !important;
   }
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView > .shell{
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView > .shell{
     grid-template-rows:64px minmax(0,2fr) minmax(0,3fr) !important;
   }
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView :is(.row-top,.row-bottom){
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView :is(.row-top,.row-bottom){
     width:100% !important;
     height:100% !important;
     min-height:0 !important;
@@ -32226,26 +32226,26 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     align-items:stretch !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView :is(.row-top,.row-bottom) > .card-base{
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView :is(.row-top,.row-bottom) > .card-base{
     height:100% !important;
     min-height:0 !important;
     max-height:none !important;
     overflow:hidden !important;
   }
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .main-card.status-card.status-map-only,
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .main-card.status-card.status-map-only .status-map-layout,
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .main-card.status-card.status-map-only :is(.status-map-panel,.status-flight-preview){
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .main-card.status-card.status-map-only,
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .main-card.status-card.status-map-only .status-map-layout,
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .main-card.status-card.status-map-only :is(.status-map-panel,.status-flight-preview){
     height:100% !important;
     min-height:0 !important;
     max-height:none !important;
   }
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .charts-card{
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .charts-card{
     display:grid !important;
     grid-template-rows:auto minmax(0,1fr) !important;
   }
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .chart-row,
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .chart-box,
-  body.camera-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .chart-canvas-stage{
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .chart-row,
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .chart-box,
+  body.flight-dashboard-view-active.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .chart-canvas-stage{
     min-height:0 !important;
     overflow:hidden !important;
   }
@@ -33154,12 +33154,12 @@ html.status-map-expanded #statusMapViewport.is-expanded .status-map-card{display
 /* Keep the same live WebGL viewport visible while the desktop map is expanded. */
 @media (min-width:901px) and (pointer:fine){
   html.status-map-expanded #statusMapViewport.is-expanded .status-map-actions{left:auto;right:0;bottom:12px}
-  html.status-map-expanded body.camera-view-active #statusMapViewport.is-expanded .status-map-actions{
+  html.status-map-expanded body.flight-dashboard-view-active #statusMapViewport.is-expanded .status-map-actions{
     position:fixed;left:auto;right:var(--camera-right-edge);
     bottom:calc(var(--camera-bottom-map-bottom) + var(--camera-bottom-map-height) + 12px);
   }
   html.status-map-expanded body > #gyro3dViewport:not(.is-expanded),
-  html.status-map-expanded body.camera-view-active > #gyro3dViewport.is-camera-preview-mounted:not(.is-expanded){
+  html.status-map-expanded body.flight-dashboard-view-active > #gyro3dViewport.is-camera-preview-mounted:not(.is-expanded){
     position:fixed !important;inset:auto !important;
     right:var(--camera-right-edge,24px) !important;
     bottom:var(--camera-bottom-map-bottom,32px) !important;
@@ -33173,7 +33173,7 @@ html.status-map-expanded #statusMapViewport.is-expanded .status-map-card{display
   }
   html.status-map-expanded body > #gyro3dViewport:not(.is-expanded) :is(.gyro3d-expanded-hud,.status-expanded-metrics){display:none !important}
   html.status-map-expanded body > #gyro3dViewport:not(.is-expanded) > .status-gyro-actions,
-  html.status-map-expanded body.camera-view-active > #gyro3dViewport.is-camera-preview-mounted:not(.is-expanded) > .status-gyro-actions{
+  html.status-map-expanded body.flight-dashboard-view-active > #gyro3dViewport.is-camera-preview-mounted:not(.is-expanded) > .status-gyro-actions{
     display:flex !important;position:absolute !important;inset:auto !important;left:8px !important;bottom:8px !important;
   }
   html.status-map-expanded body > #gyro3dViewport:not(.is-expanded) #gyro3dMapCloseBtn{display:inline-flex !important}
@@ -33694,7 +33694,7 @@ html.phone-landscape-layout body.dashboard-view-active #gyro3dViewport > .gyro3d
 #gyro3dViewport .gyro-terrain-credit[hidden],#gyro3dViewport .gyro-terrain-credit [hidden]{display:none}
 
 @media(min-width:901px){
-  body.camera-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted{cursor:grab !important}
+  body.flight-dashboard-view-active.camera-gyro-plus-layout #gyro3dViewport.is-camera-gyro-plus-mounted{cursor:grab !important}
 }
 
 @media(max-width:900px){
@@ -33991,7 +33991,7 @@ html[data-theme] body.online-mission-viewer{display:block;height:100dvh;overflow
   .camera-status-item[data-status-detail]:is(:hover,[aria-expanded="true"]) span{color:#fff}
   .camera-status-item[data-status-detail]:focus-visible{outline:1px solid #ffffffb3;outline-offset:3px;border-radius:3px}
 
-  body.camera-view-active .status-detail-card:not(.hidden){
+  body.flight-dashboard-view-active .status-detail-card:not(.hidden){
     position:fixed;top:var(--side-card-top);left:var(--side-card-left);z-index:90935;box-sizing:border-box;display:flex;flex-direction:column;
     width:min(350px,calc(100vw - 36px));max-height:calc(100dvh - var(--side-card-top) - 12px);padding:16px;overflow:hidden auto;scrollbar-width:none;
     border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;
@@ -34132,7 +34132,7 @@ html[data-theme] body.online-mission-viewer{display:block;height:100dvh;overflow
   }
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-long{display:inline;font-style:normal}
   #controlCenterPanel:not(.is-detail):not(#_) .scene3d-compact{display:none}
-  body:not(.camera-view-active) #controlCenterPanel:not(.is-detail):not(#_) .control-center-display{display:none}
+  body:not(.flight-dashboard-view-active) #controlCenterPanel:not(.is-detail):not(#_) .control-center-display{display:none}
   #controlCenterPanel:not(.is-detail):not(#_) :is(.control-center-sim-start,.control-center-scene > summary) > span{display:block}
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-sim-start[hidden]{display:none !important}
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle],.control-center-sim-start):disabled{opacity:.38;cursor:not-allowed}
@@ -34250,7 +34250,7 @@ html[data-theme] body.online-mission-viewer{display:block;height:100dvh;overflow
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status{flex:0 0 auto !important;display:grid !important;gap:2px !important;text-align:right !important;white-space:nowrap !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status > *{white-space:nowrap !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="fw"]{padding-top:20px !important}
-  body.camera-view-active #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"]{padding-top:12px !important}
+  body.flight-dashboard-view-active #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"]{padding-top:12px !important}
 
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-detail-list{display:block !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-detail-list .settings-row{width:100% !important;padding-inline:0 !important;border-left:0 !important}

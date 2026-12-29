@@ -21,7 +21,7 @@
     function syncDesktopMapFlightHud(){
       const mount = document.getElementById("cameraMapFlightHudMount");
       const active = !!mount && isDesktopLayout() && isStatusMapViewportExpanded() &&
-        document.body.classList.contains("camera-view-active");
+        document.body.classList.contains("flight-dashboard-view-active");
       if(active && !desktopMapFlightHudPortal.length){
         ["#cameraSystemStatusBar", ".camera-flight-instruments", "#cameraMapCredit"].forEach(selector=>{
           const node = document.querySelector(selector);
@@ -155,7 +155,7 @@
       document.body.classList.remove("dashboard-drawer-open");
       document.body.classList.remove("dashboard-view-active");
       const finish = ()=>{
-        if(document.body.classList.contains("camera-view-active")){
+        if(document.body.classList.contains("flight-dashboard-view-active")){
           el.dashboardView.classList.add("hidden");
           el.dashboardView.setAttribute("aria-hidden", "true");
         }

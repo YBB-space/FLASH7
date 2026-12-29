@@ -96,7 +96,7 @@
   }
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-long{display:inline;font-style:normal}
   #controlCenterPanel:not(.is-detail):not(#_) .scene3d-compact{display:none}
-  body:not(.camera-view-active) #controlCenterPanel:not(.is-detail):not(#_) .control-center-display{display:none}
+  body:not(.flight-dashboard-view-active) #controlCenterPanel:not(.is-detail):not(#_) .control-center-display{display:none}
   #controlCenterPanel:not(.is-detail):not(#_) :is(.control-center-sim-start,.control-center-scene > summary) > span{display:block}
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-sim-start[hidden]{display:none !important}
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle],.control-center-sim-start):disabled{opacity:.38;cursor:not-allowed}
@@ -214,7 +214,7 @@
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status{flex:0 0 auto !important;display:grid !important;gap:2px !important;text-align:right !important;white-space:nowrap !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status > *{white-space:nowrap !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="fw"]{padding-top:20px !important}
-  body.camera-view-active #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"]{padding-top:12px !important}
+  body.flight-dashboard-view-active #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"]{padding-top:12px !important}
 
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-detail-list{display:block !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-detail-list .settings-row{width:100% !important;padding-inline:0 !important;border-left:0 !important}

@@ -3,7 +3,7 @@ const near=(a,b,t=1e-6)=>assert.ok(Math.abs(a-b)<=t,`${a} != ${b}`);
 const c=vm.createContext({console,Math,Date,DEG_TO_RAD:Math.PI/180,clampLocal:(n,a,b)=>Math.max(a,Math.min(b,n)),
  vec3Normalize:v=>{const n=Math.hypot(...v);return v.map(x=>x/n);},smoothGyroStep:(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);},
  getGyroSceneMetersPerUnit:v=>v,SIM_LAUNCH_SITE:{lat:31.04981,lon:-103.54731},
- gyroPathState:{originLat:null,originLon:null},welcomeSimulationMode:null,simEnabled:false,replaySourceActive:false,replayUiActive:false,gyroGl:{terrain:{count:3}}});
+ gyroPathState:{originLat:null,originLon:null},welcomeSimulationMode:null,simEnabled:false,isReplayDataSourceActive:false,isReplayScreenActive:false,gyroGl:{terrain:{count:3}}});
 vm.runInContext(fs.readFileSync('scripts/ui/shared/scene3d-terrain.js','utf8'),c);
 const run=x=>vm.runInContext(x,c);
 // A real vehicle without a GPS origin must never be placed on the default map point.
@@ -14,7 +14,7 @@ run('Object.assign(gyroTerrainState,{status:"ready",originLat:36.5,originLon:127
 c.gyroPathState.originLat=36.51;assert.equal(run('isGyroTerrainVisible()'),false,'terrain of another place is hidden immediately');
 c.gyroPathState.originLat=c.gyroPathState.originLon=null;assert.equal(run('isGyroTerrainVisible()'),false);
 c.simEnabled=true;assert.equal(run('getGyroTerrainOrigin()').lat,31.04981,'simulation launches from its own site');
-c.replaySourceActive=true;assert.equal(run('getGyroTerrainOrigin()'),null,'replay uses its recorded GPS only');c.replaySourceActive=false;
+c.isReplayDataSourceActive=true;assert.equal(run('getGyroTerrainOrigin()'),null,'replay uses its recorded GPS only');c.isReplayDataSourceActive=false;
 // Bounded requests: one zoom level each, only what covers the displayed ground.
 for(const lat of [33,36.5,38.9])for(const level of [0,1,2]){const w=run(`getGyroTerrainTileWindow(${lat},127.9,GYRO_TERRAIN.mapLevels[${level}].zoom,GYRO_TERRAIN.mapLevels[${level}].spanM)`);assert.ok((w.maxX-w.minX+1)*(w.maxY-w.minY+1)<=64);assert.ok(w.left>=0&&w.top>=0&&w.left+w.span<=w.width+1e-6&&w.top+w.span<=w.height+1e-6);}
 // Synthetic slope: 0.1 m/m up to the east, 0.05 m/m up to the north.

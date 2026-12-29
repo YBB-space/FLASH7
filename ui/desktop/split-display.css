@@ -1,6 +1,6 @@
 .desktop-split-settings{display:none}
 @media(min-width:768px) and (pointer:fine){
-  body.camera-view-active .desktop-split-settings{display:flex;justify-content:space-between;width:100%;padding:13px 0;color:#dedede;background:none;border:0;border-top:1px solid #ffffff14;text-align:left;cursor:pointer;font:600 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  body.flight-dashboard-view-active .desktop-split-settings{display:flex;justify-content:space-between;width:100%;padding:13px 0;color:#dedede;background:none;border:0;border-top:1px solid #ffffff14;text-align:left;cursor:pointer;font:600 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   .desktop-split-settings span:last-child{color:#999;font-weight:400}
 }
 .split-entry{

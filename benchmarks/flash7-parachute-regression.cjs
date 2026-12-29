@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const near=(a,b,t=1e-6)=>assert.ok(Math.abs(a-b)<=t,`${a} != ${b}`),core=fs.readFileSync('scripts/flash7-core.js','utf8');
 const c=vm.createContext({console,Math,Date,DEG_TO_RAD:Math.PI/180,clampLocal:(n,a,b)=>Math.max(a,Math.min(b,n)),GYRO_TRAIL_BASE_METERS_PER_UNIT:4.2,GYRO_ROCKET_TARGET_LENGTH:1.56,
- GYRO_CAMERA_DEFAULT:{yawDeg:222},getGyroRocketActualHeightM:()=>3.409,gyroRocketMeshKey:'araea_i',gyroGl:{recovery:{}},simEnabled:false,replaySourceActive:false,replayUiActive:false,
+ GYRO_CAMERA_DEFAULT:{yawDeg:222},getGyroRocketActualHeightM:()=>3.409,gyroRocketMeshKey:'araea_i',gyroGl:{recovery:{}},simEnabled:false,isReplayDataSourceActive:false,isReplayScreenActive:false,
  parachuteDeployLatched:false,parachuteDeployChannel:0,missionAlarmSignalsPrimaryDeployment:()=>false,missionAlarmSignalsSecondaryDeployment:()=>false,simState:{}});
 for(const name of ['vec3Sub','vec3Cross','vec3Length','vec3Normalize','mat4LookAt','mat4Perspective','quatNormalize','quatSlerpShortest','quatMul','quatFromAxisAngle','quatRotateVector']){
  const tail=core.slice(core.indexOf('    function '+name+'(')),next=tail.slice(1).search(/^    (?:async )?function /m);vm.runInContext(tail.slice(0,next+1),c);

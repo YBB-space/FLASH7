@@ -20,7 +20,7 @@ function getGyroTerrainOffsetM(latA,lonA,latB,lonB){
   return Math.hypot((latA-latB)*111320,(lonA-lonB)*111320*Math.cos(latA*DEG_TO_RAD));
 }
 function isSimulatedLaunchSite(){
-  return welcomeSimulationMode==="flight" || (simEnabled && !replaySourceActive && !replayUiActive);
+  return welcomeSimulationMode==="flight" || (simEnabled && !isReplayDataSourceActive && !isReplayScreenActive);
 }
 // Only an origin accepted from GPS in this session may select a real place.
 // The simulator publishes GPS at its launch site, so that point is known before it starts.

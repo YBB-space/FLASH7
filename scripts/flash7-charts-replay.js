@@ -1103,7 +1103,7 @@
       if(!el.igniteBtn||!el.abortBtn){ updateControlAccessUI(st); return; }
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive || isAraeaSimulationRunning());
       const storageGuard = getSequenceStorageGuard();
-      const readyEligible = !replaySourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
+      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
       if(isAraeaFlightSimulation()){
         el.igniteBtn.disabled = running && !simState.landed;
         el.abortBtn.disabled = !isAraeaSimulationRunning();
@@ -1125,7 +1125,7 @@
         updateVirtualMissionButtonUi();
         return;
       }
-      if(replaySourceActive){
+      if(isReplayDataSourceActive){
         el.igniteBtn.disabled = true;
         el.abortBtn.disabled = true;
         setIgniteButtonLabel("sequenceStartBtn");
@@ -1186,7 +1186,7 @@
     function updateMobileSequenceStatusLabel(seqActive, st, lockout){
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive);
       const storageGuard = getSequenceStorageGuard();
-      const readyEligible = !replaySourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
+      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
       let label = "불가";
       let iconTone = "tone-gray";
       if(lockout){
@@ -1283,11 +1283,11 @@
       replayMissionRuntime.blocks = runtimeBlocks;
       replayMissionRuntime.prepared = true;
       replayMissionRuntime.enabled = runtimeBlocks.length > 0;
-      const modeLabel = replaySourceActive ? "Replay avionics" : "Mission runtime";
+      const modeLabel = isReplayDataSourceActive ? "Replay avionics" : "Mission runtime";
       if(replayMissionRuntime.enabled){
-        addLogLine(modeLabel + " armed: " + runtimeBlocks.length + " mission blocks", replaySourceActive ? "RPL-MSN" : "MSN");
+        addLogLine(modeLabel + " armed: " + runtimeBlocks.length + " mission blocks", isReplayDataSourceActive ? "RPL-MSN" : "MSN");
       }else{
-        addLogLine(modeLabel + ": no mission blocks to run", replaySourceActive ? "RPL-MSN" : "MSN");
+        addLogLine(modeLabel + ": no mission blocks to run", isReplayDataSourceActive ? "RPL-MSN" : "MSN");
       }
     }
 
@@ -1807,8 +1807,8 @@
       const next = (mode === DATA_SOURCE_REPLAY) ? DATA_SOURCE_REPLAY : DATA_SOURCE_LIVE;
       if(activeDataSource === next) return;
       activeDataSource = next;
-      replaySourceActive = (next === DATA_SOURCE_REPLAY);
-      if(replaySourceActive){
+      isReplayDataSourceActive = (next === DATA_SOURCE_REPLAY);
+      if(isReplayDataSourceActive){
         prepareReplayMissionRuntime();
       }else{
         resetReplayMissionRuntime();
@@ -2138,7 +2138,7 @@
     function updateReplayLinkStatusButton(){
       const button = el.replayLinkStatusBtn;
       if(!button) return;
-      const visible = !!replayUiActive && !!replayState.appCommunicationRecorded;
+      const visible = !!isReplayScreenActive && !!replayState.appCommunicationRecorded;
       button.classList.toggle("hidden", !visible);
       button.style.display = visible ? "" : "none";
       button.setAttribute("aria-hidden", visible ? "false" : "true");
@@ -2186,7 +2186,7 @@
     function setReplayLinkStatusVisible(visible){
       const show =
         !!visible &&
-        !!replayUiActive &&
+        !!isReplayScreenActive &&
         !!replayState.appCommunicationRecorded;
       replayLinkStatusOpen = show;
       if(el.replayLinkStatusOverlay){
@@ -2289,7 +2289,7 @@
     }
 
     function setReplayHudLiveVisible(visible){
-      const show = !!visible && !!replayUiActive;
+      const show = !!visible && !!isReplayScreenActive;
       if(el.replayHudLiveOverlay){
         setOverlayVisible(el.replayHudLiveOverlay, show);
       }
@@ -2496,17 +2496,17 @@
     }
 
     function updateReplayModeUi(){
-      document.documentElement.classList.toggle("replay-ui-active", !!replayUiActive);
-      if(!replayUiActive){
+      document.documentElement.classList.toggle("replay-ui-active", !!isReplayScreenActive);
+      if(!isReplayScreenActive){
         setReplayToolsPanelOpen(false);
         setReplayLinkStatusVisible(false);
       }
       if(el.controlsCard){
-        el.controlsCard.classList.toggle("replay-mode", replayUiActive);
+        el.controlsCard.classList.toggle("replay-mode", isReplayScreenActive);
       }
       if(el.replayPanel){
-        el.replayPanel.classList.toggle("hidden", !replayUiActive);
-        el.replayPanel.setAttribute("aria-hidden", replayUiActive ? "false" : "true");
+        el.replayPanel.classList.toggle("hidden", !isReplayScreenActive);
+        el.replayPanel.setAttribute("aria-hidden", isReplayScreenActive ? "false" : "true");
       }
       syncReplayDockVisibility();
       if(el.replayOpenBtns && el.replayOpenBtns.length){
@@ -2575,7 +2575,7 @@
     }
 
     function syncReplayDockVisibility(){
-      const hidden = !!replayUiActive && !!replayDockHidden;
+      const hidden = !!isReplayScreenActive && !!replayDockHidden;
       document.documentElement.classList.toggle("replay-dock-hidden", hidden);
       if(el.replayDockMinimizeBtn){
         el.replayDockMinimizeBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
@@ -2587,7 +2587,7 @@
     }
 
     function setReplayDockHidden(hidden){
-      replayDockHidden = !!hidden && !!replayUiActive;
+      replayDockHidden = !!hidden && !!isReplayScreenActive;
       if(replayDockHidden){
         setReplayAlarmEventsOpen(false);
         setReplayToolsPanelOpen(false);
@@ -3115,7 +3115,7 @@
       setLauncherPanelVisible(false);
       setMissionPanelVisible(false);
       setInspectionPanelVisible(false);
-      replayUiActive = true;
+      isReplayScreenActive = true;
       replayDockHidden = false;
       if(!replayState.samples.length){
         showReplayDataPicker();
@@ -3136,7 +3136,7 @@
         setWelcomeConnectVisible(false);
       }
       if(typeof window.__flashSetActiveView === "function") window.__flashSetActiveView("Dashboard");
-      if(!replayUiActive){
+      if(!isReplayScreenActive){
         enterReplayMode();
       }else{
         updateReplayModeUi();
@@ -3370,7 +3370,7 @@
       setReplayAlarmEventsOpen(false);
       setReplayDockHidden(false);
       cancelReplaySeekProcessing();
-      replayUiActive = false;
+      isReplayScreenActive = false;
       pauseReplayPlayback({silent:true});
       sendBoardMissionSimControl(false).catch(()=>{});
       setActiveDataSource(DATA_SOURCE_LIVE);
@@ -4487,6 +4487,319 @@
       return crc & 0xFFFF;
     }
 
+    function decodeReplaySamplePayload(dv, payloadOffset, headerTsMs, recVersion, recType, payloadSize){
+      if((recVersion === 1 || recVersion === 0) &&
+                 (recType === 1 || recType === 0) &&
+                 payloadSize >= REPLAY_BIN_SAMPLE_PAYLOAD_BYTES) return decodeReplayLegacySample(dv, payloadOffset, headerTsMs);
+      if(recVersion === 5 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V5_PAYLOAD_BYTES) return decodeReplayV5Sample(dv, payloadOffset, headerTsMs);
+      if((recVersion === 4 || recVersion === 6) &&
+                 recType === 1 &&
+                 payloadSize >= (recVersion === 6
+                   ? REPLAY_BIN_SAMPLE_APP_V6_PAYLOAD_BYTES
+                   : REPLAY_BIN_SAMPLE_V4_PAYLOAD_BYTES)) return decodeReplayV4OrV6Sample(dv, payloadOffset, headerTsMs, recVersion);
+      if(recVersion === 3 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V3_PAYLOAD_BYTES) return decodeReplayV3Sample(dv, payloadOffset, headerTsMs);
+      if(recVersion === 2 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V2_PAYLOAD_BYTES) return decodeReplayV2Sample(dv, payloadOffset, headerTsMs);
+      return null;
+    }
+
+    function decodeReplayLegacySample(dv, payloadOffset, headerTsMs){
+      const base = payloadOffset;
+      const sample = {
+        t: dv.getFloat32(base + 0, true),
+        p: dv.getFloat32(base + 4, true),
+        ax: dv.getFloat32(base + 8, true),
+        ay: dv.getFloat32(base + 12, true),
+        az: dv.getFloat32(base + 16, true),
+        gx: dv.getFloat32(base + 20, true),
+        gy: dv.getFloat32(base + 24, true),
+        gz: dv.getFloat32(base + 28, true),
+        iv: dv.getFloat32(base + 32, true),
+        bp: dv.getUint8(base + 36),
+        ut: dv.getUint32(base + 37, true),
+        lt: dv.getUint16(base + 41, true),
+        ct: dv.getUint16(base + 43, true),
+        hz: dv.getUint16(base + 45, true),
+        s: dv.getUint8(base + 47),
+        ic: dv.getUint8(base + 48),
+        r: dv.getUint8(base + 49),
+        gs: dv.getUint8(base + 50),
+        st: dv.getUint8(base + 51),
+        td: dv.getInt32(base + 52, true),
+        uw: dv.getUint8(base + 56),
+        ab: dv.getUint8(base + 57),
+        ar: dv.getUint8(base + 58),
+        m: dv.getUint8(base + 59),
+        rs: dv.getUint8(base + 60),
+        rf: dv.getUint8(base + 61),
+        rm: dv.getUint8(base + 62),
+        ss: dv.getUint8(base + 63),
+        sm: dv.getUint8(base + 64),
+        wq: dv.getUint32(base + 65, true),
+        we: dv.getUint8(base + 69)
+      };
+      return sample;
+    }
+
+    function decodeReplayV5Sample(dv, payloadOffset, headerTsMs){
+      const base = payloadOffset;
+      const flags = dv.getUint16(base + 34, true);
+      const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
+      const thrustMilliKgf = dv.getInt32(base + 40, true);
+      const lcFlags = dv.getUint16(base + 50, true);
+      const gpsLatE7 = dv.getInt32(base + 52, true);
+      const gpsLonE7 = dv.getInt32(base + 56, true);
+      const gpsAltCm = dv.getInt32(base + 60, true);
+      const gpsFlags = dv.getUint16(base + 66, true);
+      const rawAccelMilliG = dv.getUint16(base + 68, true);
+      const coastAccelMilliG = dv.getUint16(base + 70, true);
+      const sample = {
+        t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
+        p: dv.getFloat32(base + 0, true),
+        alt_m: dv.getFloat32(base + 4, true),
+        ax: dv.getInt16(base + 8, true) / 1000,
+        ay: dv.getInt16(base + 10, true) / 1000,
+        az: dv.getInt16(base + 12, true) / 1000,
+        gx: dv.getInt16(base + 14, true) / 10,
+        gy: dv.getInt16(base + 16, true) / 10,
+        gz: dv.getInt16(base + 18, true) / 10,
+        gr: dv.getInt16(base + 20, true) / 100,
+        gp: dv.getInt16(base + 22, true) / 100,
+        gyw: dv.getInt16(base + 24, true) / 100,
+        ga: (flags >>> 1) & 1,
+        td: dv.getInt32(base + 26, true),
+        lt: dv.getUint16(base + 30, true) / 1000,
+        ct: dv.getUint16(base + 32, true),
+        st: dv.getUint8(base + 36),
+        r: dv.getUint8(base + 37),
+        ar: dv.getUint8(base + 38),
+        m: dv.getUint8(base + 39),
+        lc_raw: dv.getInt32(base + 44, true),
+        hz: dv.getUint16(base + 48, true),
+        hx_hz: dv.getUint16(base + 48, true),
+        lc_ready: (lcFlags >>> 0) & 1,
+        lc_raw_ok: (lcFlags >>> 1) & 1,
+        lc_sat: (lcFlags >>> 2) & 1,
+        lc_offset_ok: (lcFlags >>> 3) & 1,
+        lc_noise: LOADCELL_NOISE_DB_FALLBACK,
+        gps_lat: gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000),
+        gps_lon: gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000),
+        gps_alt: gpsAltCm === -2147483648 ? null : (gpsAltCm / 100),
+        gps_age_ms: dv.getUint16(base + 64, true),
+        gps_fix: (gpsFlags >>> 0) & 1,
+        gps_seen: (gpsFlags >>> 1) & 1,
+        gps_ready: (gpsFlags >>> 2) & 1,
+        gps_time_valid: (gpsFlags >>> 3) & 1,
+        s: (flags >>> 2) & 1,
+        sp: (flags >>> 13) & 1,
+        ic: 1,
+        uw: (flags >>> 3) & 1,
+        ab: (flags >>> 4) & 1,
+        sm: (flags >>> 5) & 1,
+        ss: (flags >>> 6) & 1,
+        bo: flags & 1,
+        flight_phase_code:storedFlightPhaseCode,
+        flight_phase:storedFlightPhaseCode != null
+          ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
+          : null,
+        deployment_state:((flags >>> 11) & 0x01) |
+          (((flags >>> 12) & 0x01) << 1) |
+          (((flags >>> 14) & 0x01) << 2),
+        deployment_flags:dv.getUint8(base + 87),
+        flight_accel_raw_g:rawAccelMilliG === 0xFFFF ? null : (rawAccelMilliG / 1000),
+        flight_accel_filtered_g:coastAccelMilliG === 0xFFFF ? null : (coastAccelMilliG / 1000),
+        flight_fast_vertical_speed_mps:dv.getInt16(base + 72, true) / 10,
+        flight_display_vertical_speed_mps:dv.getInt16(base + 74, true) / 10,
+        vertical_speed_mps:dv.getInt16(base + 74, true) / 10,
+        apogee_m:dv.getInt32(base + 76, true) / 100,
+        coast_hold_ms:dv.getUint16(base + 80, true),
+        descent_hold_ms:dv.getUint16(base + 82, true),
+        flight_transition_at_ms:dv.getUint16(base + 84, true) * 10,
+        flight_transition_reason:dv.getUint8(base + 86),
+        backup_executed:(dv.getUint8(base + 87) & (1 << 2)) ? 1 : 0,
+        ut: headerTsMs
+      };
+      return sample;
+    }
+
+    function decodeReplayV4OrV6Sample(dv, payloadOffset, headerTsMs, recVersion){
+      const base = payloadOffset;
+      const flags = dv.getUint16(base + 34, true);
+      const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
+      const thrustMilliKgf = dv.getInt32(base + 40, true);
+      const lcFlags = dv.getUint16(base + 50, true);
+      const gpsLatE7 = dv.getInt32(base + 52, true);
+      const gpsLonE7 = dv.getInt32(base + 56, true);
+      const gpsAltCm = dv.getInt32(base + 60, true);
+      const gpsFlags = dv.getUint16(base + 66, true);
+      const encodedActualSpeed = recVersion === 6
+        ? dv.getUint16(base + 78, true)
+        : 0;
+      const sample = {
+        t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
+        p: dv.getFloat32(base + 0, true),
+        alt_m: dv.getFloat32(base + 4, true),
+        ax: dv.getInt16(base + 8, true) / 1000,
+        ay: dv.getInt16(base + 10, true) / 1000,
+        az: dv.getInt16(base + 12, true) / 1000,
+        gx: dv.getInt16(base + 14, true) / 10,
+        gy: dv.getInt16(base + 16, true) / 10,
+        gz: dv.getInt16(base + 18, true) / 10,
+        gr: dv.getInt16(base + 20, true) / 100,
+        gp: dv.getInt16(base + 22, true) / 100,
+        gyw: dv.getInt16(base + 24, true) / 100,
+        ga: (flags >>> 1) & 1,
+        td: dv.getInt32(base + 26, true),
+        lt: dv.getUint16(base + 30, true) / 1000,
+        ct: dv.getUint16(base + 32, true),
+        st: dv.getUint8(base + 36),
+        r: dv.getUint8(base + 37),
+        ar: dv.getUint8(base + 38),
+        m: dv.getUint8(base + 39),
+        lc_raw: dv.getInt32(base + 44, true),
+        hz: dv.getUint16(base + 48, true),
+        hx_hz: dv.getUint16(base + 48, true),
+        lc_ready: (lcFlags >>> 0) & 1,
+        lc_raw_ok: (lcFlags >>> 1) & 1,
+        lc_sat: (lcFlags >>> 2) & 1,
+        lc_offset_ok: (lcFlags >>> 3) & 1,
+        lc_noise: LOADCELL_NOISE_DB_FALLBACK,
+        gps_lat: gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000),
+        gps_lon: gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000),
+        gps_alt: gpsAltCm === -2147483648 ? null : (gpsAltCm / 100),
+        gps_age_ms: dv.getUint16(base + 64, true),
+        gps_fix: (gpsFlags >>> 0) & 1,
+        gps_seen: (gpsFlags >>> 1) & 1,
+        gps_ready: (gpsFlags >>> 2) & 1,
+        gps_time_valid: (gpsFlags >>> 3) & 1,
+        speed_mps:(encodedActualSpeed & 0x8000)
+          ? ((encodedActualSpeed & 0x7FFF) / 10)
+          : null,
+        actual_speed_recorded:(encodedActualSpeed & 0x8000) ? 1 : 0,
+        actual_speed_source:(encodedActualSpeed & 0x8000) ? "APP_DERIVED" : "",
+        s: (flags >>> 2) & 1,
+        sp: (flags >>> 13) & 1,
+        ic: 1,
+        uw: (flags >>> 3) & 1,
+        ab: (flags >>> 4) & 1,
+        sm: (flags >>> 5) & 1,
+        ss: (flags >>> 6) & 1,
+        bo: flags & 1,
+        flight_phase_code:storedFlightPhaseCode,
+        flight_phase:storedFlightPhaseCode != null
+          ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
+          : null,
+        deployment_state:((flags >>> 11) & 0x01) |
+          (((flags >>> 12) & 0x01) << 1) |
+          (((flags >>> 14) & 0x01) << 2),
+        ut: headerTsMs
+      };
+      if(recVersion === 6){
+        const linkFlags = dv.getUint16(base + 76, true);
+        const rssiDeciDbm = dv.getInt16(base + 72, true);
+        const rssiAgeMs = dv.getUint16(base + 74, true);
+        sample.fl_rx_hz = dv.getUint16(base + 68, true) / 10;
+        sample.fl_loss_permille = dv.getUint16(base + 70, true);
+        sample.fl_rssi_dbm = rssiDeciDbm === -32768
+          ? null
+          : (rssiDeciDbm / 10);
+        sample.fl_rssi_age_ms = rssiAgeMs === 0xFFFF ? null : rssiAgeMs;
+        sample.fl_link = (linkFlags >>> 0) & 1;
+        sample.fl_remote_valid = (linkFlags >>> 1) & 1;
+        sample.fl_stage1 = (linkFlags >>> 2) & 1;
+        sample.fl_stage2 = (linkFlags >>> 3) & 1;
+        sample.fl_role_code = (linkFlags >>> 4) & 1;
+        sample.flash_link_role = sample.fl_role_code ? "ground" : "avionics";
+        sample.fl_rssi_valid = (linkFlags >>> 5) & 1;
+        sample.fl_rx_valid = (linkFlags >>> 6) & 1;
+        sample.fl_loss_valid = (linkFlags >>> 7) & 1;
+        sample.app_link_quality_recorded = 1;
+      }
+      return sample;
+    }
+
+    function decodeReplayV3Sample(dv, payloadOffset, headerTsMs){
+      const base = payloadOffset;
+      const flags = dv.getUint16(base + 34, true);
+      const thrustMilliKgf = dv.getInt32(base + 40, true);
+      const lcFlags = dv.getUint16(base + 50, true);
+      const sample = {
+        t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
+        p: dv.getFloat32(base + 0, true),
+        alt_m: dv.getFloat32(base + 4, true),
+        ax: dv.getInt16(base + 8, true) / 1000,
+        ay: dv.getInt16(base + 10, true) / 1000,
+        az: dv.getInt16(base + 12, true) / 1000,
+        gx: dv.getInt16(base + 14, true) / 10,
+        gy: dv.getInt16(base + 16, true) / 10,
+        gz: dv.getInt16(base + 18, true) / 10,
+        gr: dv.getInt16(base + 20, true) / 100,
+        gp: dv.getInt16(base + 22, true) / 100,
+        gyw: dv.getInt16(base + 24, true) / 100,
+        ga: (flags >>> 1) & 1,
+        td: dv.getInt32(base + 26, true),
+        lt: dv.getUint16(base + 30, true) / 1000,
+        ct: dv.getUint16(base + 32, true),
+        st: dv.getUint8(base + 36),
+        r: dv.getUint8(base + 37),
+        ar: dv.getUint8(base + 38),
+        m: dv.getUint8(base + 39),
+        lc_raw: dv.getInt32(base + 44, true),
+        hz: dv.getUint16(base + 48, true),
+        hx_hz: dv.getUint16(base + 48, true),
+        lc_ready: (lcFlags >>> 0) & 1,
+        lc_raw_ok: (lcFlags >>> 1) & 1,
+        lc_sat: (lcFlags >>> 2) & 1,
+        lc_offset_ok: (lcFlags >>> 3) & 1,
+        lc_noise: LOADCELL_NOISE_DB_FALLBACK,
+        s: (flags >>> 2) & 1,
+        ic: 1,
+        uw: (flags >>> 3) & 1,
+        ab: (flags >>> 4) & 1,
+        sm: (flags >>> 5) & 1,
+        ss: (flags >>> 6) & 1,
+        bo: flags & 1,
+        ut: headerTsMs
+      };
+      return sample;
+    }
+
+    function decodeReplayV2Sample(dv, payloadOffset, headerTsMs){
+      const base = payloadOffset;
+      const flags = dv.getUint16(base + 34, true);
+      const sample = {
+        t: 0,
+        p: dv.getFloat32(base + 0, true),
+        alt_m: dv.getFloat32(base + 4, true),
+        ax: dv.getInt16(base + 8, true) / 1000,
+        ay: dv.getInt16(base + 10, true) / 1000,
+        az: dv.getInt16(base + 12, true) / 1000,
+        gx: dv.getInt16(base + 14, true) / 10,
+        gy: dv.getInt16(base + 16, true) / 10,
+        gz: dv.getInt16(base + 18, true) / 10,
+        gr: dv.getInt16(base + 20, true) / 100,
+        gp: dv.getInt16(base + 22, true) / 100,
+        gyw: dv.getInt16(base + 24, true) / 100,
+        ga: (flags >>> 1) & 1,
+        td: dv.getInt32(base + 26, true),
+        lt: dv.getUint16(base + 30, true) / 1000,
+        ct: dv.getUint16(base + 32, true),
+        st: dv.getUint8(base + 36),
+        r: dv.getUint8(base + 37),
+        ar: dv.getUint8(base + 38),
+        m: dv.getUint8(base + 39),
+        s: (flags >>> 2) & 1,
+        ic: 1,
+        uw: (flags >>> 3) & 1,
+        ab: (flags >>> 4) & 1,
+        sm: (flags >>> 5) & 1,
+        ss: (flags >>> 6) & 1,
+        bo: flags & 1,
+        ut: headerTsMs,
+        hz: 200
+      };
+      return sample;
+    }
+
     function replayParseBinRecordRange(dv, startOffset, endOffset, marker){
       const start = Math.max(0, Number(startOffset) || 0);
       const end = Math.min(dv.byteLength, Number(endOffset) || dv.byteLength);
@@ -4625,301 +4938,9 @@
               : null
           });
           replayHasStoredMissionAlarms = true;
-        }else if((recVersion === 1 || recVersion === 0) &&
-                 (recType === 1 || recType === 0) &&
-                 payloadSize >= REPLAY_BIN_SAMPLE_PAYLOAD_BYTES){
-          const base = payloadOffset;
-          const sample = {
-            t: dv.getFloat32(base + 0, true),
-            p: dv.getFloat32(base + 4, true),
-            ax: dv.getFloat32(base + 8, true),
-            ay: dv.getFloat32(base + 12, true),
-            az: dv.getFloat32(base + 16, true),
-            gx: dv.getFloat32(base + 20, true),
-            gy: dv.getFloat32(base + 24, true),
-            gz: dv.getFloat32(base + 28, true),
-            iv: dv.getFloat32(base + 32, true),
-            bp: dv.getUint8(base + 36),
-            ut: dv.getUint32(base + 37, true),
-            lt: dv.getUint16(base + 41, true),
-            ct: dv.getUint16(base + 43, true),
-            hz: dv.getUint16(base + 45, true),
-            s: dv.getUint8(base + 47),
-            ic: dv.getUint8(base + 48),
-            r: dv.getUint8(base + 49),
-            gs: dv.getUint8(base + 50),
-            st: dv.getUint8(base + 51),
-            td: dv.getInt32(base + 52, true),
-            uw: dv.getUint8(base + 56),
-            ab: dv.getUint8(base + 57),
-            ar: dv.getUint8(base + 58),
-            m: dv.getUint8(base + 59),
-            rs: dv.getUint8(base + 60),
-            rf: dv.getUint8(base + 61),
-            rm: dv.getUint8(base + 62),
-            ss: dv.getUint8(base + 63),
-            sm: dv.getUint8(base + 64),
-            wq: dv.getUint32(base + 65, true),
-            we: dv.getUint8(base + 69)
-          };
-
-          appendSample(sample, headerTsMs);
-        }else if(recVersion === 5 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V5_PAYLOAD_BYTES){
-          const base = payloadOffset;
-          const flags = dv.getUint16(base + 34, true);
-          const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
-          const thrustMilliKgf = dv.getInt32(base + 40, true);
-          const lcFlags = dv.getUint16(base + 50, true);
-          const gpsLatE7 = dv.getInt32(base + 52, true);
-          const gpsLonE7 = dv.getInt32(base + 56, true);
-          const gpsAltCm = dv.getInt32(base + 60, true);
-          const gpsFlags = dv.getUint16(base + 66, true);
-          const rawAccelMilliG = dv.getUint16(base + 68, true);
-          const coastAccelMilliG = dv.getUint16(base + 70, true);
-          const sample = {
-            t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
-            p: dv.getFloat32(base + 0, true),
-            alt_m: dv.getFloat32(base + 4, true),
-            ax: dv.getInt16(base + 8, true) / 1000,
-            ay: dv.getInt16(base + 10, true) / 1000,
-            az: dv.getInt16(base + 12, true) / 1000,
-            gx: dv.getInt16(base + 14, true) / 10,
-            gy: dv.getInt16(base + 16, true) / 10,
-            gz: dv.getInt16(base + 18, true) / 10,
-            gr: dv.getInt16(base + 20, true) / 100,
-            gp: dv.getInt16(base + 22, true) / 100,
-            gyw: dv.getInt16(base + 24, true) / 100,
-            ga: (flags >>> 1) & 1,
-            td: dv.getInt32(base + 26, true),
-            lt: dv.getUint16(base + 30, true) / 1000,
-            ct: dv.getUint16(base + 32, true),
-            st: dv.getUint8(base + 36),
-            r: dv.getUint8(base + 37),
-            ar: dv.getUint8(base + 38),
-            m: dv.getUint8(base + 39),
-            lc_raw: dv.getInt32(base + 44, true),
-            hz: dv.getUint16(base + 48, true),
-            hx_hz: dv.getUint16(base + 48, true),
-            lc_ready: (lcFlags >>> 0) & 1,
-            lc_raw_ok: (lcFlags >>> 1) & 1,
-            lc_sat: (lcFlags >>> 2) & 1,
-            lc_offset_ok: (lcFlags >>> 3) & 1,
-            lc_noise: LOADCELL_NOISE_DB_FALLBACK,
-            gps_lat: gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000),
-            gps_lon: gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000),
-            gps_alt: gpsAltCm === -2147483648 ? null : (gpsAltCm / 100),
-            gps_age_ms: dv.getUint16(base + 64, true),
-            gps_fix: (gpsFlags >>> 0) & 1,
-            gps_seen: (gpsFlags >>> 1) & 1,
-            gps_ready: (gpsFlags >>> 2) & 1,
-            gps_time_valid: (gpsFlags >>> 3) & 1,
-            s: (flags >>> 2) & 1,
-            sp: (flags >>> 13) & 1,
-            ic: 1,
-            uw: (flags >>> 3) & 1,
-            ab: (flags >>> 4) & 1,
-            sm: (flags >>> 5) & 1,
-            ss: (flags >>> 6) & 1,
-            bo: flags & 1,
-            flight_phase_code:storedFlightPhaseCode,
-            flight_phase:storedFlightPhaseCode != null
-              ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
-              : null,
-            deployment_state:((flags >>> 11) & 0x01) |
-              (((flags >>> 12) & 0x01) << 1) |
-              (((flags >>> 14) & 0x01) << 2),
-            deployment_flags:dv.getUint8(base + 87),
-            flight_accel_raw_g:rawAccelMilliG === 0xFFFF ? null : (rawAccelMilliG / 1000),
-            flight_accel_filtered_g:coastAccelMilliG === 0xFFFF ? null : (coastAccelMilliG / 1000),
-            flight_fast_vertical_speed_mps:dv.getInt16(base + 72, true) / 10,
-            flight_display_vertical_speed_mps:dv.getInt16(base + 74, true) / 10,
-            vertical_speed_mps:dv.getInt16(base + 74, true) / 10,
-            apogee_m:dv.getInt32(base + 76, true) / 100,
-            coast_hold_ms:dv.getUint16(base + 80, true),
-            descent_hold_ms:dv.getUint16(base + 82, true),
-            flight_transition_at_ms:dv.getUint16(base + 84, true) * 10,
-            flight_transition_reason:dv.getUint8(base + 86),
-            backup_executed:(dv.getUint8(base + 87) & (1 << 2)) ? 1 : 0,
-            ut: headerTsMs
-          };
-          appendSample(sample, headerTsMs);
-        }else if((recVersion === 4 || recVersion === 6) &&
-                 recType === 1 &&
-                 payloadSize >= (recVersion === 6
-                   ? REPLAY_BIN_SAMPLE_APP_V6_PAYLOAD_BYTES
-                   : REPLAY_BIN_SAMPLE_V4_PAYLOAD_BYTES)){
-          const base = payloadOffset;
-          const flags = dv.getUint16(base + 34, true);
-          const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
-          const thrustMilliKgf = dv.getInt32(base + 40, true);
-          const lcFlags = dv.getUint16(base + 50, true);
-          const gpsLatE7 = dv.getInt32(base + 52, true);
-          const gpsLonE7 = dv.getInt32(base + 56, true);
-          const gpsAltCm = dv.getInt32(base + 60, true);
-          const gpsFlags = dv.getUint16(base + 66, true);
-          const encodedActualSpeed = recVersion === 6
-            ? dv.getUint16(base + 78, true)
-            : 0;
-          const sample = {
-            t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
-            p: dv.getFloat32(base + 0, true),
-            alt_m: dv.getFloat32(base + 4, true),
-            ax: dv.getInt16(base + 8, true) / 1000,
-            ay: dv.getInt16(base + 10, true) / 1000,
-            az: dv.getInt16(base + 12, true) / 1000,
-            gx: dv.getInt16(base + 14, true) / 10,
-            gy: dv.getInt16(base + 16, true) / 10,
-            gz: dv.getInt16(base + 18, true) / 10,
-            gr: dv.getInt16(base + 20, true) / 100,
-            gp: dv.getInt16(base + 22, true) / 100,
-            gyw: dv.getInt16(base + 24, true) / 100,
-            ga: (flags >>> 1) & 1,
-            td: dv.getInt32(base + 26, true),
-            lt: dv.getUint16(base + 30, true) / 1000,
-            ct: dv.getUint16(base + 32, true),
-            st: dv.getUint8(base + 36),
-            r: dv.getUint8(base + 37),
-            ar: dv.getUint8(base + 38),
-            m: dv.getUint8(base + 39),
-            lc_raw: dv.getInt32(base + 44, true),
-            hz: dv.getUint16(base + 48, true),
-            hx_hz: dv.getUint16(base + 48, true),
-            lc_ready: (lcFlags >>> 0) & 1,
-            lc_raw_ok: (lcFlags >>> 1) & 1,
-            lc_sat: (lcFlags >>> 2) & 1,
-            lc_offset_ok: (lcFlags >>> 3) & 1,
-            lc_noise: LOADCELL_NOISE_DB_FALLBACK,
-            gps_lat: gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000),
-            gps_lon: gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000),
-            gps_alt: gpsAltCm === -2147483648 ? null : (gpsAltCm / 100),
-            gps_age_ms: dv.getUint16(base + 64, true),
-            gps_fix: (gpsFlags >>> 0) & 1,
-            gps_seen: (gpsFlags >>> 1) & 1,
-            gps_ready: (gpsFlags >>> 2) & 1,
-            gps_time_valid: (gpsFlags >>> 3) & 1,
-            speed_mps:(encodedActualSpeed & 0x8000)
-              ? ((encodedActualSpeed & 0x7FFF) / 10)
-              : null,
-            actual_speed_recorded:(encodedActualSpeed & 0x8000) ? 1 : 0,
-            actual_speed_source:(encodedActualSpeed & 0x8000) ? "APP_DERIVED" : "",
-            s: (flags >>> 2) & 1,
-            sp: (flags >>> 13) & 1,
-            ic: 1,
-            uw: (flags >>> 3) & 1,
-            ab: (flags >>> 4) & 1,
-            sm: (flags >>> 5) & 1,
-            ss: (flags >>> 6) & 1,
-            bo: flags & 1,
-            flight_phase_code:storedFlightPhaseCode,
-            flight_phase:storedFlightPhaseCode != null
-              ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
-              : null,
-            deployment_state:((flags >>> 11) & 0x01) |
-              (((flags >>> 12) & 0x01) << 1) |
-              (((flags >>> 14) & 0x01) << 2),
-            ut: headerTsMs
-          };
-          if(recVersion === 6){
-            const linkFlags = dv.getUint16(base + 76, true);
-            const rssiDeciDbm = dv.getInt16(base + 72, true);
-            const rssiAgeMs = dv.getUint16(base + 74, true);
-            sample.fl_rx_hz = dv.getUint16(base + 68, true) / 10;
-            sample.fl_loss_permille = dv.getUint16(base + 70, true);
-            sample.fl_rssi_dbm = rssiDeciDbm === -32768
-              ? null
-              : (rssiDeciDbm / 10);
-            sample.fl_rssi_age_ms = rssiAgeMs === 0xFFFF ? null : rssiAgeMs;
-            sample.fl_link = (linkFlags >>> 0) & 1;
-            sample.fl_remote_valid = (linkFlags >>> 1) & 1;
-            sample.fl_stage1 = (linkFlags >>> 2) & 1;
-            sample.fl_stage2 = (linkFlags >>> 3) & 1;
-            sample.fl_role_code = (linkFlags >>> 4) & 1;
-            sample.flash_link_role = sample.fl_role_code ? "ground" : "avionics";
-            sample.fl_rssi_valid = (linkFlags >>> 5) & 1;
-            sample.fl_rx_valid = (linkFlags >>> 6) & 1;
-            sample.fl_loss_valid = (linkFlags >>> 7) & 1;
-            sample.app_link_quality_recorded = 1;
-          }
-          appendSample(sample, headerTsMs);
-        }else if(recVersion === 3 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V3_PAYLOAD_BYTES){
-          const base = payloadOffset;
-          const flags = dv.getUint16(base + 34, true);
-          const thrustMilliKgf = dv.getInt32(base + 40, true);
-          const lcFlags = dv.getUint16(base + 50, true);
-          const sample = {
-            t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
-            p: dv.getFloat32(base + 0, true),
-            alt_m: dv.getFloat32(base + 4, true),
-            ax: dv.getInt16(base + 8, true) / 1000,
-            ay: dv.getInt16(base + 10, true) / 1000,
-            az: dv.getInt16(base + 12, true) / 1000,
-            gx: dv.getInt16(base + 14, true) / 10,
-            gy: dv.getInt16(base + 16, true) / 10,
-            gz: dv.getInt16(base + 18, true) / 10,
-            gr: dv.getInt16(base + 20, true) / 100,
-            gp: dv.getInt16(base + 22, true) / 100,
-            gyw: dv.getInt16(base + 24, true) / 100,
-            ga: (flags >>> 1) & 1,
-            td: dv.getInt32(base + 26, true),
-            lt: dv.getUint16(base + 30, true) / 1000,
-            ct: dv.getUint16(base + 32, true),
-            st: dv.getUint8(base + 36),
-            r: dv.getUint8(base + 37),
-            ar: dv.getUint8(base + 38),
-            m: dv.getUint8(base + 39),
-            lc_raw: dv.getInt32(base + 44, true),
-            hz: dv.getUint16(base + 48, true),
-            hx_hz: dv.getUint16(base + 48, true),
-            lc_ready: (lcFlags >>> 0) & 1,
-            lc_raw_ok: (lcFlags >>> 1) & 1,
-            lc_sat: (lcFlags >>> 2) & 1,
-            lc_offset_ok: (lcFlags >>> 3) & 1,
-            lc_noise: LOADCELL_NOISE_DB_FALLBACK,
-            s: (flags >>> 2) & 1,
-            ic: 1,
-            uw: (flags >>> 3) & 1,
-            ab: (flags >>> 4) & 1,
-            sm: (flags >>> 5) & 1,
-            ss: (flags >>> 6) & 1,
-            bo: flags & 1,
-            ut: headerTsMs
-          };
-          appendSample(sample, headerTsMs);
-        }else if(recVersion === 2 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V2_PAYLOAD_BYTES){
-          const base = payloadOffset;
-          const flags = dv.getUint16(base + 34, true);
-          const sample = {
-            t: 0,
-            p: dv.getFloat32(base + 0, true),
-            alt_m: dv.getFloat32(base + 4, true),
-            ax: dv.getInt16(base + 8, true) / 1000,
-            ay: dv.getInt16(base + 10, true) / 1000,
-            az: dv.getInt16(base + 12, true) / 1000,
-            gx: dv.getInt16(base + 14, true) / 10,
-            gy: dv.getInt16(base + 16, true) / 10,
-            gz: dv.getInt16(base + 18, true) / 10,
-            gr: dv.getInt16(base + 20, true) / 100,
-            gp: dv.getInt16(base + 22, true) / 100,
-            gyw: dv.getInt16(base + 24, true) / 100,
-            ga: (flags >>> 1) & 1,
-            td: dv.getInt32(base + 26, true),
-            lt: dv.getUint16(base + 30, true) / 1000,
-            ct: dv.getUint16(base + 32, true),
-            st: dv.getUint8(base + 36),
-            r: dv.getUint8(base + 37),
-            ar: dv.getUint8(base + 38),
-            m: dv.getUint8(base + 39),
-            s: (flags >>> 2) & 1,
-            ic: 1,
-            uw: (flags >>> 3) & 1,
-            ab: (flags >>> 4) & 1,
-            sm: (flags >>> 5) & 1,
-            ss: (flags >>> 6) & 1,
-            bo: flags & 1,
-            ut: headerTsMs,
-            hz: 200
-          };
-          appendSample(sample, headerTsMs);
+        }else {
+          const sample = decodeReplaySamplePayload(dv, payloadOffset, headerTsMs, recVersion, recType, payloadSize);
+          if(sample) appendSample(sample, headerTsMs);
         }
 
         offset = nextOffset;

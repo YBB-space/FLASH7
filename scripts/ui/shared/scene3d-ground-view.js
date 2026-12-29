@@ -211,7 +211,7 @@ function trackGyroFocusSource(event){
 function wantsGyroSceneSpace(event){
   if(event.key!==" " || event.ctrlKey || event.metaKey || event.altKey || getGyroPreviewMode()!=="3d") return false;
   const canvas=gyroGl?.canvas,target=event.target instanceof Element?event.target:document.body;
-  if(!canvas?.clientWidth || !(document.body.classList.contains("camera-view-active") || isGyroViewportExpanded()) || isWelcomeStartVisible()) return false;
+  if(!canvas?.clientWidth || !(document.body.classList.contains("flight-dashboard-view-active") || isGyroViewportExpanded()) || isWelcomeStartVisible()) return false;
   if(target.closest('input:not([type="checkbox"]):not([type="radio"]),textarea,select,[contenteditable="true"]')) return false;
   if([...document.querySelectorAll('[id$="Overlay"]:not(#settingsOverlay,#controlsOverlay),.split-entry')].some(node=>node.getClientRects().length)) return false;
   const control=target.closest('button,a[href],summary,input,[role="button"],[role="switch"]');

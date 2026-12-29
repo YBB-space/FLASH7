@@ -119,7 +119,7 @@
     let rebootRecoveryReloaded=false;
 
     function brownoutWarningKeyFor(data){
-      if(!data || simEnabled || replaySourceActive) return "";
+      if(!data || simEnabled || isReplayDataSourceActive) return "";
       const resetCode = Number(data.reset_code);
       const resetReason = String(data.reset_reason || "").trim().toUpperCase();
       const powerFaultReset =

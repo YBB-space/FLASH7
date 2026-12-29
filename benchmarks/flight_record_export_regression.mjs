@@ -2,10 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-const bootstrapSource = fs.readFileSync(
-  new URL("../scripts/flash7-bootstrap.js", import.meta.url),
-  "utf8"
-);
 const reportSource = fs.readFileSync(
   new URL("../scripts/flash7-report.js", import.meta.url),
   "utf8"
@@ -16,16 +12,16 @@ const i18nSource = fs.readFileSync(
 );
 
 assert.match(
-  bootstrapSource,
+  reportSource,
   /t\("hdrElapsedMs"\),\s*t\("hdrFlightPhase"\),\s*t\("hdrAltitudeM"\)/,
   "FLIGHT_RECORD must place flight state immediately after elapsed time"
 );
 assert.match(
-  bootstrapSource,
+  reportSource,
   /xNum,\s*flightPhaseTextFromExportRow\(row,\s*currentLang\),/,
   "FLIGHT_RECORD rows must contain the localized flight state"
 );
-assert.match(bootstrapSource, /xLabelCol:"H"/);
+assert.match(reportSource, /xLabelCol:"H"/);
 for(const expected of [
   'series:[{col:"C", nameCell:"FLIGHT_RECORD!$C$1"',
   'series:[{col:"E", nameCell:"FLIGHT_RECORD!$E$1"',
@@ -36,7 +32,7 @@ for(const expected of [
   '{col:"J", nameCell:"FLIGHT_RECORD!$J$1"',
   '{col:"K", nameCell:"FLIGHT_RECORD!$K$1"'
 ]){
-  assert.ok(bootstrapSource.includes(expected), "shifted chart source missing: " + expected);
+  assert.ok(reportSource.includes(expected), "shifted chart source missing: " + expected);
 }
 assert.match(i18nSource, /hdrFlightPhase:"비행 상태"/);
 assert.match(i18nSource, /hdrFlightPhase:"flight_phase"/);

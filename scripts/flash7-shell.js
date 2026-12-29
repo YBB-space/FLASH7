@@ -396,7 +396,7 @@
     }
 
     function publishOverlayLocalRelaySample(serializedSample){
-      if(!replaySourceActive){
+      if(!isReplayDataSourceActive){
         overlayLocalRelayPendingText = "";
         return;
       }
@@ -405,7 +405,7 @@
     }
 
     function publishOverlayRelaySample(serializedSample){
-      if(!replaySourceActive){
+      if(!isReplayDataSourceActive){
         if(overlayRelaySocket) closeOverlayRelaySocket();
         overlayLocalRelayPendingText = "";
         return;
@@ -591,7 +591,7 @@
 
     function setCameraControlMenuOpen(open){
       if(!el.cameraControlMenuLayer) return;
-      const shouldOpen = !!open && document.body.classList.contains("camera-view-active");
+      const shouldOpen = !!open && document.body.classList.contains("flight-dashboard-view-active");
       el.cameraControlMenuLayer.classList.toggle("hidden", !shouldOpen);
       el.cameraControlMenuLayer.setAttribute("aria-hidden", shouldOpen ? "false" : "true");
       document.body.classList.toggle("camera-control-menu-open", shouldOpen);
@@ -1530,7 +1530,7 @@
       showToast("10초 뒤 단 분리를 미리 보여줍니다\n실제 기체는 움직이지 않습니다.", "info", {key:"camera-stage-separation-preview"});
 
       const tick = ()=>{
-        if(!document.body.classList.contains("camera-view-active")){
+        if(!document.body.classList.contains("flight-dashboard-view-active")){
           cameraStageSeparationCountdownUntil = 0;
           cameraStageSeparationTriggerAt = 0;
           cameraStageSeparationCountdownTimer = 0;
@@ -1693,7 +1693,7 @@
     function syncCameraHud(values){
       const data = values || {};
       updateCameraStageSeparation(data);
-      if(!el.cameraView || el.cameraView.classList.contains("hidden")) return;
+      if(!el.flightDashboardView || el.flightDashboardView.classList.contains("hidden")) return;
       const setText = (node, value)=>{
         if(node) node.textContent = (value == null || value === "") ? "--" : String(value);
       };
@@ -2070,7 +2070,7 @@
       if(el.mobileHudPreviewToggle) el.mobileHudPreviewToggle.checked = !!uiSettings.mobileHudPreview;
       if(el.mobileFullscreenToggle) el.mobileFullscreenToggle.checked = !!uiSettings.mobileImmersive;
       syncCameraEnabledState();
-      if(isSettingsCommunicationOnlyMode() && !flashLinkUiRemoteValid && !simEnabled && !replaySourceActive){
+      if(isSettingsCommunicationOnlyMode() && !flashLinkUiRemoteValid && !simEnabled && !isReplayDataSourceActive){
         applyFlashLinkGroundWaitingUi(false);
       }
 
@@ -2158,9 +2158,9 @@
         el.gyroZeroBtn.setAttribute("title", t("gyroZeroBtn"));
         el.gyroZeroBtn.setAttribute("aria-label", t("gyroZeroBtn"));
       }
-      if(el.exportCsvBtn){
-        el.exportCsvBtn.setAttribute("title", t("exportXlsx"));
-        el.exportCsvBtn.setAttribute("aria-label", t("exportXlsx"));
+      if(el.exportXlsxBtn){
+        el.exportXlsxBtn.setAttribute("title", t("exportXlsx"));
+        el.exportXlsxBtn.setAttribute("aria-label", t("exportXlsx"));
       }
       if(el.exportDocxBtn){
         el.exportDocxBtn.setAttribute("title", "Word 보고서 내보내기");
@@ -2344,7 +2344,7 @@
     }
     function syncWelcomeConnectScreen(connected){
       if(!el.welcomeConnectScreen) return;
-      if(simEnabled || replayUiActive || replaySourceActive){
+      if(simEnabled || isReplayScreenActive || isReplayDataSourceActive){
         setWelcomeConnectVisible(false);
         if(isMobileLayout()) hideDisconnectOverlay();
         return;
@@ -2684,7 +2684,7 @@
     function syncMobileGroundStationWaitOverlay(){
       if(!el.disconnectOverlay) return;
       const waitingVisible = el.disconnectOverlay.classList.contains("is-ground-waiting");
-      if(simEnabled || replayUiActive || replaySourceActive){
+      if(simEnabled || isReplayScreenActive || isReplayDataSourceActive){
         if(waitingVisible || !el.disconnectOverlay.classList.contains("hidden")) hideDisconnectOverlay();
         return;
       }
@@ -2729,7 +2729,7 @@
     function showDisconnectOverlay(){
       hideMobileControlsPanel();
       if(!el.disconnectOverlay) return;
-      if(!isMobileLayout() && !simEnabled && !replaySourceActive){
+      if(!isMobileLayout() && !simEnabled && !isReplayDataSourceActive){
         hideDisconnectOverlay();
         syncWelcomeConnectScreen(false);
         return;
@@ -2926,7 +2926,7 @@
           detail:"의도한 상태라면 정상입니다.\n제어가 필요하면 주변 안전을 확인한 뒤 해제하세요."
         });
       }
-      if(replaySourceActive){
+      if(isReplayDataSourceActive){
         push({
           key:"replay-mode",
           severity:"warning",
@@ -3077,7 +3077,7 @@
       setOverlayVisible(el.agentHelpOverlay, false);
     }
     function updateWsAlert(){
-      if(replaySourceActive){
+      if(isReplayDataSourceActive){
         wsAlertDismissed = false;
         lastWsAlertActive = false;
         hideWsAlert();
@@ -3513,7 +3513,7 @@
       await startSerialConnectFromWizard();
     }
     async function runAutoWifiConnect(reason){
-      if(simEnabled || replayUiActive || replaySourceActive || welcomeSimulationMode) return;
+      if(simEnabled || isReplayScreenActive || isReplayDataSourceActive || welcomeSimulationMode) return;
       // The discovery loop belongs to the welcome screen only. Once the
       // operator enters the dashboard, each transport's own reconnect logic
       // must retain ownership instead of an 1.8 s loop switching Wi-Fi/USB.
@@ -3525,7 +3525,7 @@
       const epoch = welcomeDiscoveryEpoch;
       const isCurrent = ()=>epoch === welcomeDiscoveryEpoch &&
         !welcomeDashboardEntered && !welcomeBoardSearchBusy &&
-        !simEnabled && !replayUiActive && !replaySourceActive && !welcomeSimulationMode;
+        !simEnabled && !isReplayScreenActive && !isReplayDataSourceActive && !welcomeSimulationMode;
       autoWifiConnectBusy = true;
       try{
         if(serialEnabled){
@@ -3765,7 +3765,7 @@
         if(cameraSimSourceActive){
           setCameraSimSource(false);
           if(isCameraUseEnabled() &&
-             document.body.classList.contains("camera-view-active") &&
+             document.body.classList.contains("flight-dashboard-view-active") &&
              !document.body.classList.contains("camera-gyro-plus-layout")) startWebcam();
         }
         resetSimState();

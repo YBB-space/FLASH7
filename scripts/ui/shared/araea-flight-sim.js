@@ -77,7 +77,7 @@ function stepAraeaFlightController(control, altitude, velocity, elapsedSec, dt, 
 function isAraeaFlightSimulation(){
   const profile = simState && (simState.st===1 || simState.flightStartMs!=null) && simState.flightProfile
     ? simState.flightProfile : uiSettings && uiSettings.selectedMission;
-  return !!simEnabled && !replaySourceActive && !replayUiActive && !devParachuteDrop &&
+  return !!simEnabled && !isReplayDataSourceActive && !isReplayScreenActive && !devParachuteDrop &&
     getDisplayOperationModeValue()==="flight" && normalizeSelectedMission(profile)==="araea_i";
 }
 
@@ -88,13 +88,13 @@ function isAraeaSimulationRunning(){
 function syncAraeaSimulationAction(){
   const button=document.getElementById("araeaSimLaunchBtn");
   if(!button) return;
-  button.hidden=!(simEnabled && !replaySourceActive && !replayUiActive &&
+  button.hidden=!(simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
     getDisplayOperationModeValue()==="flight" && normalizeSelectedMission(uiSettings && uiSettings.selectedMission)==="araea_i");
   button.disabled=isAraeaSimulationRunning() && !simState.landed;
 }
 
 function startAraeaFlightSimulation(){
-  if(!simEnabled || replaySourceActive || replayUiActive || getDisplayOperationModeValue()!=="flight" ||
+  if(!simEnabled || isReplayDataSourceActive || isReplayScreenActive || getDisplayOperationModeValue()!=="flight" ||
      normalizeSelectedMission(uiSettings && uiSettings.selectedMission)!=="araea_i" ||
      (isAraeaSimulationRunning() && !simState.landed)) return false;
   stopCountdownAudio();

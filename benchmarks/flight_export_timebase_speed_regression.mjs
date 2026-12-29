@@ -10,10 +10,6 @@ const coreSource = fs.readFileSync(
   new URL("../scripts/flash7-core.js", import.meta.url),
   "utf8"
 );
-const bootstrapSource = fs.readFileSync(
-  new URL("../scripts/flash7-bootstrap.js", import.meta.url),
-  "utf8"
-);
 const protocolSource = fs.readFileSync(
   new URL("../scripts/flash7-protocol.js", import.meta.url),
   "utf8"
@@ -580,17 +576,17 @@ assert.match(
 );
 
 assert.match(
-  bootstrapSource,
+  reportSource,
   /t\("hdrAltitudeM"\),\s*"FLIGHT_ACCEL_G",\s*"SPEED_MPS"/,
   "FLIGHT_RECORD must export actual scalar speed"
 );
 assert.match(
-  bootstrapSource,
+  reportSource,
   /"BARO_ALTITUDE_RAW_M",\s*"ALTITUDE_CORRECTED_M"/,
   "RAW flight sheet must keep measured and corrected altitude separate"
 );
 assert.match(
-  bootstrapSource,
+  reportSource,
   /elapsedSec - launchElapsedSec/,
   "FLIGHT_RECORD elapsed time must be relative to firmware T+"
 );
@@ -618,7 +614,7 @@ assert.doesNotMatch(
   "replay must not mutate a derived display speed into a recorded source field"
 );
 assert.match(
-  bootstrapSource,
+  reportSource,
   /recordedSpeedSource === "IMPORTED"/,
   "replay export must re-estimate app-derived speed and trust only direct/imported speed"
 );
@@ -636,7 +632,7 @@ assert.doesNotMatch(
   "imported vertical-speed columns must not be treated as scalar vehicle speed"
 );
 assert.match(
-  bootstrapSource,
+  reportSource,
   /launchElapsedSec,\s*reportFastAltitudeSpeedMps\s*\)/,
   "legacy trajectory speed must receive the fast barometric correction component"
 );

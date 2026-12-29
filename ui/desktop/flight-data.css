@@ -1,6 +1,6 @@
 .camera-flight-instruments{display:contents}
 @media(min-width:768px) and (pointer:fine){
-  body.camera-view-active{
+  body.flight-dashboard-view-active{
     --camera-bottom-map-width:clamp(200px,18vw,260px);
     --camera-bottom-map-height:calc(var(--camera-bottom-map-width)*.56);
     --camera-hud-edge:clamp(24px,2.2vw,36px);
@@ -12,7 +12,7 @@
     --camera-bar-height:46px;
     --camera-bottom-map-bottom:calc(var(--replay-transport-height,0px) + 32px + env(safe-area-inset-bottom,0px));
   }
-  body.camera-view-active .camera-data-stack{
+  body.flight-dashboard-view-active .camera-data-stack{
     --camera-data-width:var(--camera-bottom-map-width);
     --camera-map-height:var(--camera-bottom-map-height);
     top:auto;
@@ -22,10 +22,10 @@
     height:var(--camera-map-height);
     grid-template-rows:var(--camera-map-height);
   }
-  body.camera-view-active .camera-map-heading{color:#50565d;text-shadow:0 1px 3px rgba(255,255,255,.85)}
-  body.camera-view-active .camera-map-heading span{display:none}
+  body.flight-dashboard-view-active .camera-map-heading{color:#50565d;text-shadow:0 1px 3px rgba(255,255,255,.85)}
+  body.flight-dashboard-view-active .camera-map-heading span{display:none}
   /* Sequence time, altitude and speed: large light digits straight on the scene, small label above. */
-  body.camera-view-active .camera-flight-instruments{
+  body.flight-dashboard-view-active .camera-flight-instruments{
     position:fixed;left:var(--camera-instruments-left);bottom:var(--camera-bottom-map-bottom);
     display:flex;align-items:flex-end;gap:var(--camera-readout-gap);
   }
@@ -45,13 +45,13 @@
   .camera-readout i:first-child{margin-right:5px}
 }
 @media(min-width:768px) and (max-width:1000px) and (pointer:fine){
-  body.camera-view-active{--camera-readout-size:25px;--camera-readout-gap:24px}
+  body.flight-dashboard-view-active{--camera-readout-size:25px;--camera-readout-gap:24px}
 }
 
 /* The expanded map shares the actual flight instruments with the 3D view. */
 .camera-map-flight-hud{display:none}
 @media(min-width:901px) and (pointer:fine){
-  body.camera-view-active .camera-map-flight-hud:not([hidden]){
+  body.flight-dashboard-view-active .camera-map-flight-hud:not([hidden]){
     display:block;
     position:fixed;
     inset:0;
@@ -59,18 +59,18 @@
     pointer-events:none;
     color:rgba(248,250,252,.96);
   }
-  body.camera-view-active .camera-map-flight-hud::before{
+  body.flight-dashboard-view-active .camera-map-flight-hud::before{
     content:"";
     position:absolute;
     pointer-events:none;
   }
-  body.camera-view-active .camera-map-flight-hud::before{
+  body.flight-dashboard-view-active .camera-map-flight-hud::before{
     inset:auto 0 0;
     height:200px;
     background-image:linear-gradient(180deg,transparent,rgba(0,0,0,.38) 45%,rgba(0,0,0,.76)) !important;
   }
   /* The map is almost white: hold the shade behind both text lines before it fades. */
-  body.camera-view-active .camera-map-flight-hud #cameraSystemStatusBar::before{
+  body.flight-dashboard-view-active .camera-map-flight-hud #cameraSystemStatusBar::before{
     height:66px;background-image:linear-gradient(180deg,rgba(0,0,0,0.480) 0%,rgba(0,0,0,0.480) 32%,rgba(0,0,0,0.467) 39%,rgba(0,0,0,0.430) 46%,rgba(0,0,0,0.376) 52%,rgba(0,0,0,0.311) 59%,rgba(0,0,0,0.240) 66%,rgba(0,0,0,0.169) 73%,rgba(0,0,0,0.104) 80%,rgba(0,0,0,0.050) 86%,rgba(0,0,0,0.013) 93%,rgba(0,0,0,0.000) 100%) !important;
   }
   .camera-map-flight-hud > .camera-flight-instruments{z-index:2}

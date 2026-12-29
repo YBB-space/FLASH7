@@ -149,7 +149,7 @@
     }
 
     function openWebSocket(){
-      if(replaySourceActive) return;
+      if(isReplayDataSourceActive) return;
       if(serialEnabled) return;
       if(wsSocket){
         const rs = wsSocket.readyState;
@@ -236,7 +236,7 @@
     }
 
     function ensureWsAlive(){
-      if(replaySourceActive) return;
+      if(isReplayDataSourceActive) return;
       if(serialEnabled) return;
       const now = Date.now();
       if(wsConnected && (now - wsLastMsgMs) > DISCONNECT_GRACE_MS){
@@ -392,7 +392,7 @@
     }
 
     function markDisconnectedIfNeeded(reason){
-      if(replaySourceActive) return;
+      if(isReplayDataSourceActive) return;
       if(serialEnabled && serialConnected) return;
       const now = Date.now();
       const sinceOk = now - (lastOkMs || 0);

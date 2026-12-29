@@ -1,0 +1,120 @@
+.camera-system-statusbar{
+  display:none;
+}
+
+@media (min-width:768px) and (pointer:fine){
+  body.flight-dashboard-view-active .camera-system-statusbar{
+    position:fixed;
+    top:0;
+    left:0;
+    right:0;
+    z-index:90920;
+    height:var(--camera-bar-height);
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;
+    gap:18px;
+    padding:0 18px;
+    border-bottom:0;
+    background:transparent;
+    color:#d9dde2;
+    font:500 var(--camera-status-font-size)/1 "Helvetica Neue","Inter","Segoe UI",Arial,sans-serif;
+    letter-spacing:.02em;
+    font-variant-numeric:tabular-nums;
+    box-shadow:none;
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+    pointer-events:none;
+  }
+  body.flight-dashboard-view-active #cameraSystemStatusBar::before{
+    content:"";position:absolute;inset:0 0 auto;z-index:0;height:54px;
+    background-image:linear-gradient(180deg,rgba(0,0,0,0.280) 0%,rgba(0,0,0,0.280) 10%,rgba(0,0,0,0.272) 19%,rgba(0,0,0,0.251) 28%,rgba(0,0,0,0.220) 37%,rgba(0,0,0,0.181) 46%,rgba(0,0,0,0.140) 55%,rgba(0,0,0,0.099) 64%,rgba(0,0,0,0.060) 73%,rgba(0,0,0,0.029) 82%,rgba(0,0,0,0.008) 91%,rgba(0,0,0,0.000) 100%) !important;
+    pointer-events:none;
+  }
+  body.flight-dashboard-view-active .camera-system-statusbar::after{
+    display:none;
+  }
+  body.flight-dashboard-view-active .camera-system-statusbar > *{
+    position:relative;
+    z-index:1;
+    /* The shade above is faint, so the text carries its own soft edge. */
+    filter:drop-shadow(0 0 3px rgba(0,0,0,.32));
+  }
+  .camera-system-stage{
+    min-width:0;display:flex;align-items:center;--camera-status-gap:26px;gap:var(--camera-status-gap);overflow:hidden;white-space:nowrap;
+  }
+  .camera-status-item{
+    --status-icon:rgba(255,255,255,.86);
+    flex:0 0 auto;display:flex;align-items:center;gap:8px;
+  }
+  /* A hairline in the middle of the normal gap sets the flight state apart without moving anything. */
+  .camera-status-item--state{position:relative}
+  .camera-status-item--state::after{
+    content:"";position:absolute;top:50%;left:calc(100% + var(--camera-status-gap) / 2);
+    width:1px;height:20px;background-color:rgba(255,255,255,.3);transform:translate(-50%,-50%);
+  }
+  .camera-status-item[data-tone="warn"]{--status-icon:#e5b04c}
+  .camera-status-item[data-tone="bad"]{--status-icon:#ef7180}
+  .camera-status-item svg{
+    flex:0 0 auto;width:auto;height:18px;overflow:visible;
+    fill:none;stroke:var(--status-icon);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;
+  }
+  .camera-status-item--battery svg{height:21px}
+  .camera-status-item .camera-status-fill{fill:var(--status-icon);stroke:none}
+  .camera-status-item--arm[data-tone="warn"] .camera-status-locked,
+  .camera-status-item--arm:not([data-tone="warn"]) .camera-status-unlocked{display:none}
+  .camera-status-item div{display:grid}
+  .camera-status-item :is(strong,span){
+    letter-spacing:0;font-variant-numeric:tabular-nums;
+  }
+  /* Same order as the readouts at the bottom: a quiet label above, the value below. */
+  .camera-status-item strong{color:#fff;font-size:11px;font-weight:600;line-height:14px}
+  .camera-status-item span{color:rgba(255,255,255,.76);font-size:10px;font-weight:450;line-height:13px}
+  .camera-status-item--link:is([data-tone="warn"],[data-tone="bad"]) span,
+  .camera-status-item--state:is([data-tone="warn"],[data-tone="bad"]) strong{color:var(--status-icon)}
+  .camera-system-tools{
+    display:flex;align-items:center;gap:18px;min-width:0;padding:0;
+    font:inherit;letter-spacing:inherit;
+  }
+  .camera-system-clock{
+    flex:0 0 auto;color:inherit;font:inherit;letter-spacing:inherit;
+    font-variant-numeric:tabular-nums;white-space:nowrap;
+  }
+  .camera-system-action{
+    flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+    position:relative;width:28px;min-width:0;height:28px;margin:0 -5px;padding:0;border:0;border-radius:0;
+    background:transparent;color:rgba(255,255,255,.86);box-shadow:none;cursor:pointer;pointer-events:auto;
+  }
+  .camera-system-action svg{
+    box-sizing:content-box;flex:0 0 auto;width:18px;height:18px;padding:5px;
+    fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;
+  }
+  /* Unread notices: a small dot on the bell, now that there is no word to brighten. */
+  .camera-system-action.has-unread::after{
+    content:"";position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background-color:#fff;
+  }
+  .camera-system-action:is(:hover,.is-open,.is-active,.has-unread){color:#fff}
+  .camera-system-action:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:0}
+  body.flight-dashboard-view-active :is(.alarm-history-toggle,.control-center-toggle){display:none}
+  body.flight-dashboard-view-active .alarm-history-panel{
+    top:calc(var(--camera-bar-height) + 6px);
+    left:auto;
+    right:18px;
+    transform:none !important;
+  }
+}
+
+@media (min-width:768px) and (max-width:900px){
+  .camera-system-stage{--camera-status-gap:16px}
+  .camera-status-item{gap:7px}
+  .camera-status-item--storage{display:none}
+}
+@media (min-width:901px) and (max-width:1250px){
+  body.flight-dashboard-view-active .camera-system-statusbar{
+    gap:10px;
+    padding:0 12px;
+  }
+  body.flight-dashboard-view-active .alarm-history-panel{right:12px}
+  .camera-system-stage{--camera-status-gap:20px}
+  .camera-status-item{gap:7px}
+}

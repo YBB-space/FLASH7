@@ -12037,15 +12037,15 @@
     html[data-theme="dark"] .webcam-secondary-btn:hover{
       background:rgba(30,41,59,0.94);
     }
-    body.camera-view-active .top-bar{
+    body.flight-dashboard-view-active .top-bar{
       display:none;
     }
-    body.camera-view-active .page-wrap{
+    body.flight-dashboard-view-active .page-wrap{
       padding:0;
       gap:0;
       background:#020617;
     }
-    .camera-view{
+    .flight-dashboard-view{
       position:relative;
       flex:1 1 auto;
       min-height:0;
@@ -12054,10 +12054,10 @@
       background:#020617;
       border-radius:0;
     }
-    .camera-view.hidden{
+    .flight-dashboard-view.hidden{
       display:none !important;
     }
-    .camera-view .webcam-panel{
+    .flight-dashboard-view .webcam-panel{
       position:relative;
       left:auto;
       top:auto;
@@ -12073,7 +12073,7 @@
       overflow:hidden;
       z-index:auto;
     }
-    .camera-view .webcam-frame{
+    .flight-dashboard-view .webcam-frame{
       position:absolute;
       inset:0;
       width:100%;
@@ -12082,8 +12082,8 @@
       border:none;
       border-radius:0;
     }
-    .camera-view .webcam-panel video,
-    .camera-view #webcamVideo{
+    .flight-dashboard-view .webcam-panel video,
+    .flight-dashboard-view #webcamVideo{
       position:absolute;
       inset:0;
       width:100%;
@@ -12091,14 +12091,14 @@
       object-fit:cover;
       background:#020617;
     }
-    .camera-view .webcam-placeholder{
+    .flight-dashboard-view .webcam-placeholder{
       z-index:2;
       font-size:15px;
       color:#cbd5e1;
       background:
         linear-gradient(180deg,rgba(2,6,23,0.9),rgba(15,23,42,0.92));
     }
-    .camera-view .webcam-panel.is-live .webcam-placeholder{
+    .flight-dashboard-view .webcam-panel.is-live .webcam-placeholder{
       display:none;
     }
     .camera-shade{

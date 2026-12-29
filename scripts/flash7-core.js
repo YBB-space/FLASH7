@@ -995,8 +995,8 @@ if (typeof window !== "undefined") {
     const DATA_SOURCE_LIVE = "live";
     const DATA_SOURCE_REPLAY = "replay";
     let activeDataSource = DATA_SOURCE_LIVE;
-    let replayUiActive = false;
-    let replaySourceActive = false;
+    let isReplayScreenActive = false;
+    let isReplayDataSourceActive = false;
     const replayState = {
       samples: [],
       index: 0,
@@ -3457,7 +3457,7 @@ function requestMobileMockup3dMesh(){
       const altitudeAlreadyRelative = !!opts.relativeAltitude;
       if(!isFinite(gyroPathState.fusionBaroOriginM)){
         gyroPathState.fusionBaroOriginM =
-          (replaySourceActive || altitudeAlreadyRelative) ? 0 : rawAltitudeM;
+          (isReplayDataSourceActive || altitudeAlreadyRelative) ? 0 : rawAltitudeM;
       }
       const relativeAlt = altitudeAlreadyRelative
         ? rawAltitudeM
@@ -4413,6 +4413,15 @@ function requestMobileMockup3dMesh(){
         renderWelcomeVehiclePreview();
         return;
       }
+      const frame = prepareGyroRenderFrame();
+      try{
+        drawGyroRenderFrame(frame);
+      }finally{
+        gyroGl.proj = frame.normalProjection;
+      }
+    }
+
+    function prepareGyroRenderFrame(){
       const gl = gyroGl.gl;
       const previewMode = getGyroPreviewMode();
       const showWorldDecor = (previewMode === "3d");
@@ -4725,155 +4734,168 @@ function requestMobileMockup3dMesh(){
         gyroGl.proj=camera.projection;
         viewProj=mat4Mul(gyroGl.proj,view);
       }
-      try{
-        const rocketClip = mat4TransformVec4(
-          viewProj,
-          rocketRenderPos.x,
-          rocketRenderPos.y,
-          rocketRenderPos.z,
-          1
-        );
-        const clipW = rocketClip[3];
-        if(isFinite(clipW) && Math.abs(clipW) > 1e-5){
-          const invW = 1 / clipW;
-          const ndcX = rocketClip[0] * invW;
-          const ndcY = rocketClip[1] * invW;
-          gyroCameraState.previewRocketX = clampLocal((ndcX * 0.5) + 0.5, -0.5, 1.5);
-          gyroCameraState.previewRocketY = clampLocal(0.5 - (ndcY * 0.5), -0.5, 1.5);
-          gyroCameraState.previewRocketValid = true;
-        }else{
-          gyroCameraState.previewRocketValid = false;
-        }
+      return {
+      gl, showWorldDecor, terrainVisible, launchPadActive, separation,
+      pathRender, secondStagePathRender, inCameraPreview, rocketDisplayScale, rocketRenderPos,
+      rocketRotation, recoveryFrame, secondStageRotation, secondStageRenderPos, stages,
+      environmentPalette, renderStyle, rocketModel, eye, view,
+      viewProj, welcomeEntry, entryReveal, normalProjection
+    };
+    }
 
-        gl.clearColor(renderStyle.clear[0], renderStyle.clear[1], renderStyle.clear[2], renderStyle.clear[3]);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        gl.enable(gl.DEPTH_TEST);
-        gl.depthFunc(gl.LEQUAL);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    function drawGyroRenderFrame({
+      gl, showWorldDecor, terrainVisible, launchPadActive, separation,
+      pathRender, secondStagePathRender, inCameraPreview, rocketDisplayScale, rocketRenderPos,
+      rocketRotation, recoveryFrame, secondStageRotation, secondStageRenderPos, stages,
+      environmentPalette, renderStyle, rocketModel, eye, view,
+      viewProj, welcomeEntry, entryReveal
+    }){
+      const rocketClip = mat4TransformVec4(
+        viewProj,
+        rocketRenderPos.x,
+        rocketRenderPos.y,
+        rocketRenderPos.z,
+        1
+      );
+      const clipW = rocketClip[3];
+      if(isFinite(clipW) && Math.abs(clipW) > 1e-5){
+        const invW = 1 / clipW;
+        const ndcX = rocketClip[0] * invW;
+        const ndcY = rocketClip[1] * invW;
+        gyroCameraState.previewRocketX = clampLocal((ndcX * 0.5) + 0.5, -0.5, 1.5);
+        gyroCameraState.previewRocketY = clampLocal(0.5 - (ndcY * 0.5), -0.5, 1.5);
+        gyroCameraState.previewRocketValid = true;
+      }else{
+        gyroCameraState.previewRocketValid = false;
+      }
 
-        if(showWorldDecor){
-          drawGyroSceneEnvironment(true, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
-          if(terrainVisible){
-            if(getGyroTerrainReveal()<1){
-              gl.depthMask(false);
-              drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
-              gl.depthMask(true);
-            }
-            drawGyroTerrain(viewProj,eye,renderStyle,gyroSceneView.metersPerUnit);
-            // While entering from home, the home floor itself becomes this grid.
-            if(gyroSceneView.grid && entryReveal>=1){
-              // The grid shares the level site plane; a depth test there would cut it into fragments.
-              gl.disable(gl.DEPTH_TEST);
-              drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view, getGyroTerrainReveal());
-              gl.enable(gl.DEPTH_TEST);
-            }
-            drawGyroLandingMarker(viewProj,view,eye,gyroSceneView.metersPerUnit,true,rocketRenderPos);
-            // The path direction is relative in live flight, so terrain must never hide the vehicle.
-            gl.clear(gl.DEPTH_BUFFER_BIT);
-          }else{
+      gl.clearColor(renderStyle.clear[0], renderStyle.clear[1], renderStyle.clear[2], renderStyle.clear[3]);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      if(showWorldDecor){
+        drawGyroSceneEnvironment(true, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
+        if(terrainVisible){
+          if(getGyroTerrainReveal()<1){
+            gl.depthMask(false);
             drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
-            drawGyroLandingMarker(viewProj,view,eye,gyroSceneView.metersPerUnit,false,rocketRenderPos);
+            gl.depthMask(true);
           }
-        }
-
-        if(!inCameraPreview && !showWorldDecor){
-          const axisModel = mat4Identity();
-          const axisMvp = mat4Mul(viewProj, axisModel);
-          bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
-          gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(axisMvp));
-          gl.drawArrays(gl.LINES, gyroGl.sections.axisStart, gyroGl.sections.axisCount);
-        }
-
-        if(showWorldDecor) drawGyroTrail(pathRender.trailWorldPoints,1,view,viewProj,eye,gyroPathState.renderScaleY,recoveryFrame ? recoveryFrame.framing.extentM : 0);
-        if(showWorldDecor && secondStagePathRender){
-          const separationMs = Number(gyroStagePathStates[2].separationMs) || 0;
-          let trailPts = secondStagePathRender.trailWorldPoints || [];
-          if(separationMs > 0){
-            const firstAfterSeparation = trailPts.findIndex((point)=>Number(point.ms) >= separationMs);
-            // Do not repaint the shared pre-separation ascent as a second,
-            // independent trail while waiting for the first STAGE 2 sample.
-            if(firstAfterSeparation !== 0) trailPts = trailPts.slice(firstAfterSeparation > 0 ? firstAfterSeparation - 1 : -1);
+          drawGyroTerrain(viewProj,eye,renderStyle,gyroSceneView.metersPerUnit);
+          // While entering from home, the home floor itself becomes this grid.
+          if(gyroSceneView.grid && entryReveal>=1){
+            // The grid shares the level site plane; a depth test there would cut it into fragments.
+            gl.disable(gl.DEPTH_TEST);
+            drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view, getGyroTerrainReveal());
+            gl.enable(gl.DEPTH_TEST);
           }
-          drawGyroTrail(trailPts,2,view,viewProj,eye,gyroPathState.renderScaleY);
+          drawGyroLandingMarker(viewProj,view,eye,gyroSceneView.metersPerUnit,true,rocketRenderPos);
+          // The path direction is relative in live flight, so terrain must never hide the vehicle.
+          gl.clear(gl.DEPTH_BUFFER_BIT);
+        }else{
+          drawGyroSceneEnvironment(false, environmentPalette, viewProj, eye, gyroCameraState.distance, view);
+          drawGyroLandingMarker(viewProj,view,eye,gyroSceneView.metersPerUnit,false,rocketRenderPos);
         }
+      }
 
-        if(showWorldDecor && gyroSceneView.grid){
-          const {x, y, z} = rocketRenderPos;
-          const markerPos = [
-            x,y,z, x,0.018,z,
-            x-0.06,0.018,z, x+0.06,0.018,z,
-            x,0.018,z-0.06, x,0.018,z+0.06
-          ];
-          const markerCol = [];
-          for(let i=0;i<markerPos.length/3;i++) markerCol.push(0.38,0.65,0.74,0.28);
-          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingPosBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerPos), gl.DYNAMIC_DRAW);
-          gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingColBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerCol), gl.DYNAMIC_DRAW);
-          drawLineBatch(
-            gyroGl.line.headingPosBuf,
-            gyroGl.line.headingColBuf,
-            gl.LINES,
-            markerPos.length / 3,
-            viewProj
-          );
+      if(!inCameraPreview && !showWorldDecor){
+        const axisModel = mat4Identity();
+        const axisMvp = mat4Mul(viewProj, axisModel);
+        bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
+        gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(axisMvp));
+        gl.drawArrays(gl.LINES, gyroGl.sections.axisStart, gyroGl.sections.axisCount);
+      }
+
+      if(showWorldDecor) drawGyroTrail(pathRender.trailWorldPoints,1,view,viewProj,eye,gyroPathState.renderScaleY,recoveryFrame ? recoveryFrame.framing.extentM : 0);
+      if(showWorldDecor && secondStagePathRender){
+        const separationMs = Number(gyroStagePathStates[2].separationMs) || 0;
+        let trailPts = secondStagePathRender.trailWorldPoints || [];
+        if(separationMs > 0){
+          const firstAfterSeparation = trailPts.findIndex((point)=>Number(point.ms) >= separationMs);
+          // Do not repaint the shared pre-separation ascent as a second,
+          // independent trail while waiting for the first STAGE 2 sample.
+          if(firstAfterSeparation !== 0) trailPts = trailPts.slice(firstAfterSeparation > 0 ? firstAfterSeparation - 1 : -1);
         }
+        drawGyroTrail(trailPts,2,view,viewProj,eye,gyroPathState.renderScaleY);
+      }
 
-        const drawStage = (stage, model, style)=>{
-          if(!stage || !stage.count) return;
-          drawSolidBatch(stage.posBuf, stage.normBuf, stage.colBuf, stage.count, model, view, style);
-        };
-        if(entryReveal<1){
-          drawWelcomeStudio(welcomeEntry.camera,viewProj,eye,welcomeEntry.from,gyroGl.canvas.getBoundingClientRect(),
-            getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),1-entryReveal,
-            terrainVisible && gyroSceneView.grid ? getGyroTerrainReveal() : 0);
-        }else if(launchPadActive)drawGyroLaunchPad(view,renderStyle,rocketRenderPos,rocketRotation,gyroSceneView.metersPerUnit,recoveryFrame);
-        if(recoveryFrame){
-          drawGyroRecovery(recoveryFrame,rocketDisplayScale,view,viewProj,eye,renderStyle);
-        }else if(stages){
-          if(separation > 0.001){
-            const moveEase = 1 - Math.pow(1 - separation, 3);
-            drawStage(stages.stage1, rocketModel, renderStyle);
-            const secondStageModel = mat4Mul(
-              mat4Translate(
-                secondStageRenderPos.x,
-                secondStageRenderPos.y,
-                secondStageRenderPos.z
-              ),
+      if(showWorldDecor && gyroSceneView.grid){
+        const {x, y, z} = rocketRenderPos;
+        const markerPos = [
+          x,y,z, x,0.018,z,
+          x-0.06,0.018,z, x+0.06,0.018,z,
+          x,0.018,z-0.06, x,0.018,z+0.06
+        ];
+        const markerCol = [];
+        for(let i=0;i<markerPos.length/3;i++) markerCol.push(0.38,0.65,0.74,0.28);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingPosBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerPos), gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gyroGl.line.headingColBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(markerCol), gl.DYNAMIC_DRAW);
+        drawLineBatch(
+          gyroGl.line.headingPosBuf,
+          gyroGl.line.headingColBuf,
+          gl.LINES,
+          markerPos.length / 3,
+          viewProj
+        );
+      }
+
+      const drawStage = (stage, model, style)=>{
+        if(!stage || !stage.count) return;
+        drawSolidBatch(stage.posBuf, stage.normBuf, stage.colBuf, stage.count, model, view, style);
+      };
+      if(entryReveal<1){
+        drawWelcomeStudio(welcomeEntry.camera,viewProj,eye,welcomeEntry.from,gyroGl.canvas.getBoundingClientRect(),
+          getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),1-entryReveal,
+          terrainVisible && gyroSceneView.grid ? getGyroTerrainReveal() : 0);
+      }else if(launchPadActive)drawGyroLaunchPad(view,renderStyle,rocketRenderPos,rocketRotation,gyroSceneView.metersPerUnit,recoveryFrame);
+      if(recoveryFrame){
+        drawGyroRecovery(recoveryFrame,rocketDisplayScale,view,viewProj,eye,renderStyle);
+      }else if(stages){
+        if(separation > 0.001){
+          const moveEase = 1 - Math.pow(1 - separation, 3);
+          drawStage(stages.stage1, rocketModel, renderStyle);
+          const secondStageModel = mat4Mul(
+            mat4Translate(
+              secondStageRenderPos.x,
+              secondStageRenderPos.y,
+              secondStageRenderPos.z
+            ),
+            mat4Mul(
+              secondStageRotation,
               mat4Mul(
-                secondStageRotation,
-                mat4Mul(
-                  mat4Translate(0, moveEase * 0.22, 0),
-                  mat4Scale(
-                    rocketDisplayScale,
-                    rocketDisplayScale,
-                    rocketDisplayScale
-                  )
+                mat4Translate(0, moveEase * 0.22, 0),
+                mat4Scale(
+                  rocketDisplayScale,
+                  rocketDisplayScale,
+                  rocketDisplayScale
                 )
               )
-            );
-            drawStage(stages.stage2, secondStageModel, renderStyle);
-          }else{
-            drawStage(stages.stage1, rocketModel, renderStyle);
-            drawStage(stages.stage2, rocketModel, renderStyle);
-          }
+            )
+          );
+          drawStage(stages.stage2, secondStageModel, renderStyle);
         }else{
-          drawSolidBatch(gyroGl.solid.rocketPosBuf, gyroGl.solid.rocketNormBuf, gyroGl.solid.rocketColBuf, gyroGl.solid.rocketCount, rocketModel, view, renderStyle);
+          drawStage(stages.stage1, rocketModel, renderStyle);
+          drawStage(stages.stage2, rocketModel, renderStyle);
         }
+      }else{
+        drawSolidBatch(gyroGl.solid.rocketPosBuf, gyroGl.solid.rocketNormBuf, gyroGl.solid.rocketColBuf, gyroGl.solid.rocketCount, rocketModel, view, renderStyle);
+      }
 
-        // Blend the pad in after the vehicle so an unrevealed pad cannot mask it.
-        if(entryReveal<1 && launchPadActive)drawGyroLaunchPad(view,{...renderStyle,opacity:entryReveal},rocketRenderPos,rocketRotation);
+      // Blend the pad in after the vehicle so an unrevealed pad cannot mask it.
+      if(entryReveal<1 && launchPadActive)drawGyroLaunchPad(view,{...renderStyle,opacity:entryReveal},rocketRenderPos,rocketRotation);
 
-        if(!inCameraPreview && !showWorldDecor){
-          bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
-          gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(mat4Mul(viewProj, rocketModel)));
-          gl.drawArrays(gl.LINES, gyroGl.sections.bodyStart, gyroGl.sections.bodyCount);
-        }
-      }finally{
-        gyroGl.proj=normalProjection;
+      if(!inCameraPreview && !showWorldDecor){
+        bindLineAttributes(gyroGl.line.staticPosBuf, gyroGl.line.staticColBuf);
+        gl.uniformMatrix4fv(gyroGl.line.uMvp, false, new Float32Array(mat4Mul(viewProj, rocketModel)));
+        gl.drawArrays(gl.LINES, gyroGl.sections.bodyStart, gyroGl.sections.bodyCount);
       }
     }
+
 
     function pathGyroPreviewRoundRect(ctx, x, y, w, h, r){
       const rr = Math.max(0, Math.min(r, Math.min(w, h) * 0.5));
@@ -4990,7 +5012,7 @@ function requestMobileMockup3dMesh(){
       if(offlineGyroPreviewRenderRaf) return;
       offlineGyroPreviewRenderRaf = requestAnimationFrame(()=>{
         offlineGyroPreviewRenderRaf = 0;
-        if(isDeviceUiOnline() || simEnabled || replaySourceActive) return;
+        if(isDeviceUiOnline() || simEnabled || isReplayDataSourceActive) return;
         const retainedTrajectory = [1, 2].some((stageId)=>{
           const state = gyroStagePathStates[stageId];
           return !!(state && state.points && state.points.length);

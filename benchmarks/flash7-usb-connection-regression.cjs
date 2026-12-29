@@ -71,7 +71,7 @@ function serialFixture(){
  // It must not switch to USB or overwrite the manual wizard's stage.
  for(const pauseAt of ['wifi','ports']){
   const gate=deferred(),calls=[];let connected=0;
-  const c=vm.createContext({Date,simEnabled:false,replayUiActive:false,replaySourceActive:false,welcomeSimulationMode:null,
+  const c=vm.createContext({Date,simEnabled:false,isReplayScreenActive:false,isReplayDataSourceActive:false,welcomeSimulationMode:null,
    welcomeDashboardEntered:false,autoWifiConnectBusy:false,welcomeBoardSearchBusy:false,
    serialConnected:false,serialConnectStage:'idle',serialConnectBusy:false,wifiConnectStage:'idle',
    serialEnabled:false,welcomeDiscoveryEpoch:0,lastAutoSerialScanMs:0,wsConnected:false,wsRetryTimer:null,

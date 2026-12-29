@@ -23,7 +23,7 @@ function node(){const classes=new Set();return{hidden:false,disabled:false,textC
  const c=vm.createContext({Date:{now:()=>now},el,document:{getElementById:id=>ids.get(id)},
   serialEnabled:true,serialConnected:false,serialConnectedRole:'ground',serialConnectBusy:false,serialSessionId:1,
   connOk:false,wsConnected:false,lastOkMs:now,latestTelemetry:{},DISCONNECT_GRACE_MS:3000,
-  simEnabled:false,replayUiActive:false,replaySourceActive:false,welcomeDashboardEntered:false,welcomeBoardSearchBusy:false,
+  simEnabled:false,isReplayScreenActive:false,isReplayDataSourceActive:false,welcomeDashboardEntered:false,welcomeBoardSearchBusy:false,
   welcomeConnectCompleted:false,welcomeConnectionVerifiedAtMs:0,welcomeConnectAttempted:false,welcomeDiscoveryEpoch:0,
   uiSettings:{opMode:'flight',selectedMission:'araea_i'},BUILTIN_MISSION_PROFILES:{araea_i:{name:'ARAEA-I'}},normalizeSelectedMission:value=>value||'araea_i',window:{__flashSetActiveView:view=>assert.equal(view,'Dashboard')},
   setFlashLinkDisplayDataMode(){},saveSettings(){},applySettingsToUI(){},syncSimulationModeLabels(){},resetDaqMockState(){},

@@ -1,3 +1,51 @@
+    function insertMissionPaletteBlock(current, paletteKind, targetIndex, level){
+      const inserted = missionBlockTemplate(paletteKind);
+      if(level !== undefined) inserted.level = level;
+      current.splice(targetIndex, 0, inserted);
+      missionBlocksState = current;
+      renderMissionBlocksEditor(current);
+    }
+
+    function moveMissionDroppedBlock(current, fromIndex, targetIndex, level){
+      const moved = missionMoveSubtreeToIndex(current, fromIndex, targetIndex, {
+        baseLevel:level,
+        resetUi:true
+      });
+      missionBlocksState = moved.list;
+      renderMissionBlocksEditor(missionBlocksState);
+    }
+
+    function applyMissionBranchDrop(current, event, branchTarget){
+      const targetIndex = missionBranchInsertIndexFromTarget(branchTarget, current.length);
+      const parentIndex = parseInt(String(branchTarget.getAttribute("data-cond-index") || ""), 10);
+      const level = normalizeMissionLevel(missionRowLevelFromIndex(parentIndex) + 1);
+      const paletteKind = missionPaletteKindFromTransfer(event);
+      if(paletteKind){
+        insertMissionPaletteBlock(current, paletteKind, targetIndex, level);
+        return;
+      }
+      const fromIndex = missionDragIndexFromTransfer(event);
+      if(fromIndex == null || fromIndex < 0 || fromIndex >= current.length) return;
+      if(missionIndexInSubtree(current, fromIndex, parentIndex)) return;
+      moveMissionDroppedBlock(current, fromIndex, targetIndex, level);
+    }
+
+    function applyMissionLinearDrop(current, event){
+      const paletteKind = missionPaletteKindFromTransfer(event);
+      if(paletteKind){
+        const place = missionLinearDropPlacement(current, event);
+        const targetIndex = place ? Math.max(0, Math.min(current.length, place.targetIdx)) : current.length;
+        insertMissionPaletteBlock(current, paletteKind, targetIndex,
+          place ? normalizeMissionLevel(place.insertLevel) : undefined);
+        return;
+      }
+      const fromIndex = missionDragIndexFromTransfer(event);
+      if(fromIndex == null || fromIndex < 0 || fromIndex >= current.length) return;
+      const place = missionLinearDropPlacement(current, event);
+      moveMissionDroppedBlock(current, fromIndex, place ? place.targetIdx : current.length,
+        place ? place.insertLevel : undefined);
+    }
+
 /* FLASH7 settings and mission authoring/runtime controls. */
     // =====================
     // 설정/발사대
@@ -112,7 +160,7 @@
     }
     function isMissionEditableNow(){
       if(missionFirmwareLocked) return false;
-      if(replaySourceActive) return false;
+      if(isReplayDataSourceActive) return false;
       if(currentSt !== 0) return false;
       return !(latestTelemetry && latestTelemetry.uw === 1);
     }
@@ -2406,24 +2454,7 @@
           clearMissionBranchDropActive();
           if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
           const current = buildMissionBlocksFromUi();
-          const parentCondIdx = parseInt(String(branchTarget.getAttribute("data-cond-index") || ""), 10);
-          const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-          let targetIdx = missionBranchInsertIndexFromTarget(branchTarget, current.length);
-          const paletteKind = missionPaletteKindFromTransfer(ev);
-          if(paletteKind){
-            const inserted = missionBlockTemplate(paletteKind);
-            inserted.level = nestedLevel;
-            current.splice(targetIdx, 0, inserted);
-            missionBlocksState = current;
-            renderMissionBlocksEditor(current);
-            return;
-          }
-          const fromIdx = missionDragIndexFromTransfer(ev);
-          if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-          if(missionIndexInSubtree(current, fromIdx, parentCondIdx)) return;
-          const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel:nestedLevel, resetUi:true});
-          missionBlocksState = moved.list;
-          renderMissionBlocksEditor(missionBlocksState);
+          applyMissionBranchDrop(current, ev, branchTarget);
           return;
         }
         if(rowTarget) return;
@@ -2432,24 +2463,7 @@
         clearMissionBranchDropActive();
         if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
         const current = buildMissionBlocksFromUi();
-        const paletteKind = missionPaletteKindFromTransfer(ev);
-        if(paletteKind){
-          const place = missionLinearDropPlacement(current, ev);
-          const targetIdx = place ? Math.max(0, Math.min(current.length, place.targetIdx)) : current.length;
-          const inserted = missionBlockTemplate(paletteKind);
-          if(place) inserted.level = normalizeMissionLevel(place.insertLevel);
-          current.splice(targetIdx, 0, inserted);
-          missionBlocksState = current;
-          renderMissionBlocksEditor(current);
-          return;
-        }
-        const fromIdx = missionDragIndexFromTransfer(ev);
-        if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-        const place = missionLinearDropPlacement(current, ev);
-        const targetIdx = place ? place.targetIdx : current.length;
-        const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel: place ? place.insertLevel : undefined, resetUi:true});
-        missionBlocksState = moved.list;
-        renderMissionBlocksEditor(missionBlocksState);
+        applyMissionLinearDrop(current, ev);
       });
     }
     function missionDragAutoScrollTick(){
@@ -2615,24 +2629,7 @@
             missionSetBranchDropActive(null);
             row.classList.remove("drop-before", "drop-after", "drop-inside");
             const current = buildMissionBlocksFromUi();
-            const parentCondIdx = parseInt(String(branchTarget.getAttribute("data-cond-index") || ""), 10);
-            const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-            let targetIdx = missionBranchInsertIndexFromTarget(branchTarget, current.length);
-            const paletteKind = missionPaletteKindFromTransfer(ev);
-            if(paletteKind){
-              const inserted = missionBlockTemplate(paletteKind);
-              inserted.level = nestedLevel;
-              current.splice(targetIdx, 0, inserted);
-              missionBlocksState = current;
-              renderMissionBlocksEditor(current);
-              return;
-            }
-            const fromIdx = missionDragIndexFromTransfer(ev);
-            if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-            if(missionIndexInSubtree(current, fromIdx, parentCondIdx)) return;
-            const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel:nestedLevel, resetUi:true});
-            missionBlocksState = moved.list;
-            renderMissionBlocksEditor(missionBlocksState);
+            applyMissionBranchDrop(current, ev, branchTarget);
             return;
           }
           clearMissionBranchDropActive();
@@ -2654,18 +2651,12 @@
           const paletteKind = missionPaletteKindFromTransfer(ev);
           if(paletteKind){
             targetIdx = Math.max(0, Math.min(current.length, targetIdx));
-            const inserted = missionBlockTemplate(paletteKind);
-            inserted.level = insertLevel;
-            current.splice(targetIdx, 0, inserted);
-            missionBlocksState = current;
-            renderMissionBlocksEditor(current);
+            insertMissionPaletteBlock(current, paletteKind, targetIdx, insertLevel);
             return;
           }
           const fromIdx = missionDragIndexFromTransfer(ev);
           if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-          const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel:insertLevel, resetUi:true});
-          missionBlocksState = moved.list;
-          renderMissionBlocksEditor(missionBlocksState);
+          moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel);
         });
         if(triggerTypeEl){
           triggerTypeEl.addEventListener("change",()=>updateMissionBlockRowUi(row));
@@ -2860,7 +2851,7 @@
       return true;
     }
     async function loadMissionProfileFromBoard(){
-      if(simEnabled || replaySourceActive) return false;
+      if(simEnabled || isReplayDataSourceActive) return false;
       const API_BASE = getApiBaseForCommands();
       const url = (API_BASE ? API_BASE : "") + "/mission_profile";
       try{

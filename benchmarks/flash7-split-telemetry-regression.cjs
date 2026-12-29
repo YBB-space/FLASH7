@@ -56,7 +56,7 @@ assert.equal(quick.arm,"--");assert.equal(quick.pyro,"--");assert.equal(quick.st
 assert.deepEqual(Array.from(quick.attitude),[null,null,null],"missing selected-stage attitude must not use ground-board attitude");
 assert.equal(vm.runInContext('formatFlashLinkChartValue(null,{unit:"dBm",digits:0})',context),"-- dBm");
 const simulatedSample={simulation_profile:"araea_i_10000ft",flight_phase:"COASTING",st:0};
-Object.assign(context,{window:{Flash7:{telemetryStore:{getSnapshot:()=>({sample:simulatedSample,derived:{},receivedAt:now})}}},simEnabled:true,replaySourceActive:false,replayUiActive:false,connOk:false,serialConnected:false,wsConnected:false,cameraHudActiveStageId:1,buildCameraHudStageValues:values=>values,readCameraGyroRates:()=>[0,0,0]});
+Object.assign(context,{window:{Flash7:{telemetryStore:{getSnapshot:()=>({sample:simulatedSample,derived:{},receivedAt:now})}}},simEnabled:true,isReplayDataSourceActive:false,isReplayScreenActive:false,connOk:false,serialConnected:false,wsConnected:false,cameraHudActiveStageId:1,buildCameraHudStageValues:values=>values,readCameraGyroRates:()=>[0,0,0]});
 context.el.statusPill={textContent:"SEQUENCE"};
 Object.assign(context,{selectedMotorName:"MOTOR A",DEFAULT_MISSION_NAME:"DEFAULT MISSION"});
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().mission',context),"MOTOR A");
@@ -65,7 +65,7 @@ assert.equal(vm.runInContext('buildDesktopSplitSnapshot().mission',context),"ARA
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"COASTING","companion shows simulated phase instead of legacy sequence state");
 simulatedSample.st=1;
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"COUNTDOWN");
-context.replaySourceActive=true;
+context.isReplayDataSourceActive=true;
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"SEQUENCE","replay retains its recorded status");
 console.log("FLASH7 split telemetry: PASS (quick-data fields, units, stage isolation, RSSI age, displayed link only, 30-second history, bounded updates)");
 const timeline=context.buildDesktopMissionTimeline;

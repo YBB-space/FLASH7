@@ -1,13 +1,13 @@
 /* Desktop display setup and host for a lightweight, read-only companion display. */
-const desktopSplitEntry = {scope:null, discovery:null, popup:null, mode:"intro", allowed:false, link:null, peer:null, seenAt:0, session:"", url:"", returnFocus:null};
+const desktopSplitEntry = {scope:null, discovery:null, popup:null, mode:"intro", setupDismissed:false, link:null, peer:null, seenAt:0, session:"", url:"", returnFocus:null};
 
 function syncDesktopSplitEntry(){
   const root = document.getElementById("desktopSplitEntry");
   if(!root) return;
-  const show = isDesktopLayout() && document.body.classList.contains("camera-view-active") &&
+  const show = isDesktopLayout() && document.body.classList.contains("flight-dashboard-view-active") &&
     !document.body.classList.contains("welcome-connect-active") &&
     !document.body.classList.contains("welcome-vehicle-transition") &&
-    !!(welcomeDashboardEntered || simEnabled || replayUiActive || replaySourceActive) && !desktopSplitEntry.allowed;
+    !!(welcomeDashboardEntered || simEnabled || isReplayScreenActive || isReplayDataSourceActive) && !desktopSplitEntry.setupDismissed;
   const changed = root.classList.contains("hidden") === show;
   const focusInside = root.contains(document.activeElement);
   root.classList.toggle("hidden", !show);
@@ -119,10 +119,10 @@ function buildDesktopMissionTimeline(data, options = {}){
 function buildDesktopSplitSnapshot(includeHistory = false){
   const snapshot = window.Flash7.telemetryStore.getSnapshot();
   const derived = snapshot.derived || {};
-  const araea = simEnabled && !replaySourceActive && !replayUiActive &&
+  const araea = simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
     snapshot.sample?.simulation_profile === "araea_i_10000ft";
   const values = buildCameraHudStageValues({
-    connected:!!(simEnabled || connOk || serialConnected || wsConnected || replaySourceActive),
+    connected:!!(simEnabled || connOk || serialConnected || wsConnected || isReplayDataSourceActive),
     altitudeM:derived.altitudeM, speedMps:derived.speedMps, gforceG:derived.totalAccelG,
     stateText:araea ? (Number(snapshot.sample.st)===1 ? "COUNTDOWN" :
       String(snapshot.sample.flight_phase || "PRE_FLIGHT").replace(/_/g," ")) : el.statusPill?.textContent || "--"
@@ -133,8 +133,8 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const finite = value=>hasData && value != null && Number.isFinite(Number(value)) ? Number(value) : null;
   return {
     receivedAt:snapshot.receivedAt || 0, source:snapshot.source || "",
-    simulation:!!simEnabled && !replaySourceActive && !replayUiActive,
-    airbrake:simEnabled && !replaySourceActive && !replayUiActive &&
+    simulation:!!simEnabled && !isReplayDataSourceActive && !isReplayScreenActive,
+    airbrake:simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
       snapshot.sample && snapshot.sample.simulation_profile === "araea_i_10000ft"
       ? snapshot.sample.simulation_airbrake : null,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
@@ -144,7 +144,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
-      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || (!replaySourceActive && uiSettings.selectedMission === "araea_i"),
+      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || (!isReplayDataSourceActive && uiSettings.selectedMission === "araea_i"),
       countdownTotalMs:(Number(uiSettings.countdownSec) || 10)*1000
     }),
     linkQuality:buildDesktopSplitLinkQuality(includeHistory)
@@ -169,7 +169,7 @@ function ensureDesktopSplitLink(){
       desktopSplitEntry.peer = peer;
       desktopSplitEntry.seenAt = Date.now();
       desktopSplitEntry.link.send("welcome", buildDesktopSplitSnapshot(true));
-      desktopSplitEntry.allowed = true;
+      desktopSplitEntry.setupDismissed = true;
       document.getElementById("desktopSplitConnection").textContent = "2개 화면 연결됨";
       syncDesktopSplitEntry();
       if(changed) window.dispatchEvent(new Event("resize"));
@@ -187,11 +187,55 @@ function ensureDesktopSplitLink(){
   desktopSplitEntry.discovery?.announce(session,desktopSplitEntry.link.id);
 }
 
-function startDesktopSplitLink(){
+function showDesktopSplitWaitingScreen(){
   ensureDesktopSplitLink();
   if(desktopSplitEntry.peer){syncDesktopSplitEntry();return;}
   document.getElementById("splitEntryStatus").textContent = "보조 화면 연결을 대기 중입니다.";
   setDesktopSplitMode("waiting");
+}
+
+async function handleDesktopSplitAction(event){
+  const button = event.target.closest("[data-split-action]");
+  if(!button) return;
+  const action = button.dataset.splitAction;
+  const error = document.getElementById("splitEntryError");
+  error.textContent = "";
+  if(action === "start"){
+    try{ showDesktopSplitWaitingScreen(); }
+    catch(_error){ error.textContent = "화면 연결을 준비하지 못했습니다. 다시 시도해 주세요."; }
+  }else if(action === "open"){
+    ensureDesktopSplitLink();
+    let popup=desktopSplitEntry.popup;
+    if(!popup || popup.closed) popup=window.open("", "flash7-display-" + desktopSplitEntry.session, "popup,width=1280,height=800");
+    if(popup){
+      desktopSplitEntry.popup=popup;
+      try{if(popup.location.href!==desktopSplitEntry.url) popup.location.href=desktopSplitEntry.url;}catch(_error){popup.location=desktopSplitEntry.url;}
+      desktopSplitEntry.link.attachWindow(popup);popup.focus();
+    }
+    else error.textContent = "새 창이 차단되었습니다. 팝업을 허용하거나 링크를 복사해 열어주세요.";
+  }else if(action === "copy"){
+    try{
+      await navigator.clipboard.writeText(desktopSplitEntry.url);
+      document.getElementById("splitEntryStatus").textContent = "링크를 복사했습니다. 보조 화면 연결을 대기 중입니다.";
+    }catch(_error){
+      document.getElementById("splitEntryLink").select();
+      error.textContent = "링크를 선택했습니다. 복사해서 새 창에서 열어주세요.";
+    }
+  }else if(action === "skip"){
+    closeDesktopSplitLink();
+    desktopSplitEntry.setupDismissed = true;
+    syncDesktopSplitEntry();
+  }else if(action === "cancel"){
+    closeDesktopSplitLink();
+    setDesktopSplitMode("intro");
+  }else if(action === "setup"){
+    setAlarmHistoryOpen(false);
+    setControlCenterOpen(false);
+    ensureDesktopSplitLink();
+    desktopSplitEntry.setupDismissed = !!desktopSplitEntry.peer;
+    setDesktopSplitMode(desktopSplitEntry.link ? "waiting" : "intro");
+    syncDesktopSplitEntry();
+  }
 }
 
 function initDesktopSplitEntry(){
@@ -212,49 +256,7 @@ function initDesktopSplitEntry(){
   scope.listen(window, "resize", syncDesktopSplitEntry);
   scope.listen(window, "pagehide", closeDesktopSplitLink);
   scope.listen(window, "pageshow",event=>{if(event.persisted) ensureDesktopSplitLink();});
-  scope.listen(document, "click", async event=>{
-    const button = event.target.closest("[data-split-action]");
-    if(!button) return;
-    const action = button.dataset.splitAction;
-    const error = document.getElementById("splitEntryError");
-    error.textContent = "";
-    if(action === "start"){
-      try{ startDesktopSplitLink(); }
-      catch(_error){ error.textContent = "화면 연결을 준비하지 못했습니다. 다시 시도해 주세요."; }
-    }else if(action === "open"){
-      ensureDesktopSplitLink();
-      let popup=desktopSplitEntry.popup;
-      if(!popup || popup.closed) popup=window.open("", "flash7-display-" + desktopSplitEntry.session, "popup,width=1280,height=800");
-      if(popup){
-        desktopSplitEntry.popup=popup;
-        try{if(popup.location.href!==desktopSplitEntry.url) popup.location.href=desktopSplitEntry.url;}catch(_error){popup.location=desktopSplitEntry.url;}
-        desktopSplitEntry.link.attachWindow(popup);popup.focus();
-      }
-      else error.textContent = "새 창이 차단되었습니다. 팝업을 허용하거나 링크를 복사해 열어주세요.";
-    }else if(action === "copy"){
-      try{
-        await navigator.clipboard.writeText(desktopSplitEntry.url);
-        document.getElementById("splitEntryStatus").textContent = "링크를 복사했습니다. 보조 화면 연결을 대기 중입니다.";
-      }catch(_error){
-        document.getElementById("splitEntryLink").select();
-        error.textContent = "링크를 선택했습니다. 복사해서 새 창에서 열어주세요.";
-      }
-    }else if(action === "skip"){
-      closeDesktopSplitLink();
-      desktopSplitEntry.allowed = true;
-      syncDesktopSplitEntry();
-    }else if(action === "cancel"){
-      closeDesktopSplitLink();
-      setDesktopSplitMode("intro");
-    }else if(action === "setup"){
-      setAlarmHistoryOpen(false);
-      setControlCenterOpen(false);
-      ensureDesktopSplitLink();
-      desktopSplitEntry.allowed = !!desktopSplitEntry.peer;
-      setDesktopSplitMode(desktopSplitEntry.link ? "waiting" : "intro");
-      syncDesktopSplitEntry();
-    }
-  });
+  scope.listen(document, "click", handleDesktopSplitAction);
   let lastSample = 0, lastSentAt = 0;
   scope.interval(()=>{
     if(!desktopSplitEntry.link || !desktopSplitEntry.peer) return;

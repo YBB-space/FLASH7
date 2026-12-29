@@ -83,16 +83,16 @@ console.log("FLASH7 split link: PASS (session/project isolation, origin/source c
 // Exercise host session restoration and peer handover without a browser or board.
 const hostSource=fs.readFileSync(path.join(__dirname,'../scripts/ui/desktop/split-entry.js'),'utf8');
 // A setup popup must coexist with the actual dashboard and open after the entry motion.
-const popupClasses=new Set(['hidden']),bodyClasses=new Set(['camera-view-active','welcome-vehicle-transition']);
+const popupClasses=new Set(['hidden']),bodyClasses=new Set(['flight-dashboard-view-active','welcome-vehicle-transition']);
 const title={focus(){popupDocument.activeElement=this;}},dashboardControl={isConnected:true,getClientRects:()=>[{}],focus(){popupDocument.activeElement=this;}};
 const popupRoot={classList:{contains:key=>popupClasses.has(key),toggle:(key,on)=>on?popupClasses.add(key):popupClasses.delete(key)},
  contains:node=>node===title,setAttribute(){},querySelector:()=>title};
 const popupDocument={body:{classList:{contains:key=>bodyClasses.has(key)}},activeElement:dashboardControl,getElementById:()=>popupRoot};
-const popupContext=vm.createContext({document:popupDocument,isDesktopLayout:()=>true,welcomeDashboardEntered:false,simEnabled:true,replayUiActive:false,replaySourceActive:false});
+const popupContext=vm.createContext({document:popupDocument,isDesktopLayout:()=>true,welcomeDashboardEntered:false,simEnabled:true,isReplayScreenActive:false,isReplayDataSourceActive:false});
 vm.runInContext(hostSource,popupContext);popupContext.syncDesktopSplitEntry();assert.ok(popupClasses.has('hidden'));
 bodyClasses.delete('welcome-vehicle-transition');popupContext.syncDesktopSplitEntry();assert.ok(!popupClasses.has('hidden'));
-assert.equal(popupDocument.activeElement,title);assert.deepEqual([...bodyClasses],['camera-view-active']);
-popupDocument.activeElement=dashboardControl;vm.runInContext('desktopSplitEntry.allowed=true',popupContext);popupContext.syncDesktopSplitEntry();
+assert.equal(popupDocument.activeElement,title);assert.deepEqual([...bodyClasses],['flight-dashboard-view-active']);
+popupDocument.activeElement=dashboardControl;vm.runInContext('desktopSplitEntry.setupDismissed=true',popupContext);popupContext.syncDesktopSplitEntry();
 assert.ok(popupClasses.has('hidden'));assert.equal(popupDocument.activeElement,dashboardControl);
 const persisted=new Map();
 function hostFixture(){
@@ -106,14 +106,14 @@ function hostFixture(){
  vm.runInContext(hostSource,c);c.syncDesktopSplitEntry=()=>{};c.setDesktopSplitMode=()=>{};c.buildDesktopSplitSnapshot=()=>({gyro:[]});
  return{c,links,callbacks,state:()=>vm.runInContext('desktopSplitEntry',c)};
 }
-const firstHost=hostFixture();firstHost.c.startDesktopSplitLink();
+const firstHost=hostFixture();firstHost.c.showDesktopSplitWaitingScreen();
 const savedSession=firstHost.state().session,firstLink=firstHost.state().link;
-firstHost.c.startDesktopSplitLink();assert.equal(firstHost.links.length,1,'opening setup reuses the current link');
+firstHost.c.showDesktopSplitWaitingScreen();assert.equal(firstHost.links.length,1,'opening setup reuses the current link');
 firstHost.callbacks[0]('ready',null,'a'.repeat(32));assert.equal(firstHost.state().peer,'a'.repeat(32));
 firstHost.callbacks[0]('ready',null,'b'.repeat(32));assert.equal(firstHost.state().peer,'b'.repeat(32),'display refresh takes over immediately');
 firstHost.callbacks[0]('closed',null,'a'.repeat(32));assert.equal(firstHost.state().peer,'b'.repeat(32),'late close from old document cannot disconnect the new display');
 firstHost.c.closeDesktopSplitLink();assert.equal(firstLink.closed,true);
-firstHost.c.startDesktopSplitLink();assert.equal(firstHost.state().session,savedSession,'restarting a link preserves existing companion URLs');
+firstHost.c.showDesktopSplitWaitingScreen();assert.equal(firstHost.state().session,savedSession,'restarting a link preserves existing companion URLs');
 const reloadedHost=hostFixture();reloadedHost.c.ensureDesktopSplitLink();
 assert.equal(reloadedHost.state().session,savedSession,'host refresh restores the tab session');
 const displaySource=fs.readFileSync(path.join(__dirname,'../scripts/ui/desktop/split-display.js'),'utf8');
