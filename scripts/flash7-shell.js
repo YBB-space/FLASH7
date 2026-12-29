@@ -141,6 +141,25 @@
       if(!isFinite(channel)) return fallback;
       return Math.max(1, Math.min(PYRO_CHANNELS.length, channel));
     }
+    // The flight computer of ARAEA-I has three outputs (PDR2 p.177). The other missions list two, and CH3 only
+    // where it is already set, so that a chosen channel is never shown as another one.
+    function listedPyroChannelCount(current){
+      return isSingleStageMission() || Number(current) === 3 ? PYRO_CHANNELS.length : 2;
+    }
+    function syncPyroChannelChoices(){
+      const select = el.daqSequencePyroSelect;
+      if(select){
+        const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        const count = listedPyroChannelCount(channel);
+        while(select.options.length > count) select.remove(select.options.length - 1);
+        while(select.options.length < count){
+          const next = String(select.options.length + 1);
+          select.add(new Option("PYRO" + next, next));
+        }
+        select.value = String(channel);
+      }
+      syncPyroControlChannelUi(pyroControlSelectedChannel > listedPyroChannelCount() ? 1 : pyroControlSelectedChannel);
+    }
     function resetParachuteDeployState(){
       parachuteDeployLatched = false;
       parachuteDeployAtMs = 0;
@@ -245,6 +264,50 @@
     });
     function normalizeSelectedMission(value){
       return Object.prototype.hasOwnProperty.call(BUILTIN_MISSION_PROFILES,value) ? value : "araea_i";
+    }
+    // ARAEA-I names its two ejections Drogue and Main. It ejects with pyros, so its text names the channel and no
+    // servo or angle. While the two-stage link is on, or two stage records play together, the two-stage text stays.
+    const DROGUE_EJECTION_LABEL = "Drogue 사출";
+    const MAIN_EJECTION_LABEL = "Main 사출";
+    function isSingleStageMission(){
+      if(isAraeaFlightSimulation()) return true;
+      if(flashLinkUiStage2Mode || (uiSettings && uiSettings.flashLinkStage2Mode === true)) return false;
+      if(isReplayDataSourceActive && replayState.synchronizedStages) return false;
+      return BUILTIN_MISSION_PROFILES[normalizeSelectedMission(uiSettings && uiSettings.selectedMission)].stageCount === 1;
+    }
+    function missionStageText(text){
+      return isSingleStageMission() ? String(text).replace(/1단 (?=ARM|발사)/g, "") : text;
+    }
+    // Names of a vehicle board: ARAEA-I is one rocket, the other missions number their stages.
+    function missionStageName(stageId){
+      return isSingleStageMission() ? "ROCKET" : "STAGE " + stageId;
+    }
+    function missionStageNameKo(stageId, unit = "단"){
+      return isSingleStageMission() ? "기체" : stageId + unit;
+    }
+    // The side modals set display:flex !important on their rows; only an inline important value hides one.
+    function setMissionPartVisible(node, visible){
+      if(visible) node.style.removeProperty("display");
+      else node.style.setProperty("display", "none", "important");
+    }
+    // Markup carries the two-stage text; data-single-stage holds its one-stage wording. Called with every shown
+    // sample, because the link or a replay can switch between one and two stages; it works only when that changes.
+    let missionStageLabelsSingle = null;
+    function syncMissionStageLabels(){
+      const single = isSingleStageMission();
+      if(single === missionStageLabelsSingle) return;
+      missionStageLabelsSingle = single;
+      document.body.classList.toggle("single-stage-mission", single);
+      document.querySelectorAll("[data-single-stage]").forEach((node)=>{
+        if(node.dataset.twoStage == null) node.dataset.twoStage = node.textContent;
+        node.textContent = single ? node.dataset.singleStage : node.dataset.twoStage;
+      });
+      document.querySelectorAll("[data-two-stage-only]").forEach((node)=>setMissionPartVisible(node, !single));
+      document.querySelectorAll("[data-single-stage-only]").forEach((node)=>setMissionPartVisible(node, single));
+      syncPyroChannelChoices();
+      updateFlashLinkReportUi();
+      updateFindingBuzzerUi();
+      scheduleFlashLinkChartRender();
     }
     // Settings that the board stores. Range, default, board field and input box are listed here only;
     // the min/max of the input boxes in ui/shared/document.html must match (checked by the shared-data test).
@@ -622,6 +685,7 @@
         el.cameraMenuStageTestBtn.querySelector("strong").textContent = araea ? "FLIGHT SIM" : "STAGE TEST";
         el.cameraMenuStageTestBtn.setAttribute("aria-label", araea ? "ARAEA-I 10,000 ft 비행 시뮬레이션 시작" : "단분리 테스트 시작");
         el.cameraMenuStageTestBtn.disabled = araea && isAraeaSimulationRunning() && !simState.landed;
+        setMissionPartVisible(el.cameraMenuStageTestBtn, araea || !isSingleStageMission());
       }
       const online = !!(connOk || wsConnected || serialConnected || simEnabled);
       if(el.cameraControlLinkState){
@@ -862,7 +926,6 @@
         });
         card.setAttribute("role", "button");
         card.setAttribute("tabindex", "0");
-        card.setAttribute("aria-label", "STAGE " + stageId + " 텔레메트리 보기");
         card.addEventListener("click", ()=>setDashboardTelemetryStage(stageId));
         card.addEventListener("keydown", (event)=>{
           if(event.key !== "Enter" && event.key !== " ") return;
@@ -896,6 +959,7 @@
       return isFinite(value) ? (Math.round(Math.max(0, Math.min(100, value))) + "%") : "N";
     }
     function updateStageTelemetryDashboard(){
+      syncMissionStageLabels();
       const dashboard = getStageTelemetryDashboardNodes();
       if(!dashboard) return;
       setStageTelemetryClass(dashboard.root, "hidden", !stageTelemetryModeActive);
@@ -914,6 +978,7 @@
         setStageTelemetryClass(nodes.card, "is-linked", !!state.connected);
         setStageTelemetryClass(nodes.card, "is-selected", dashboardTelemetryStageId === stageId);
         nodes.card.setAttribute("aria-pressed", dashboardTelemetryStageId === stageId ? "true" : "false");
+        nodes.card.setAttribute("aria-label", missionStageName(stageId) + " 텔레메트리 보기");
         const stageData = state.data || null;
         const stageRate = Number(stageData && (stageData.stage_rx_hz ?? stageData.rx_hz ?? stageData.fl_rx_hz));
         const stageChip = Number(stageData && (stageData.chip_temp_c ?? stageData.ctemp ?? stageData.chip_temp));
@@ -1206,7 +1271,7 @@
         }
       );
 
-      if(stageId === 1 && flashLinkUiStage2Mode){
+      if(stageId === 1 && flashLinkUiStage2Mode && !isAraeaFlightSimulation()){
         const deploymentState = Number(sample.deployment_state) || 0;
         const deploymentFlags = Number(sample.deployment_flags) || 0;
         const primaryServoFailed = (deploymentFlags & (1 << 3)) !== 0;
@@ -1327,7 +1392,7 @@
         stageSeparated:!!cameraHudStageSwitchLatched,
         stage1Telemetry:buildStageSnapshot(stage1),
         stage2Telemetry:buildStageSnapshot(stage2),
-        stateText:"STAGE " + cameraHudActiveStageId + " · NO DATA",
+        stateText:missionStageName(cameraHudActiveStageId) + " · NO DATA",
         stateStatus:"bad"
       });
       const data = source.data || {};
@@ -1470,7 +1535,7 @@
     }
 
     function updateCameraStageSeparation(data){
-      if(isAraeaFlightSimulation()){
+      if(isSingleStageMission()){
         if(cameraStageSeparationLatched || cameraStageSeparationProgress>0 || cameraStageSeparationManualAt || cameraStageSeparationTriggerAt) resetCameraStageSeparation(false);
         return;
       }
@@ -1527,7 +1592,7 @@
     }
 
     function triggerCameraStageSeparationPreview(){
-      if(isAraeaFlightSimulation()) return;
+      if(isSingleStageMission()) return;
       cameraStageSeparationManualAt = Date.now();
       cameraStageSeparationProgress = 0;
       ensureSecondaryGyroPathFromPrimary();
@@ -1566,6 +1631,7 @@
         startAraeaFlightSimulation();
         return;
       }
+      if(isSingleStageMission()) return;
       if(cameraStageSeparationTriggerAt > Date.now() || cameraStageSeparationManualAt > 0){
         showToast("이미 단 분리 미리보기가 진행 중입니다", "info", {key:"camera-stage-separation-preview"});
         return;
@@ -1622,6 +1688,9 @@
     const CAMERA_STATUS_STATE_KEYS = Object.freeze({
       "PRE FLIGHT":"statusBarPreFlight", STANDBY:"statusBarStandby", READY:"statusBarStandby",
       COUNTDOWN:"statusBarCountdown", "POWERED FLIGHT":"statusBarPowered", COASTING:"statusBarCoasting",
+      BRAKING:"statusBarBraking", APOGEE:"statusBarApogee",
+      "DROGUE EJECTION":"statusBarDrogueEjection", "DROGUE DESCENT":"statusBarDrogueDescent",
+      "MAIN EJECTION":"statusBarMainEjection", "MAIN DESCENT":"statusBarMainDescent",
       DESCENT:"statusBarDescent", LANDED:"statusBarLanded", "SEQUENCE END":"statusBarSequenceEnd",
       IGNITION:"statusBarIgnition", "NOT ARMED":"statusBarNoIgniter", LOCKOUT:"statusBarLockout",
       PARACHUTE:"statusBarParachute", DISCONNECTED:"statusBarOffline"
@@ -2016,6 +2085,7 @@
       if(welcomeMissionName) welcomeMissionName.textContent = BUILTIN_MISSION_PROFILES[selectedMission].name;
       if(welcomeSimulationMode) syncWelcomePrimaryAction();
       syncAraeaSimulationAction();
+      syncMissionStageLabels();
       if(el.pioneerMissionSettings) el.pioneerMissionSettings.hidden = selectedMission !== "pioneer_i";
       if(el.remeetMissionSettings) el.remeetMissionSettings.hidden = selectedMission !== "remeet";
       if(el.missionProfileDescription){
@@ -2041,7 +2111,7 @@
         el.hardwarePyroDurationInput.value = String(ignMs);
       }
       if(el.countdownSecInput) el.countdownSecInput.value = uiSettings.countdownSec;
-      if(el.daqSequencePyroSelect) el.daqSequencePyroSelect.value = String(normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1));
+      syncPyroChannelChoices();
       MISSION_BOARD_SETTINGS.forEach(({key, input})=>{
         if(el[input]) el[input].value = uiSettings[key];
       });
@@ -2614,10 +2684,7 @@
     // LOCKOUT helpers
     // =====================
     function relayMaskName(mask){
-      if(mask===1) return "RLY1";
-      if(mask===2) return "RLY2";
-      if(mask===3) return "RLY1+RLY2";
-      return "RLY?";
+      return PYRO_CHANNELS.filter((ch)=>mask & (1 << (ch - 1))).map((ch)=>"RLY" + ch).join("+") || "RLY?";
     }
     function setLockoutVisual(on){
       if(el.lockoutBg){
@@ -3867,7 +3934,8 @@
         boostMeanAccTarget,
         padHeadingDeg:34,
         padPitchDeg:araeaFlight ? GYRO_LAUNCH_RAIL.pitchDeg : 88.6,
-        mainDeployAltM:araeaFlight ? 500 : 120,
+        mainDeployAltM:araeaFlight ? ARAEA_FLIGHT_SIM.mainAltitudeM : 120,
+        drogueDelayMs:araeaFlight ? ARAEA_FLIGHT_SIM.drogueDelayMs : 900,
         parachuteDropAltM:18 // 6-floor building equivalent (~3 m/floor)
       };
     }
@@ -3974,9 +4042,9 @@
       }else if(!simState.drogueDeployed){
         accU = -9.72 - (dragUp * 0.65);
       }else if(!simState.mainDeployed){
-        accU = ((araeaFlight ? -28 : -14.5) - simState.velU) / 1.5;
+        accU = ((araeaFlight ? -ARAEA_FLIGHT_SIM.drogueFallMps : -14.5) - simState.velU) / 1.5;
       }else{
-        const targetFall = araeaFlight ? -5.5 : -3.2;
+        const targetFall = araeaFlight ? -ARAEA_FLIGHT_SIM.mainFallMps : -3.2;
         const tau = (simState.altM < 40) ? 0.85 : 1.1;
         accU = (targetFall - simState.velU) / tau;
         if(simState.altM < 7){
@@ -4021,7 +4089,7 @@
     }
     // Moves the simulated vehicle forward by one short time step.
     function stepSimFlight(stepMs, stepDt, profile){
-      const {parachuteMode, araeaFlight, burnSec, padHeadingDeg, mainDeployAltM} = profile;
+      const {parachuteMode, araeaFlight, burnSec, padHeadingDeg, mainDeployAltM, drogueDelayMs} = profile;
       const tFlight = Math.max(0, (stepMs - simState.flightStartMs) / 1000);
       const burnActive = tFlight < burnSec;
       const previousAltitude=simState.altM,previousVerticalVelocity=simState.velU;
@@ -4029,7 +4097,7 @@
       if(!simState.apogeeMs && tFlight > Math.max(1.2, burnSec * 0.45) && simState.velU <= 0){
         simState.apogeeMs = stepMs;
       }
-      if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= 900){
+      if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= drogueDelayMs){
         simState.drogueDeployed = true;
         simState.drogueDeployedMs = stepMs;
       }
@@ -4317,6 +4385,7 @@
         DESCENT:3,
         LANDED:4
       }[simState.flightPhase] || 0;
+      const flightStep = araeaFlight ? getAraeaSimulationStep(simState, now) : null;
       const qX = quatFromAxisAngle([1,0,0], simState.rollDeg * DEG_TO_RAD);
       const qY = quatFromAxisAngle([0,1,0], simState.pitchDeg * DEG_TO_RAD);
       const qZ = quatFromAxisAngle([0,0,1], simState.yawDeg * DEG_TO_RAD);
@@ -4395,6 +4464,7 @@
         gps_alt: sensors.gps.alt,
         flight_phase:simState.flightPhase,
         flight_phase_code:phaseCode,
+        flight_step:flightStep,
         apogee_m:simState.apogeeM,
         simulation_profile:araeaFlight ? "araea_i_10000ft" : null,
         stage_node_id:araeaFlight ? 1 : null,
@@ -4405,12 +4475,14 @@
           targetAltitudeM:ARAEA_FLIGHT_SIM.targetAltitudeM,
           predictedApogeeM:simState.apogeeMs ? simState.apogeeM :
             (simState.araeaFlight.mode === "APOGEE_CONTROL" ? simState.araeaFlight.predictedApogeeM : null),
-          phase:simState.flightPhase
+          phase:flightStep === "braking" ? "BRAKING" : simState.flightPhase
         } : null,
         flight_phase_ms:Math.max(0, now - (simState.flightPhaseStartedMs || now)),
-        deployment_state:simState.stageSeparated
-          ? ((now - simState.stageSeparationStartedMs) >= 1000 ? 3 : 2)
-          : (hasFlight ? 1 : 0),
+        deployment_state:araeaFlight && simState.drogueDeployed
+          ? (simState.mainDeployed ? 3 : 2)
+          : simState.stageSeparated
+            ? ((now - simState.stageSeparationStartedMs) >= 1000 ? 3 : 2)
+            : (hasFlight ? 1 : 0),
         deployment_flags:(hasFlight ? 1 : 0) |
           (simState.stageSeparated && (now - simState.stageSeparationStartedMs) >= 1000 ? (1 << 5) : 0),
         stage_separated:simState.stageSeparated ? 1 : 0,

@@ -1089,6 +1089,7 @@
       const valueEl = field("actionValue");
       const valueModeEl = field("actionValueMode");
       const operatorEl = field("actionExprOp");
+      const previousType = row.getAttribute("data-action-type");
       row.setAttribute("data-action-type", type);
       setMissionFieldText(field("actionPhrase"), info.phrase);
       setMissionFieldText(unitEl, info.unit);
@@ -1120,7 +1121,8 @@
       updateMissionOperandUi(row, "Rhs", showExpr);
 
       if(channelEl && !isWait){
-        const max = isVar ? 8 : (type === "pyro" ? PYRO_CHANNELS.length : SERVO_CHANNELS.length);
+        const storedPyroChannel = previousType && previousType !== "pyro" ? 1 : channelEl.value;
+        const max = isVar ? 8 : (type === "pyro" ? listedPyroChannelCount(storedPyroChannel) : SERVO_CHANNELS.length);
         fillMissionNumberOptions(channelEl, max, type === "servo" ? "PWM" : "");
       }
       if(valueEl && !isWait){

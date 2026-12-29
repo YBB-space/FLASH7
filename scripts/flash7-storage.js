@@ -634,7 +634,7 @@
       const avionics = remote || origin === "avionics";
       const requestedStage = normalizeStorageStageNode(opts && opts.stageNode);
       const stageNode = remote ? (requestedStage || 1) : 0;
-      const stageLabel = stageNode ? (" STAGE " + stageNode) : "";
+      const stageLabel = stageNode ? (" " + missionStageName(stageNode)) : "";
       return {
         remote,
         stageNode,
@@ -875,7 +875,7 @@
       const status = getFlightLoggingGuardStatus();
       const ids = status.missing.concat(status.unknown);
       const stageText = ids.length
-        ? ids.map((id)=>id + "단부").join(", ")
+        ? ids.map((id)=>missionStageNameKo(id, "단부")).join(", ")
         : "에비오닉스";
       const unknownOnly = status.missing.length === 0 && status.unknown.length > 0;
       if(el.flightLoggingGuardText){
@@ -1020,7 +1020,7 @@
           flightDataLoggingByStage[stageId] !== next
         );
         const stageText = unresolved.length
-          ? unresolved.map((stageId)=>stageId + "단").join(", ") + "의 비행 기록 상태를 확인하지 못했습니다"
+          ? unresolved.map((stageId)=>missionStageNameKo(stageId)).join(", ") + "의 비행 기록 상태를 확인하지 못했습니다"
           : "비행 기록 상태를 확인하지 못했습니다";
         showToast(
           commandAccepted
@@ -1058,7 +1058,7 @@
           label:groundMode ? "에비오닉스 저장공간 확인 필요" : ""
         };
       }
-      if(pct >= 70) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
+      if(pct >= 80) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
       if(pct >= 50) return {level:"orange", pct, blocked:false, label:"저장공간 경고"};
       if(pct >= 30) return {level:"green", pct, blocked:false, label:"저장공간 확인"};
       return {level:"ok", pct, blocked:false, label:""};
@@ -1837,7 +1837,7 @@
       const stageNode = normalizeStorageStageNode(item.storageStage || item.stage_node);
       return {
         title:String(item.name || "BOARD BIN"),
-        note:(stageNode ? ("STAGE " + stageNode + " · ") : "") +
+        note:(stageNode ? (missionStageName(stageNode) + " · ") : "") +
           "AVIONICS BIN · 레코드 " +
           Math.max(0, Number(item.records || 0)).toLocaleString("ko-KR") +
           "개 · " + formatBytesCompact(item.bytes || 0)
@@ -2201,7 +2201,7 @@
           ? "저장공간"
           : (expandedGroup === "app"
               ? "APP 비행 데이터"
-              : ("STAGE " + String(expandedStageMatch ? expandedStageMatch[1] : selectedStage || 1) + " 비행 데이터"));
+              : (missionStageName(expandedStageMatch ? expandedStageMatch[1] : selectedStage || 1) + " 비행 데이터"));
       }
       if(back) back.hidden = !detailsOpen;
       if(!detailsOpen) body.scrollTop = 0;
@@ -2216,10 +2216,10 @@
         const stageError = stageNode &&
           overlay._remoteStageError &&
           overlay._remoteStageError[stageNode];
-        if(stageError) return stageNode + '단 저장 기록을 다시 동기화하는 중입니다…';
+        if(stageError) return missionStageNameKo(stageNode) + ' 저장 기록을 다시 동기화하는 중입니다…';
         if(overlay._boardError) return '에비오닉스 보드 저장공간은 연결 후 확인할 수 있습니다.';
         return stageNode
-          ? stageNode + '단 저장공간에 저장된 기록이 없습니다.'
+          ? missionStageNameKo(stageNode) + ' 저장공간에 저장된 기록이 없습니다.'
           : '에비오닉스 저장공간에 저장된 기록이 없습니다.';
       };
       const renderBoardRows = (items, stageNode)=>{
@@ -2234,7 +2234,7 @@
           const records = Math.max(0, Number(item.records || 0));
           const bytes = formatBytesCompact(item.bytes || 0);
           const itemStage = normalizeStorageStageNode(item.storageStage || item.stage_node);
-          const stageText = itemStage ? ("STAGE " + itemStage + " · ") : "";
+          const stageText = itemStage ? (missionStageName(itemStage) + " · ") : "";
           const currentText = Number(item.current || 0) ? " · 현재 기록 중" : "";
           return '<button class="agent-help-issue data-list-item" type="button" data-data-key="' + escapeHtmlText(item.dataKey) + '">' +
             '<span class="agent-help-dot" aria-hidden="true"></span><span>' +

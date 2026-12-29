@@ -18,7 +18,7 @@ const controlCenterSurfaceSpecs = Object.freeze({
   dataListOverlay:{title:"저장공간", close:"#dataListCloseBtn", width:420},
   gyroZeroOverlay:{title:"자이로 영점", close:"#gyroZeroCancel", width:400},
   rebootConfirmOverlay:{title:"재부팅", close:"#rebootConfirmCancel", width:400},
-  flashLinkReportOverlay:{title:"비행 보고서", close:"#flashLinkReportClose", width:460},
+  flashLinkReportOverlay:{title:"통신 보고서", close:"#flashLinkReportClose", width:460},
   dataResetConfirmOverlay:{title:"저장공간 초기화", close:"#dataResetCancelBtn", width:400},
   dataDownloadConfirmOverlay:{title:"기록 다운로드", close:"#dataDownloadConfirmCancel", width:400},
   storageDownloadProgressOverlay:{title:"다운로드", close:null, width:400},

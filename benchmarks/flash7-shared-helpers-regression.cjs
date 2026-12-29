@@ -92,6 +92,43 @@ const names=parent=>parent.children.map(node=>node.name).join();
  r=await run(arm,{write:false,early:['ack','STREAM=1 ARM_LOCK=1']});assert.equal(r.confirmed,true,'the board answered although the write timed out');
  r=await run(arm,{write:false});assert.deepEqual([r.ok,r.reason],[false,'SERIAL_WRITE_FAIL']);
 
+ // Pyro CH3 of ARAEA-I. A board that refuses an output must not look like one that ignited it.
+ const pyro=async({reply,sent={ok:true,serialOk:true},usb=true,simEnabled=false}={})=>{
+  const c=vm.createContext({serialAckWaiters:[],serialEnabled:usb,serialConnected:usb,simEnabled,reportSilentException(){},setTimeout:run=>setImmediate(run),clearTimeout:clearImmediate});
+  vm.runInContext(['removeSerialAckWaiter','settleSerialAckWaiter','cancelSerialAckWaiter','createSerialAckWaiter','dispatchSerialAck'].map(n=>sourceFunction('flash7-transport.js',n)).join('')+
+   sourceFunction('flash7-command.js','sendPyroCommand'),c);
+  c.sendCommand=async cmd=>{assert.equal(cmd.http,'/pyro_test?ch=3&ms=500');assert.equal(cmd.ser,cmd.http);if(reply)Promise.resolve().then(()=>c.dispatchSerialAck(...reply));return sent;};
+  const result=await vm.runInContext("sendPyroCommand('/pyro_test?ch=3&ms=500',true)",c);
+  assert.equal(c.serialAckWaiters.length,0,'no waiter outlives its command');return [result.ok,result.refused,result.reason];
+ };
+ for(const reason of ['PYRO BAD_ARGUMENT','SET BAD_PYRO_CH','PYRO_TEST SAFETY_MODE'])assert.deepEqual(await pyro({reply:['err',reason]}),[false,true,reason]);
+ assert.deepEqual(await pyro({reply:['ack','PYRO_TEST CH=3 MS=500']}),[true,false,'']);
+ assert.deepEqual(await pyro({reply:['err','SPI_FLASH_STATUS BUSY']}),[true,false,''],'the error of another command is no refusal');
+ assert.deepEqual(await pyro(),[true,false,''],'without an answer the command only counts as sent');
+ assert.deepEqual(await pyro({usb:false,sent:{ok:false,httpResult:{ok:false,status:400,reason:'BAD_PYRO_ARGUMENT'}}}),[false,true,'BAD_PYRO_ARGUMENT']);
+ assert.deepEqual(await pyro({usb:false,sent:{ok:false,httpResult:{ok:false,status:0,reason:'TIMEOUT'}}}),[false,false,'TIMEOUT'],'no connection is no refusal');
+ assert.deepEqual(await pyro({sent:{ok:false,serialOk:false,httpResult:{ok:false,status:0,reason:'TIMEOUT'}}}),[false,false,'TIMEOUT']);
+ assert.deepEqual(await pyro({simEnabled:true,sent:{ok:true,reason:'SIM'}}),[true,false,'SIM']);
+ {
+  const channels=read('flash7-core.js').match(/const PYRO_CHANNELS = .*;/)[0],shown=[];
+  class Options extends Array{remove(){this.pop();}}
+  const select={options:new Options(),value:'',add(o){this.options.push(o);},remove(){this.options.pop();}};
+  const p=vm.createContext({single:true,isSingleStageMission:()=>p.single,el:{daqSequencePyroSelect:select},uiSettings:{daqSequencePyroChannel:1},pyroControlSelectedChannel:3,
+   Option:function(text,value){this.text=text;this.value=value;},syncPyroControlChannelUi:ch=>shown.push(ch),PYRO_TEST_MS_RANGE:{min:10,max:30000},clampToRange:(r,v)=>Math.max(r.min,Math.min(r.max,v))});
+  vm.runInContext(channels+['normalizePyroChannel','listedPyroChannelCount','syncPyroChannelChoices','relayMaskName'].map(n=>sourceFunction('flash7-shell.js',n)).join('')+sourceFunction('flash7-command.js','buildTerminalCommand'),p);
+  assert.deepEqual([0,1,2,3,4,9].map(v=>vm.runInContext(`normalizePyroChannel(${v},1)`,p)),[1,1,2,3,3,3],'a stored CH3 stays CH3');
+  const list=(single,channel)=>{p.single=single;p.uiSettings.daqSequencePyroChannel=channel;vm.runInContext('syncPyroChannelChoices()',p);return Array.from(select.options,o=>o.text).join()+'='+select.value;};
+  assert.equal(list(true,1),'PYRO1,PYRO2,PYRO3=1');assert.equal(shown.pop(),3);
+  assert.equal(list(false,2),'PYRO1,PYRO2=2','two-stage missions keep two outputs');assert.equal(shown.pop(),1,'an output that is no longer listed is not left selected');
+  assert.equal(list(false,3),'PYRO1,PYRO2,PYRO3=3','a set CH3 is never shown as CH2');
+  assert.deepEqual([0,1,2,3,4,5,7,8].map(m=>vm.runInContext(`relayMaskName(${m})`,p)),['RLY?','RLY1','RLY2','RLY1+RLY2','RLY3','RLY1+RLY3','RLY1+RLY2+RLY3','RLY?']);
+  const typed=text=>vm.runInContext(`buildTerminalCommand(${JSON.stringify(text)})`,p);
+  assert.equal(typed('pyro 3 700').http,'/pyro_test?ch=3&ms=700');assert.equal(typed('PYRO').http,'/pyro_test?ch=1&ms=500');
+  for(const wrong of ['PYRO 4 500','PYRO 0','PYRO 1.5','PYRO x'])assert.ok(typed(wrong).error&&!typed(wrong).http&&!typed(wrong).ser,wrong+' ignites no other output');
+  const markup=fs.readFileSync(path.join(__dirname,'../ui/shared/document.html'),'utf8').match(/<button[^>]*data-pyro-modal-channel="\d"[^>]*>/g);
+  assert.deepEqual(markup.map(tag=>tag.includes('data-single-stage-only')),[false,false,true]);
+ }
+
  const strokes=[],state={},context=new Proxy(state,{get:(target,key)=>key in target?target[key]:key==='createLinearGradient'?()=>({addColorStop(){}}):key==='measureText'?()=>({width:9}):
   (...args)=>{if(key==='beginPath')state.points=[];else if(key==='moveTo'||key==='lineTo')state.points.push([key,...args]);else if(key==='stroke')strokes.push([state.strokeStyle,state.points]);}});
  const c=vm.createContext({document:{createElement:()=>({getContext:()=>context})},canvasPngBytes:()=>vm.runInContext('new Uint8Array(1)',c)});
@@ -99,5 +136,5 @@ const names=parent=>parent.children.map(node=>node.name).join();
  assert.equal(c.buildFlightTelemetryChartImages([0,1,2,3,4],[{series:[{color:'#123456',values:[1,2,'',3,4]}]}]).length,1);
  const halo=strokes.filter(s=>s[0]==='rgba(255,255,255,0.92)'),line=strokes.filter(s=>s[0]==='#123456');
  assert.equal(line.length,2,'a missing sample stays a gap');assert.deepEqual(halo.map(s=>s[1]),line.map(s=>s[1]),'halo and color follow one path');
- console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, report lines)');
+ console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, pyro channels and refusals, report lines)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

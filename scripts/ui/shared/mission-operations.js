@@ -77,6 +77,12 @@ function initMissionOperations(appScope) {
           {
             powered: 'POWERED_FLIGHT',
             coasting: 'COASTING',
+            braking: 'COASTING',
+            apogee: 'DESCENT',
+            'drogue-ejection': 'EJECTION',
+            'drogue-descent': 'DESCENT',
+            'main-ejection': 'EJECTION',
+            'main-descent': 'DESCENT',
             descent: 'DESCENT',
             landed: 'LANDED',
             ejection: 'EJECTION'

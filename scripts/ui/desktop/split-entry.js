@@ -91,9 +91,12 @@ function buildDesktopSplitLinkQuality(includeHistory){
   })};
 }
 
+// ARAEA-I follows the ten flight states of its PDR (p.93), here with the countdown and the ignition after STANDBY.
+const SINGLE_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","braking","apogee",
+  "drogue-ejection","drogue-descent","main-ejection","main-descent","landed"]);
+const TWO_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","separation","ejection","descent","landed"]);
 function buildDesktopMissionTimeline(data, options = {}){
-  const steps=["standby","count","ignition","powered","coasting","separation","ejection","descent","landed"];
-  if(options.singleStage) steps.splice(5,1);
+  const steps=(options.singleStage ? SINGLE_STAGE_MISSION_STEPS : TWO_STAGE_MISSION_STEPS).slice();
   if(!options.available) return {steps,active:null,progress:0};
   const st=Number(data.st),phase=Number(data.flightPhaseCode ?? data.flight_phase_code);
   const deployment=Number(data.deploymentState ?? data.deployment_state) || 0;
@@ -103,9 +106,16 @@ function buildDesktopMissionTimeline(data, options = {}){
   else if(phase===2) active="coasting";
   else if(phase===3) active="descent";
   else if(phase===4) active="landed";
-  if(!Number.isFinite(phase) || phase<3){
-    if((flags & (1<<5)) && !(flags & (1<<6))) active="ejection";
-    else if(deployment>=2 && !(flags & (1<<3))) active=options.singleStage ? "ejection" : "separation";
+  const primary=deployment>=2 && !(flags & (1<<3)),secondaryFlag=!!(flags & (1<<5)),secondaryFailed=!!(flags & (1<<6));
+  if(options.singleStage){
+    // The simulation names its step. A board sends five phases and its ejections: no BRAKING, no end of an ejection.
+    const main=(deployment>=3 || secondaryFlag) && !secondaryFailed;
+    if(steps.includes(data.flight_step)) active=data.flight_step;
+    else if(active==="descent") active=main ? "main-descent" : (primary ? "drogue-descent" : "apogee");
+    else if(active!=="landed" && (main || primary)) active=main ? "main-ejection" : "drogue-ejection";
+  }else if(!Number.isFinite(phase) || phase<3){
+    if(secondaryFlag && !secondaryFailed) active="ejection";
+    else if(primary) active="separation";
   }
   let fraction=0;
   if(st===1 && data.td!=null && Number.isFinite(Number(data.td))){
@@ -124,8 +134,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const values = buildCameraHudStageValues({
     connected:!!(simEnabled || connOk || serialConnected || wsConnected || isReplayDataSourceActive),
     altitudeM:derived.altitudeM, speedMps:derived.speedMps, gforceG:derived.totalAccelG,
-    stateText:araea ? (Number(snapshot.sample.st)===1 ? "COUNTDOWN" :
-      String(snapshot.sample.flight_phase || "PRE_FLIGHT").replace(/_/g," ")) : el.statusPill?.textContent || "--"
+    stateText:araea ? getAraeaStepLabel(snapshot.sample.flight_step || "standby") : el.statusPill?.textContent || "--"
   });
   const rates = readCameraGyroRates(getActiveGyroTelemetryData(snapshot.sample));
   const selected = stageTelemetryModeActive ? stageTelemetryStore[cameraHudActiveStageId] : null;
@@ -144,7 +153,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
-      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || (!isReplayDataSourceActive && uiSettings.selectedMission === "araea_i"),
+      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission(),
       countdownTotalMs:(Number(uiSettings.countdownSec) || 10)*1000
     }),
     linkQuality:buildDesktopSplitLinkQuality(includeHistory)

@@ -3,7 +3,7 @@
  * https://static1.squarespace.com/static/687d3841f7d71450d1ba824d/t/69a0d16686b10911a06afa5e/1772147046804/2026%2BIREC%2BDTEG%2BV1.1.pdf
  */
 const GYRO_LAUNCH_RAIL=Object.freeze({lengthM:5.2,widthM:.0381,baseM:.35,nozzleM:.35,
-  lowerGuideM:.55,upperGuideM:2.05,headingDeg:34,pitchDeg:90,rocketLengthM:3.409});
+  lowerGuideM:.55,upperGuideM:2.05,headingDeg:34,pitchDeg:90,rocketLengthM:3.416});
 // Keep the display's rail behind the vehicle on the central plane of the support frame.
 const GYRO_LAUNCH_RAIL_DISPLAY_Z = -Math.hypot(.095,.095);
 

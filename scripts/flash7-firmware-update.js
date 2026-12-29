@@ -65,7 +65,7 @@
     function firmwareUpdateTransportLabel(){
       const kind = firmwareUpdateTransportKind();
       if(kind === "ai_link"){
-        return "A.I LINK DIRECT · STAGE " + firmwareUpdateRemoteNode();
+        return "A.I LINK DIRECT · " + missionStageName(firmwareUpdateRemoteNode());
       }
       if(kind === "serial") return "USB DIRECT";
       if(kind === "wifi") return "GROUND WI-FI";
@@ -73,9 +73,8 @@
     }
 
     function firmwareUpdateTargetLabel(){
-      if(firmwareUpdateTarget === "stage1") return "STAGE 1 에비오닉스";
-      if(firmwareUpdateTarget === "stage2") return "STAGE 2 에비오닉스";
-      return "현재 연결된 보드";
+      const node = firmwareUpdateRemoteNode();
+      return node ? missionStageName(node) + " 에비오닉스" : "현재 연결된 보드";
     }
 
     function firmwareUpdateGroundRole(){

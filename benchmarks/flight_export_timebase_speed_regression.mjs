@@ -32,6 +32,7 @@ const helperEnd = reportSource.indexOf("function buildStoredFlightEventRows", he
 assert.ok(helperStart >= 0 && helperEnd > helperStart, "flight record window helper not found");
 
 const context = {
+  isSingleStageMission:()=>false,
   FLIGHT_PHASE_CODE_NAMES:[
     "PRE_FLIGHT",
     "POWERED_FLIGHT",

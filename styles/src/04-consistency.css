@@ -161,7 +161,7 @@ html[data-theme="dark"] body :is(
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-grid{
     display:grid !important;
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    grid-template-columns:repeat(var(--pyro-channels,2),minmax(0,1fr)) !important;
     gap:6px !important;
     margin:0 0 16px !important;
     padding:4px !important;
@@ -3001,6 +3001,44 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
     grid-template-rows:repeat(2,300px);
     border-top:1px solid var(--ui-divider);
     border-left:0;
+  }
+}
+
+/* ARAEA-I flies one stage: its rocket is level with the ground node and the only panel or card fills the row. */
+.comm-v3-links path.is-single-stage{
+  display:none;
+}
+body.single-stage-mission .comm-v3-links path.is-single-stage{
+  display:inline;
+}
+body.single-stage-mission .comm-v3-node.is-stage1{
+  top:calc(50% - 29px);
+  bottom:auto;
+}
+body.single-stage-mission .comm-v3-route-label.is-stage1-uplink{
+  left:31.5%;
+  top:calc(50% - 44px);
+}
+body.single-stage-mission .comm-v3-quality{
+  grid-template-rows:minmax(0,1fr);
+}
+body.single-stage-mission.dashboard-view-active .stage-overview-panel .stage-telemetry-deck{
+  grid-template-columns:minmax(0,1fr) !important;
+}
+body.single-stage-mission .firmware-update-target{
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+body.single-stage-mission .pyro-channel-grid{
+  --pyro-channels:3;
+}
+@media (min-width:768px) and (pointer:fine) and (max-height:760px){
+  body.single-stage-mission .comm-v3-node.is-stage1{
+    top:calc(50% - 25px);
+  }
+}
+@media (max-width:767px), (pointer:coarse){
+  body.single-stage-mission .comm-v3-quality{
+    grid-template-rows:300px;
   }
 }
 

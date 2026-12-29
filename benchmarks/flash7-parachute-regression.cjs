@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const near=(a,b,t=1e-6)=>assert.ok(Math.abs(a-b)<=t,`${a} != ${b}`),core=fs.readFileSync('scripts/flash7-core.js','utf8');
 const c=vm.createContext({console,Math,Date,DEG_TO_RAD:Math.PI/180,clampLocal:(n,a,b)=>Math.max(a,Math.min(b,n)),GYRO_TRAIL_BASE_METERS_PER_UNIT:4.2,GYRO_ROCKET_TARGET_LENGTH:1.56,
- GYRO_CAMERA_DEFAULT:{yawDeg:222},getGyroRocketActualHeightM:()=>3.409,gyroRocketMeshKey:'araea_i',gyroGl:{recovery:{}},simEnabled:false,isReplayDataSourceActive:false,isReplayScreenActive:false,
+ GYRO_CAMERA_DEFAULT:{yawDeg:222},getGyroRocketActualHeightM:()=>3.416,gyroRocketMeshKey:'araea_i',gyroGl:{recovery:{}},simEnabled:false,isReplayDataSourceActive:false,isReplayScreenActive:false,
  parachuteDeployLatched:false,parachuteDeployChannel:0,missionAlarmSignalsPrimaryDeployment:()=>false,missionAlarmSignalsSecondaryDeployment:()=>false,simState:{}});
 for(const name of ['vec3Sub','vec3Cross','vec3Length','vec3Normalize','mat4LookAt','mat4Perspective','quatNormalize','quatSlerpShortest','quatMul','quatFromAxisAngle','quatRotateVector']){
  const tail=core.slice(core.indexOf('    function '+name+'(')),next=tail.slice(1).search(/^    (?:async )?function /m);vm.runInContext(tail.slice(0,next+1),c);
@@ -19,32 +19,32 @@ assert.ok(parts.forward.pos.every((n,i)=>i%3!==1||n>=.01-1e-9)&&parts.aft.pos.ev
 
 // Pose: starts joined, moves continuously, ends nose-down on the harness. The aft attitude is telemetry.
 const pose=(deployed,main=-1,landed=-1,simulated=true,q=[1,0,0,0],center=[0,500,0])=>run('getGyroRecoveryPose(times,center,q)',{times:{deployed,main,landed,simulated},center,q});
-const joined=pose(0);assert.deepEqual([...joined.aft.center],[0,500,0]);near(joined.forward.center[1],500+(.0205+1.7045)/2,1e-6);
-let previous=joined;for(let t=1/60;t<6;t+=1/60){const next=pose(t);assert.ok(length(next.forward.center,previous.forward.center)<.16,'sections never jump');assert.ok(next.canopies.every(k=>Number.isFinite(k.radiusM)&&k.radiusM<.62));previous=next;}
+const joined=pose(0);assert.deepEqual([...joined.aft.center],[0,500,0]);near(joined.forward.center[1],500+(.021+1.708)/2,1e-6);
+let previous=joined;for(let t=1/60;t<6;t+=1/60){const next=pose(t);assert.ok(length(next.forward.center,previous.forward.center)<.16,'sections never jump');assert.ok(next.canopies.every(k=>Number.isFinite(k.radiusM)&&k.radiusM<.48));previous=next;}
 const axis=q=>run('quatRotateVector(q,[0,1,0])',{q}),hung=pose(6);assert.ok(axis(hung.forward.quaternion)[1]<-.95,'nose hangs down');assert.deepEqual([...hung.aft.quaternion],[1,0,0,0]);
 near(length(hung.cords[0][0],hung.ring),2.5,.02);assert.equal(hung.canopies.length,1);assert.ok(hung.canopies[0].skirt[1]>hung.ring[1]+1);
-const main=pose(90,6);assert.equal(main.canopies.length,2);assert.ok(main.canopies[0].radiusM>1.6&&main.canopies[1].radiusM<.25,'the spent drogue is limp');
+const main=pose(90,6);assert.equal(main.canopies.length,2);assert.ok(main.canopies[0].radiusM>1.08&&main.canopies[0].radiusM<1.26&&main.canopies[1].radiusM<.19,'a 96 in main; the spent 30 in drogue is limp');
 // Second ejection: the bay below the drogue leaves the booster, starts joined and never jumps.
-const point=(section,h)=>section.center.map((n,i)=>n+axis(section.quaternion)[i]*h),mainJoint=run('getGyroMainJointM()'),gap=p=>length(point(p.aft,mainJoint),point(p.middle,mainJoint));near(mainJoint,-.2845);
+const point=(section,h)=>section.center.map((n,i)=>n+axis(section.quaternion)[i]*h),mainJoint=run('getGyroMainJointM()'),gap=p=>length(point(p.aft,mainJoint),point(p.middle,mainJoint));near(mainJoint,-.285);
 near(gap(pose(20)),0);near(gap(pose(20,0)),0);assert.equal(pose(20).cords.length,2);assert.ok(gap(pose(20,.3))>.8);near(gap(main),1.02,.1);assert.equal(main.cords.length,4);assert.deepEqual([...main.aft.center],[0,500,0]);
 for(let m=0,last=pose(20);m<6;m+=1/60){const next=pose(20+m,m);for(const part of ['forward','middle'])assert.ok(length(next[part].center,last[part].center)<.16,part+' never jumps');assert.ok(length(next.ring,last.ring)<.16);last=next;}
 // The main is rigged to the top of the booster. The drogue side hangs below it and shares no ring with it.
 assert.ok(length(main.canopies[0].anchor,point(main.aft,mainJoint))<.36&&main.canopies[0].anchor[1]>point(main.aft,mainJoint)[1],'main gathers right above the booster');
 assert.deepEqual([...main.canopies[0].anchor],[...main.mainRing]);assert.deepEqual([...main.canopies[1].anchor],[...main.ring]);
 assert.ok(main.canopies[0].skirt[1]>point(main.aft,mainJoint)[1]+3.4&&axis(main.middle.quaternion)[1]<-.95&&main.ring[1]<main.middle.center[1]-2.4);
-assert.ok(main.canopies[1].skirt[1]+main.canopies[1].heightM<point(main.aft,-1.7045)[1],'the drogue stays below the booster');
+assert.ok(main.canopies[1].skirt[1]+main.canopies[1].heightM<point(main.aft,-1.708)[1],'the drogue stays below the booster');
 near(length(main.cords[2][0],main.cords[2][1]),.35,.01);near(length(main.cords[3][0],main.cords[3][1]),1.25,.12);
 // Low above the ground the hanging parts settle on it and never sink in; touchdown continues that motion.
-for(let y=14,last=null;y>=1.7045;y-=.1){const low=pose(60,30,-1,true,[1,0,0,0],[0,y,0]);for(const [part,a,b]of [['middle',mainJoint,.0205],['forward',-.842,.842]])for(const h of [a,b])assert.ok(point(low[part],h)[1]>.07,part+' stays above ground at '+y);assert.ok(low.ring[1]>0);
+for(let y=14,last=null;y>=1.708;y-=.1){const low=pose(60,30,-1,true,[1,0,0,0],[0,y,0]);for(const [part,a,b]of [['middle',mainJoint,.021],['forward',-.8435,.8435]])for(const h of [a,b])assert.ok(point(low[part],h)[1]>.07,part+' stays above ground at '+y);assert.ok(low.ring[1]>0);
  if(last)for(const part of ['middle','forward'])assert.ok(length(low[part].center,last[part].center)<.45,part+' settles smoothly '+length(low[part].center,last[part].center));last=low;}
-for(const part of ['middle','forward']){const a=pose(60,30,-1,true,[1,0,0,0],[0,1.7045,0])[part],b=pose(60,30,0,true,[1,0,0,0],[0,1.7045,0])[part];assert.ok(length(a.center,b.center)<.02,part+' continues through touchdown');}
+for(const part of ['middle','forward']){const a=pose(60,30,-1,true,[1,0,0,0],[0,1.708,0])[part],b=pose(60,30,0,true,[1,0,0,0],[0,1.708,0])[part];assert.ok(length(a.center,b.center)<.02,part+' continues through touchdown');}
 // The spent drogue swings aside: the two canopies never touch and the drogue never jumps.
 for(let m=0,last=null;m<4;m+=1/30){const [big,small]=pose(20+m,m).canopies,mesh=k=>{const p=run('buildGyroCanopyGeometry(canopy)',{canopy:k}).pos,out=[];for(let i=0;i<p.length;i+=27)out.push(p.slice(i,i+3));return out;},b=mesh(small);
  let gapM=9;for(const p of mesh(big))for(const q of b)gapM=Math.min(gapM,length(p,q));assert.ok(gapM>.05,`canopies touch at ${m.toFixed(2)} s: ${gapM}`);if(last)assert.ok(length(small.skirt,last)<.3);last=small.skirt;}
 assert.ok(length(pose(20,0).canopies[0].skirt,point(main.aft,mainJoint))<.05,'the main canopy leaves the lower gap');
 const tilted=run('quatFromAxisAngle([1,0,0],1.2)');assert.deepEqual([...pose(5,-1,-1,false,tilted).aft.quaternion],[...tilted]);
 // Touchdown: everything rests on the ground. A live vehicle keeps its reported attitude.
-const ground=[0,1.7545,0],flat=pose(120,20,9,true,[1,0,0,0],ground);assert.ok(Math.abs(axis(flat.aft.quaternion)[1])<.05&&Math.abs(axis(flat.forward.quaternion)[1])<.05);
+const ground=[0,1.758,0],flat=pose(120,20,9,true,[1,0,0,0],ground);assert.ok(Math.abs(axis(flat.aft.quaternion)[1])<.05&&Math.abs(axis(flat.forward.quaternion)[1])<.05);
 for(const canopy of flat.canopies){const mesh=run('buildGyroCanopyGeometry(canopy)',{canopy});assert.ok(mesh.pos.every((n,i)=>i%3!==1||(n>0&&n<.9)),'collapsed canopy lies on the ground');}
 for(const simulated of [true,false]){const down=pose(120,20,9,simulated,[1,0,0,0],ground).middle;assert.ok(Math.abs(point(down,mainJoint)[1]-.05-.075)<1e-6&&Math.abs(axis(down.quaternion)[1])<.05,'bay lies on the ground');}
 assert.ok(flat.forward.center[1]>0&&flat.aft.center[1]>0);assert.deepEqual([...pose(120,20,9,false,[1,0,0,0],ground).aft.center],ground);
@@ -148,10 +148,10 @@ at=badge(0,-3);assert.ok(at.top<=760);near(at.turn,0);near(Math.abs(badge(0,3).t
       if(t>=0){
         if(t<burn)v+=apogeeV/burn*dt;else if(apogeeAt===null)v-=9.81*dt;
         if(v<=0&&t>burn&&apogeeAt===null)apogeeAt=t;
-        if(apogeeAt!==null){if(mainAt===null&&alt<=500)mainAt=t;const target=t<apogeeAt+.9?-20:mainAt!==null?-5.5:-28;v+=(target-v)*Math.min(1,dt*2);}
+        if(apogeeAt!==null){if(mainAt===null&&alt<=450)mainAt=t;const target=t<apogeeAt+1?-20:mainAt!==null?-6.1:-24.8;v+=(target-v)*Math.min(1,dt*2);}
         alt=Math.max(0,alt+v*dt);
       }
-      const since=at=>at===null||t<at?-1:t-at,deployed=recover&&apogeeAt!==null?since(apogeeAt+.9):-1;
+      const since=at=>at===null||t<at?-1:t-at,deployed=recover&&apogeeAt!==null?since(apogeeAt+1):-1;
       const times=deployed>=0?{deployed,main:since(mainAt),landed:-1}:null,shown=alt+Math.sin(i*2.3)*noise;
       run('stepGyroAutoView(shown,shown,times,now)',{shown,times,now});
       const phase=run('gyroAutoView.phase');if(phase!==last)log.push({phase:last=phase,focus:run('getGyroSceneFocus()'),alt,t,apogee:()=>apogeeAt,main:()=>mainAt});
@@ -162,7 +162,7 @@ at=badge(0,-3);assert.ok(at.top<=760);near(at.turn,0);near(Math.abs(badge(0,3).t
   for(const noise of [0,.15]){
     const log=fly({noise}),[pad,boost,climb,apogee,drogue,main,landing]=log;
     assert.deepEqual(log.map(l=>l.phase+' '+l.focus),['pad vehicle','boost ground','climb flight','apogee vehicle','drogue flight','main vehicle','landing ground']);
-    assert.ok(boost.t<1.2&&climb.alt>=299&&climb.alt<326);near(apogee.apogee()-apogee.t,5,.8);near(drogue.t-drogue.apogee()-.9,5,.15);near(main.main()-main.t,5,.6);near(landing.alt,150,3);
+    assert.ok(boost.t<1.2&&climb.alt>=299&&climb.alt<326);near(apogee.apogee()-apogee.t,5,.8);near(drogue.t-drogue.apogee()-1,5,.15);near(main.main()-main.t,5,.6);near(landing.alt,150,3);
   }
   assert.deepEqual(fly({recover:false}).map(l=>l.phase),['pad','boost','climb','apogee','main','landing'],'without an ejection signal the vehicle stays in view');
   assert.deepEqual(fly({apogeeV:40,burn:1.5}).map(l=>l.phase),['pad','boost','landing'],'a low flight stays with the ground');

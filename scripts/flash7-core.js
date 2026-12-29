@@ -1452,7 +1452,7 @@ if (typeof window !== "undefined") {
     function getGyroRocketModelConfig(){
       return uiSettings && normalizeSelectedMission(uiSettings.selectedMission) !== "araea_i"
         ? {key:"assembly", source:GYRO_ROCKET_3MF_PATH, model:GYRO_ROCKET_MODEL_PATH, heightM:GYRO_ROCKET_ACTUAL_HEIGHT_M, parse:{splitSourceZ:924}}
-        : {key:"araea_i", source:"3d/2026 ARAEA-1.3mf", model:null, heightM:3.409, parse:{sourceAxis:"x",noseDirection:-1}};
+        : {key:"araea_i", source:"3d/2026 ARAEA-1.3mf", model:null, heightM:3.416, parse:{sourceAxis:"x",noseDirection:-1}};
     }
     function getGyroRocketActualHeightM(){return getGyroRocketModelConfig().heightM;}
     function requestGyroRocketMesh(profile = getGyroRocketModelConfig()){
@@ -5193,7 +5193,7 @@ function requestMobileMockup3dMesh(){
     const SERVO_DEFAULT_DEG = 90;
     const LOADCELL_NOISE_DB_FALLBACK = 0.03;
     const SERVO_CHANNELS = [1, 2, 3, 4, 5];
-    const PYRO_CHANNELS = [1, 2];
+    const PYRO_CHANNELS = [1, 2, 3];
     const servoUiMap = {};
     let serialConnectBusy = false;
     function isIgniterCheckEnabled(){
@@ -5238,6 +5238,8 @@ function requestMobileMockup3dMesh(){
     const flashLinkReportState = {
       phase: "idle",
       introStep: 1,
+      plan: null,
+      runs: [],
       samples: [],
       startedAtMs: 0,
       endsAtMs: 0,

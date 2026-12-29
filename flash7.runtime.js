@@ -1453,7 +1453,7 @@ if (typeof window !== "undefined") {
     function getGyroRocketModelConfig(){
       return uiSettings && normalizeSelectedMission(uiSettings.selectedMission) !== "araea_i"
         ? {key:"assembly", source:GYRO_ROCKET_3MF_PATH, model:GYRO_ROCKET_MODEL_PATH, heightM:GYRO_ROCKET_ACTUAL_HEIGHT_M, parse:{splitSourceZ:924}}
-        : {key:"araea_i", source:"3d/2026 ARAEA-1.3mf", model:null, heightM:3.409, parse:{sourceAxis:"x",noseDirection:-1}};
+        : {key:"araea_i", source:"3d/2026 ARAEA-1.3mf", model:null, heightM:3.416, parse:{sourceAxis:"x",noseDirection:-1}};
     }
     function getGyroRocketActualHeightM(){return getGyroRocketModelConfig().heightM;}
     function requestGyroRocketMesh(profile = getGyroRocketModelConfig()){
@@ -5194,7 +5194,7 @@ function requestMobileMockup3dMesh(){
     const SERVO_DEFAULT_DEG = 90;
     const LOADCELL_NOISE_DB_FALLBACK = 0.03;
     const SERVO_CHANNELS = [1, 2, 3, 4, 5];
-    const PYRO_CHANNELS = [1, 2];
+    const PYRO_CHANNELS = [1, 2, 3];
     const servoUiMap = {};
     let serialConnectBusy = false;
     function isIgniterCheckEnabled(){
@@ -5239,6 +5239,8 @@ function requestMobileMockup3dMesh(){
     const flashLinkReportState = {
       phase: "idle",
       introStep: 1,
+      plan: null,
+      runs: [],
       samples: [],
       startedAtMs: 0,
       endsAtMs: 0,
@@ -5617,6 +5619,25 @@ function requestMobileMockup3dMesh(){
       if(!isFinite(channel)) return fallback;
       return Math.max(1, Math.min(PYRO_CHANNELS.length, channel));
     }
+    // The flight computer of ARAEA-I has three outputs (PDR2 p.177). The other missions list two, and CH3 only
+    // where it is already set, so that a chosen channel is never shown as another one.
+    function listedPyroChannelCount(current){
+      return isSingleStageMission() || Number(current) === 3 ? PYRO_CHANNELS.length : 2;
+    }
+    function syncPyroChannelChoices(){
+      const select = el.daqSequencePyroSelect;
+      if(select){
+        const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        const count = listedPyroChannelCount(channel);
+        while(select.options.length > count) select.remove(select.options.length - 1);
+        while(select.options.length < count){
+          const next = String(select.options.length + 1);
+          select.add(new Option("PYRO" + next, next));
+        }
+        select.value = String(channel);
+      }
+      syncPyroControlChannelUi(pyroControlSelectedChannel > listedPyroChannelCount() ? 1 : pyroControlSelectedChannel);
+    }
     function resetParachuteDeployState(){
       parachuteDeployLatched = false;
       parachuteDeployAtMs = 0;
@@ -5721,6 +5742,50 @@ function requestMobileMockup3dMesh(){
     });
     function normalizeSelectedMission(value){
       return Object.prototype.hasOwnProperty.call(BUILTIN_MISSION_PROFILES,value) ? value : "araea_i";
+    }
+    // ARAEA-I names its two ejections Drogue and Main. It ejects with pyros, so its text names the channel and no
+    // servo or angle. While the two-stage link is on, or two stage records play together, the two-stage text stays.
+    const DROGUE_EJECTION_LABEL = "Drogue 사출";
+    const MAIN_EJECTION_LABEL = "Main 사출";
+    function isSingleStageMission(){
+      if(isAraeaFlightSimulation()) return true;
+      if(flashLinkUiStage2Mode || (uiSettings && uiSettings.flashLinkStage2Mode === true)) return false;
+      if(isReplayDataSourceActive && replayState.synchronizedStages) return false;
+      return BUILTIN_MISSION_PROFILES[normalizeSelectedMission(uiSettings && uiSettings.selectedMission)].stageCount === 1;
+    }
+    function missionStageText(text){
+      return isSingleStageMission() ? String(text).replace(/1단 (?=ARM|발사)/g, "") : text;
+    }
+    // Names of a vehicle board: ARAEA-I is one rocket, the other missions number their stages.
+    function missionStageName(stageId){
+      return isSingleStageMission() ? "ROCKET" : "STAGE " + stageId;
+    }
+    function missionStageNameKo(stageId, unit = "단"){
+      return isSingleStageMission() ? "기체" : stageId + unit;
+    }
+    // The side modals set display:flex !important on their rows; only an inline important value hides one.
+    function setMissionPartVisible(node, visible){
+      if(visible) node.style.removeProperty("display");
+      else node.style.setProperty("display", "none", "important");
+    }
+    // Markup carries the two-stage text; data-single-stage holds its one-stage wording. Called with every shown
+    // sample, because the link or a replay can switch between one and two stages; it works only when that changes.
+    let missionStageLabelsSingle = null;
+    function syncMissionStageLabels(){
+      const single = isSingleStageMission();
+      if(single === missionStageLabelsSingle) return;
+      missionStageLabelsSingle = single;
+      document.body.classList.toggle("single-stage-mission", single);
+      document.querySelectorAll("[data-single-stage]").forEach((node)=>{
+        if(node.dataset.twoStage == null) node.dataset.twoStage = node.textContent;
+        node.textContent = single ? node.dataset.singleStage : node.dataset.twoStage;
+      });
+      document.querySelectorAll("[data-two-stage-only]").forEach((node)=>setMissionPartVisible(node, !single));
+      document.querySelectorAll("[data-single-stage-only]").forEach((node)=>setMissionPartVisible(node, single));
+      syncPyroChannelChoices();
+      updateFlashLinkReportUi();
+      updateFindingBuzzerUi();
+      scheduleFlashLinkChartRender();
     }
     // Settings that the board stores. Range, default, board field and input box are listed here only;
     // the min/max of the input boxes in ui/shared/document.html must match (checked by the shared-data test).
@@ -6098,6 +6163,7 @@ function requestMobileMockup3dMesh(){
         el.cameraMenuStageTestBtn.querySelector("strong").textContent = araea ? "FLIGHT SIM" : "STAGE TEST";
         el.cameraMenuStageTestBtn.setAttribute("aria-label", araea ? "ARAEA-I 10,000 ft 비행 시뮬레이션 시작" : "단분리 테스트 시작");
         el.cameraMenuStageTestBtn.disabled = araea && isAraeaSimulationRunning() && !simState.landed;
+        setMissionPartVisible(el.cameraMenuStageTestBtn, araea || !isSingleStageMission());
       }
       const online = !!(connOk || wsConnected || serialConnected || simEnabled);
       if(el.cameraControlLinkState){
@@ -6338,7 +6404,6 @@ function requestMobileMockup3dMesh(){
         });
         card.setAttribute("role", "button");
         card.setAttribute("tabindex", "0");
-        card.setAttribute("aria-label", "STAGE " + stageId + " 텔레메트리 보기");
         card.addEventListener("click", ()=>setDashboardTelemetryStage(stageId));
         card.addEventListener("keydown", (event)=>{
           if(event.key !== "Enter" && event.key !== " ") return;
@@ -6372,6 +6437,7 @@ function requestMobileMockup3dMesh(){
       return isFinite(value) ? (Math.round(Math.max(0, Math.min(100, value))) + "%") : "N";
     }
     function updateStageTelemetryDashboard(){
+      syncMissionStageLabels();
       const dashboard = getStageTelemetryDashboardNodes();
       if(!dashboard) return;
       setStageTelemetryClass(dashboard.root, "hidden", !stageTelemetryModeActive);
@@ -6390,6 +6456,7 @@ function requestMobileMockup3dMesh(){
         setStageTelemetryClass(nodes.card, "is-linked", !!state.connected);
         setStageTelemetryClass(nodes.card, "is-selected", dashboardTelemetryStageId === stageId);
         nodes.card.setAttribute("aria-pressed", dashboardTelemetryStageId === stageId ? "true" : "false");
+        nodes.card.setAttribute("aria-label", missionStageName(stageId) + " 텔레메트리 보기");
         const stageData = state.data || null;
         const stageRate = Number(stageData && (stageData.stage_rx_hz ?? stageData.rx_hz ?? stageData.fl_rx_hz));
         const stageChip = Number(stageData && (stageData.chip_temp_c ?? stageData.ctemp ?? stageData.chip_temp));
@@ -6682,7 +6749,7 @@ function requestMobileMockup3dMesh(){
         }
       );
 
-      if(stageId === 1 && flashLinkUiStage2Mode){
+      if(stageId === 1 && flashLinkUiStage2Mode && !isAraeaFlightSimulation()){
         const deploymentState = Number(sample.deployment_state) || 0;
         const deploymentFlags = Number(sample.deployment_flags) || 0;
         const primaryServoFailed = (deploymentFlags & (1 << 3)) !== 0;
@@ -6803,7 +6870,7 @@ function requestMobileMockup3dMesh(){
         stageSeparated:!!cameraHudStageSwitchLatched,
         stage1Telemetry:buildStageSnapshot(stage1),
         stage2Telemetry:buildStageSnapshot(stage2),
-        stateText:"STAGE " + cameraHudActiveStageId + " · NO DATA",
+        stateText:missionStageName(cameraHudActiveStageId) + " · NO DATA",
         stateStatus:"bad"
       });
       const data = source.data || {};
@@ -6946,7 +7013,7 @@ function requestMobileMockup3dMesh(){
     }
 
     function updateCameraStageSeparation(data){
-      if(isAraeaFlightSimulation()){
+      if(isSingleStageMission()){
         if(cameraStageSeparationLatched || cameraStageSeparationProgress>0 || cameraStageSeparationManualAt || cameraStageSeparationTriggerAt) resetCameraStageSeparation(false);
         return;
       }
@@ -7003,7 +7070,7 @@ function requestMobileMockup3dMesh(){
     }
 
     function triggerCameraStageSeparationPreview(){
-      if(isAraeaFlightSimulation()) return;
+      if(isSingleStageMission()) return;
       cameraStageSeparationManualAt = Date.now();
       cameraStageSeparationProgress = 0;
       ensureSecondaryGyroPathFromPrimary();
@@ -7042,6 +7109,7 @@ function requestMobileMockup3dMesh(){
         startAraeaFlightSimulation();
         return;
       }
+      if(isSingleStageMission()) return;
       if(cameraStageSeparationTriggerAt > Date.now() || cameraStageSeparationManualAt > 0){
         showToast("이미 단 분리 미리보기가 진행 중입니다", "info", {key:"camera-stage-separation-preview"});
         return;
@@ -7098,6 +7166,9 @@ function requestMobileMockup3dMesh(){
     const CAMERA_STATUS_STATE_KEYS = Object.freeze({
       "PRE FLIGHT":"statusBarPreFlight", STANDBY:"statusBarStandby", READY:"statusBarStandby",
       COUNTDOWN:"statusBarCountdown", "POWERED FLIGHT":"statusBarPowered", COASTING:"statusBarCoasting",
+      BRAKING:"statusBarBraking", APOGEE:"statusBarApogee",
+      "DROGUE EJECTION":"statusBarDrogueEjection", "DROGUE DESCENT":"statusBarDrogueDescent",
+      "MAIN EJECTION":"statusBarMainEjection", "MAIN DESCENT":"statusBarMainDescent",
       DESCENT:"statusBarDescent", LANDED:"statusBarLanded", "SEQUENCE END":"statusBarSequenceEnd",
       IGNITION:"statusBarIgnition", "NOT ARMED":"statusBarNoIgniter", LOCKOUT:"statusBarLockout",
       PARACHUTE:"statusBarParachute", DISCONNECTED:"statusBarOffline"
@@ -7492,6 +7563,7 @@ function requestMobileMockup3dMesh(){
       if(welcomeMissionName) welcomeMissionName.textContent = BUILTIN_MISSION_PROFILES[selectedMission].name;
       if(welcomeSimulationMode) syncWelcomePrimaryAction();
       syncAraeaSimulationAction();
+      syncMissionStageLabels();
       if(el.pioneerMissionSettings) el.pioneerMissionSettings.hidden = selectedMission !== "pioneer_i";
       if(el.remeetMissionSettings) el.remeetMissionSettings.hidden = selectedMission !== "remeet";
       if(el.missionProfileDescription){
@@ -7517,7 +7589,7 @@ function requestMobileMockup3dMesh(){
         el.hardwarePyroDurationInput.value = String(ignMs);
       }
       if(el.countdownSecInput) el.countdownSecInput.value = uiSettings.countdownSec;
-      if(el.daqSequencePyroSelect) el.daqSequencePyroSelect.value = String(normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1));
+      syncPyroChannelChoices();
       MISSION_BOARD_SETTINGS.forEach(({key, input})=>{
         if(el[input]) el[input].value = uiSettings[key];
       });
@@ -8090,10 +8162,7 @@ function requestMobileMockup3dMesh(){
     // LOCKOUT helpers
     // =====================
     function relayMaskName(mask){
-      if(mask===1) return "RLY1";
-      if(mask===2) return "RLY2";
-      if(mask===3) return "RLY1+RLY2";
-      return "RLY?";
+      return PYRO_CHANNELS.filter((ch)=>mask & (1 << (ch - 1))).map((ch)=>"RLY" + ch).join("+") || "RLY?";
     }
     function setLockoutVisual(on){
       if(el.lockoutBg){
@@ -9343,7 +9412,8 @@ function requestMobileMockup3dMesh(){
         boostMeanAccTarget,
         padHeadingDeg:34,
         padPitchDeg:araeaFlight ? GYRO_LAUNCH_RAIL.pitchDeg : 88.6,
-        mainDeployAltM:araeaFlight ? 500 : 120,
+        mainDeployAltM:araeaFlight ? ARAEA_FLIGHT_SIM.mainAltitudeM : 120,
+        drogueDelayMs:araeaFlight ? ARAEA_FLIGHT_SIM.drogueDelayMs : 900,
         parachuteDropAltM:18 // 6-floor building equivalent (~3 m/floor)
       };
     }
@@ -9450,9 +9520,9 @@ function requestMobileMockup3dMesh(){
       }else if(!simState.drogueDeployed){
         accU = -9.72 - (dragUp * 0.65);
       }else if(!simState.mainDeployed){
-        accU = ((araeaFlight ? -28 : -14.5) - simState.velU) / 1.5;
+        accU = ((araeaFlight ? -ARAEA_FLIGHT_SIM.drogueFallMps : -14.5) - simState.velU) / 1.5;
       }else{
-        const targetFall = araeaFlight ? -5.5 : -3.2;
+        const targetFall = araeaFlight ? -ARAEA_FLIGHT_SIM.mainFallMps : -3.2;
         const tau = (simState.altM < 40) ? 0.85 : 1.1;
         accU = (targetFall - simState.velU) / tau;
         if(simState.altM < 7){
@@ -9497,7 +9567,7 @@ function requestMobileMockup3dMesh(){
     }
     // Moves the simulated vehicle forward by one short time step.
     function stepSimFlight(stepMs, stepDt, profile){
-      const {parachuteMode, araeaFlight, burnSec, padHeadingDeg, mainDeployAltM} = profile;
+      const {parachuteMode, araeaFlight, burnSec, padHeadingDeg, mainDeployAltM, drogueDelayMs} = profile;
       const tFlight = Math.max(0, (stepMs - simState.flightStartMs) / 1000);
       const burnActive = tFlight < burnSec;
       const previousAltitude=simState.altM,previousVerticalVelocity=simState.velU;
@@ -9505,7 +9575,7 @@ function requestMobileMockup3dMesh(){
       if(!simState.apogeeMs && tFlight > Math.max(1.2, burnSec * 0.45) && simState.velU <= 0){
         simState.apogeeMs = stepMs;
       }
-      if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= 900){
+      if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= drogueDelayMs){
         simState.drogueDeployed = true;
         simState.drogueDeployedMs = stepMs;
       }
@@ -9793,6 +9863,7 @@ function requestMobileMockup3dMesh(){
         DESCENT:3,
         LANDED:4
       }[simState.flightPhase] || 0;
+      const flightStep = araeaFlight ? getAraeaSimulationStep(simState, now) : null;
       const qX = quatFromAxisAngle([1,0,0], simState.rollDeg * DEG_TO_RAD);
       const qY = quatFromAxisAngle([0,1,0], simState.pitchDeg * DEG_TO_RAD);
       const qZ = quatFromAxisAngle([0,0,1], simState.yawDeg * DEG_TO_RAD);
@@ -9871,6 +9942,7 @@ function requestMobileMockup3dMesh(){
         gps_alt: sensors.gps.alt,
         flight_phase:simState.flightPhase,
         flight_phase_code:phaseCode,
+        flight_step:flightStep,
         apogee_m:simState.apogeeM,
         simulation_profile:araeaFlight ? "araea_i_10000ft" : null,
         stage_node_id:araeaFlight ? 1 : null,
@@ -9881,12 +9953,14 @@ function requestMobileMockup3dMesh(){
           targetAltitudeM:ARAEA_FLIGHT_SIM.targetAltitudeM,
           predictedApogeeM:simState.apogeeMs ? simState.apogeeM :
             (simState.araeaFlight.mode === "APOGEE_CONTROL" ? simState.araeaFlight.predictedApogeeM : null),
-          phase:simState.flightPhase
+          phase:flightStep === "braking" ? "BRAKING" : simState.flightPhase
         } : null,
         flight_phase_ms:Math.max(0, now - (simState.flightPhaseStartedMs || now)),
-        deployment_state:simState.stageSeparated
-          ? ((now - simState.stageSeparationStartedMs) >= 1000 ? 3 : 2)
-          : (hasFlight ? 1 : 0),
+        deployment_state:araeaFlight && simState.drogueDeployed
+          ? (simState.mainDeployed ? 3 : 2)
+          : simState.stageSeparated
+            ? ((now - simState.stageSeparationStartedMs) >= 1000 ? 3 : 2)
+            : (hasFlight ? 1 : 0),
         deployment_flags:(hasFlight ? 1 : 0) |
           (simState.stageSeparated && (now - simState.stageSeparationStartedMs) >= 1000 ? (1 << 5) : 0),
         stage_separated:simState.stageSeparated ? 1 : 0,
@@ -10418,9 +10492,9 @@ function updateDaqMockUi(force){
     let flashLinkRoleUnlockLatched = false;
     let flashLinkRoleConfigLastConfirmedKey = "";
     let flashLinkStage2MismatchDetected = false;
-    const FLASH_LINK_REPORT_DURATION_MS = 60000;
+    // One-minute check of the two-stage missions; ARAEA-I runs LINK_TEST.
+    const FLASH_LINK_CHECK = Object.freeze({runs:1, runMs:60000, sampleMs:200});
     const FLASH_LINK_REPORT_COUNTDOWN_SEC = 3;
-    const FLASH_LINK_REPORT_SAMPLE_MS = 200;
     const DATA_TIMEOUT_ALARM_MS = 4500;
     let lastWsQueueDropCount = 0;
 
@@ -11962,7 +12036,8 @@ function updateDaqMockUi(force){
       const now = Date.now();
       const cutoff = now - FLASH_LINK_CHART_WINDOW_MS;
       const samples = flashLinkChartSamples.filter((sample)=>sample.time >= cutoff);
-      const definition = getFlashLinkChartDefinition(flashLinkChartMetric, samples);
+      const singleStage = isSingleStageMission();
+      const definition = getFlashLinkChartDefinition(flashLinkChartMetric, samples, singleStage);
       drawFlashLinkQualityChartTarget(
         el.flashLinkQualityChart,
         el.flashLinkChartValue,
@@ -11975,7 +12050,8 @@ function updateDaqMockUi(force){
           .filter((sample)=>sample.time >= cutoff);
         const stageDefinition = getFlashLinkChartDefinition(
           dashboardStageLinkChartMetrics[stageId],
-          stageSamples
+          stageSamples,
+          singleStage
         );
         drawFlashLinkQualityChartTarget(
           stageId === 1
@@ -12035,8 +12111,26 @@ function updateDaqMockUi(force){
       }
       scheduleFlashLinkChartRender();
     }
+    // A started capture keeps its plan when the mission changes.
+    function flashLinkReportPlan(){
+      if(flashLinkReportState.phase !== "idle") return flashLinkReportState.plan;
+      return isSingleStageMission() ? LINK_TEST : FLASH_LINK_CHECK;
+    }
     function getFlashLinkReportPlacementSteps(step){
       const currentStep = Number(step) === 2 ? 2 : 1;
+      if(flashLinkReportPlan().runs > 1){
+        const ko = currentLang === "ko";
+        return currentStep === 1
+          ? [ko ? "지상국은 PC/폰 옆에, 로켓 보드는 시험할 거리에 두세요. PDR의 시험 거리는 5km입니다."
+              : "Place Ground beside the PC/phone and the rocket board at the test distance. The PDR tests at 5 km."]
+          : (ko ? [
+              "지상국 안테나를 로켓 쪽으로 향하게 하고, 금속·배터리·손·노트북에서 30cm 이상 띄우세요.",
+              "10분씩 3회 측정합니다. 끝날 때까지 두 보드를 움직이거나 화면을 끄지 마세요."
+            ] : [
+              "Point the ground antenna at the rocket and keep it 30 cm from metal, batteries, hands, and laptops.",
+              "Three runs of 10 minutes follow. Do not move the boards or turn off the screen until they end."
+            ]);
+      }
       if(currentLang === "en"){
         return currentStep === 1
           ? ["Place Ground beside the PC/phone and Avionics 2-5 m ahead at the same height."]
@@ -12058,21 +12152,39 @@ function updateDaqMockUi(force){
         .map((text)=>'<div class="flash-link-report-step">' + escapeHtmlText(text) + '</div>')
         .join("");
     }
+    // "1/3" while the runs of the link test are counted down and measured, otherwise empty.
+    function flashLinkReportRunLabel(){
+      const {phase, plan, runs} = flashLinkReportState;
+      if(!plan || plan.runs < 2 || (phase !== "countdown" && phase !== "running")) return "";
+      return (runs.length + (phase === "countdown" ? 1 : 0)) + "/" + plan.runs;
+    }
+    function flashLinkReportRemain(){
+      const seconds = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
+      if(!flashLinkReportRunLabel()) return seconds + "s";
+      return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    }
     function flashLinkReportPhaseLabel(){
       const phase = flashLinkReportState.phase;
+      const run = flashLinkReportRunLabel();
+      const prefix = run ? run + " " : "";
       if(phase === "countdown"){
         const remain = Math.max(1, Math.ceil((flashLinkReportState.countdownEndsAtMs - Date.now()) / 1000));
-        return currentLang === "ko" ? ("START " + remain + "s") : ("START " + remain + "s");
+        return prefix + "START " + remain + "s";
       }
-      if(phase === "running"){
-        const remain = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
-        return currentLang === "ko" ? ("REC " + remain + "s") : ("REC " + remain + "s");
-      }
+      if(phase === "running") return prefix + "REC " + flashLinkReportRemain();
       if(phase === "exporting") return "XLSX";
       return flashLinkReportState.lastExportName ? "DONE" : "READY";
     }
     function updateFlashLinkReportUi(){
       const phase = flashLinkReportState.phase;
+      const run = flashLinkReportRunLabel();
+      if(el.flashLinkReportHint){
+        const hintKey = flashLinkReportPlan().runs > 1 ? "settingsFlashLinkTestHint" : "settingsFlashLinkReportHint";
+        if(el.flashLinkReportHint.getAttribute("data-i18n") !== hintKey){
+          el.flashLinkReportHint.setAttribute("data-i18n", hintKey);
+          el.flashLinkReportHint.textContent = t(hintKey);
+        }
+      }
       if(el.flashLinkReportStatus){
         el.flashLinkReportStatus.textContent = flashLinkReportPhaseLabel();
       }
@@ -12083,9 +12195,9 @@ function updateDaqMockUi(force){
         }else if(phase === "running"){
           const span = Math.max(1, flashLinkReportState.endsAtMs - flashLinkReportState.startedAtMs);
           const done = Math.max(0, Math.min(1, (Date.now() - flashLinkReportState.startedAtMs) / span));
-          el.flashLinkReportBtn.textContent = currentLang === "ko"
-            ? ("수집 중 " + Math.round(done * 100) + "%")
-            : ("Recording " + Math.round(done * 100) + "%");
+          el.flashLinkReportBtn.textContent = (currentLang === "ko"
+            ? (run ? run + "회 측정 중 " : "수집 중 ")
+            : (run ? "Run " + run + " " : "Recording ")) + Math.round(done * 100) + "%";
         }else if(phase === "exporting"){
           el.flashLinkReportBtn.textContent = currentLang === "ko" ? "XLSX 생성중" : "Building XLSX";
         }else{
@@ -12114,11 +12226,19 @@ function updateDaqMockUi(force){
             : "Summarizing collected data and generating Excel charts.";
         }else if(running){
           const remain = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
-          el.flashLinkReportText.textContent = currentLang === "ko"
+          el.flashLinkReportText.textContent = run
+            ? (currentLang === "ko"
+              ? run + "회차 측정 중입니다. 두 보드를 움직이거나 화면을 끄지 마세요. 이 창은 닫아도 측정이 계속됩니다."
+              : "Run " + run + " is being measured. Do not move the boards or turn off the screen. Closing this window does not stop it.")
+            : currentLang === "ko"
             ? ("남은 시간 " + remain + "초. 두 보드를 움직이지 말고 사이를 가리지 마세요.")
             : (remain + " seconds remaining. Do not move or block the boards.");
         }else if(countdown){
-          el.flashLinkReportText.textContent = currentLang === "ko"
+          el.flashLinkReportText.textContent = run
+            ? (currentLang === "ko"
+              ? "3초 후 " + run + "회차 10분 측정을 시작합니다. 지금부터 두 기기를 고정해 주세요."
+              : "Run " + run + " of 10 minutes starts after 3 seconds. Keep both devices still now.")
+            : currentLang === "ko"
             ? "3초 후 60초 측정을 시작합니다. 지금부터 두 기기를 고정해 주세요."
             : "The 60-second capture starts after 3 seconds. Keep both devices still now.";
         }else{
@@ -12157,8 +12277,7 @@ function updateDaqMockUi(force){
           const remain = Math.max(1, Math.ceil((flashLinkReportState.countdownEndsAtMs - Date.now()) / 1000));
           el.flashLinkReportProgress.textContent = String(remain);
         }else if(running){
-          const remain = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
-          el.flashLinkReportProgress.textContent = remain + "s";
+          el.flashLinkReportProgress.textContent = flashLinkReportRemain();
         }
       }
       if(el.flashLinkReportStart){
@@ -12194,9 +12313,11 @@ function updateDaqMockUi(force){
     function hideFlashLinkReportOverlay(){
       setOverlayVisible(el.flashLinkReportOverlay, false);
     }
-    function abortFlashLinkReport(){
+    function resetFlashLinkReport(){
       clearFlashLinkReportTimer();
       flashLinkReportState.phase = "idle";
+      flashLinkReportState.plan = null;
+      flashLinkReportState.runs = [];
       flashLinkReportState.startedAtMs = 0;
       flashLinkReportState.endsAtMs = 0;
       flashLinkReportState.countdownEndsAtMs = 0;
@@ -12204,12 +12325,29 @@ function updateDaqMockUi(force){
       flashLinkReportState.samples = [];
       updateFlashLinkReportUi();
       hideFlashLinkReportOverlay();
+    }
+    function abortFlashLinkReport(){
+      // Finished runs of the link test are saved: each of them took ten minutes.
+      const finished = flashLinkReportState.runs.filter((run)=>run.complete);
+      if(finished.length){
+        flashLinkReportState.runs = finished;
+        flashLinkReportState.samples = flashLinkReportState.samples.filter((sample)=>finished.some((run)=>run.number === sample.run));
+        saveFlashLinkReport();
+        return;
+      }
+      resetFlashLinkReport();
       showToast(currentLang === "ko" ? "통신 측정을 취소했습니다" : "Communication report capture canceled.", "notice", {key:"flash-link-report"});
+    }
+    function startFlashLinkReport(){
+      flashLinkReportState.plan = flashLinkReportPlan();
+      flashLinkReportState.runs = [];
+      flashLinkReportState.samples = [];
+      startFlashLinkReportCountdown();
+      showFlashLinkReportOverlay();
     }
     function startFlashLinkReportCountdown(){
       clearFlashLinkReportTimer();
       flashLinkReportState.phase = "countdown";
-      flashLinkReportState.samples = [];
       flashLinkReportState.lastSampleMs = 0;
       flashLinkReportState.countdownEndsAtMs = Date.now() + (FLASH_LINK_REPORT_COUNTDOWN_SEC * 1000);
       flashLinkReportState.timer = setInterval(()=>{
@@ -12219,7 +12357,6 @@ function updateDaqMockUi(force){
         }
         updateFlashLinkReportUi();
       }, 120);
-      showFlashLinkReportOverlay();
       updateFlashLinkReportUi();
     }
     function handleFlashLinkReportControl(controlId){
@@ -12233,11 +12370,14 @@ function updateDaqMockUi(force){
           updateFlashLinkReportUi();
           return true;
         }
-        startFlashLinkReportCountdown();
+        startFlashLinkReport();
         return true;
       }
       if(controlId === "flashLinkReportCancel" || controlId === "flashLinkReportClose"){
-        if(flashLinkReportState.phase === "countdown" || flashLinkReportState.phase === "running"){
+        if(controlId === "flashLinkReportClose" && flashLinkReportRunLabel()){
+          hideFlashLinkReportOverlay();
+          showToast(currentLang === "ko" ? "통신 시험은 계속됩니다\n설정의 통신 보고서에서 진행 상황을 보거나 취소할 수 있습니다." : "The link test continues\nSee its progress or cancel it in the settings, Communication report.", "info", {key:"flash-link-report"});
+        }else if(flashLinkReportState.phase === "countdown" || flashLinkReportState.phase === "running"){
           abortFlashLinkReport();
         }else{
           hideFlashLinkReportOverlay();
@@ -12249,10 +12389,11 @@ function updateDaqMockUi(force){
     function beginFlashLinkReportCapture(){
       clearFlashLinkReportTimer();
       const now = Date.now();
+      const {plan, runs} = flashLinkReportState;
+      if(plan.runs > 1) runs.push(createLinkTestRun(runs.length + 1, now));
       flashLinkReportState.phase = "running";
-      flashLinkReportState.samples = [];
       flashLinkReportState.startedAtMs = now;
-      flashLinkReportState.endsAtMs = now + FLASH_LINK_REPORT_DURATION_MS;
+      flashLinkReportState.endsAtMs = now + plan.runMs;
       flashLinkReportState.lastSampleMs = 0;
       flashLinkReportState.timer = setInterval(()=>{
         if(Date.now() >= flashLinkReportState.endsAtMs){
@@ -12261,42 +12402,68 @@ function updateDaqMockUi(force){
         }
         updateFlashLinkReportUi();
       }, 180);
-      addLogLine("ALTIS INTELLIGENT LINK1 communication report capture started.", "INFO");
-      showToast(currentLang === "ko" ? "60초 동안 통신 상태를 측정합니다\n두 기기를 움직이지 마세요." : "Measuring the link for 60 seconds\nKeep both devices still.", "info", {key:"flash-link-report"});
+      const run = flashLinkReportRunLabel();
+      addLogLine("ALTIS INTELLIGENT LINK1 communication report capture started." + (run ? " Run " + run : ""), "INFO");
+      if(run && runs.length === 1){
+        showToast(currentLang === "ko" ? "통신 시험 1회차를 시작합니다\n10분 동안 두 보드를 움직이지 마세요." : "Link test run 1 started\nKeep both boards still for 10 minutes.", "info", {key:"flash-link-report"});
+      }else if(!run){
+        showToast(currentLang === "ko" ? "60초 동안 통신 상태를 측정합니다\n두 기기를 움직이지 마세요." : "Measuring the link for 60 seconds\nKeep both devices still.", "info", {key:"flash-link-report"});
+      }
       updateFlashLinkReportUi();
     }
     function finishFlashLinkReportCapture(){
       if(flashLinkReportState.phase !== "running") return;
+      const {plan, runs} = flashLinkReportState;
+      const run = runs[runs.length - 1];
+      if(run){
+        finishLinkTestRun(run, flashLinkReportState.endsAtMs);
+        const outcome = describeLinkTestRun(run);
+        addLogLine("Link test run " + run.number + "/" + plan.runs + " :: " + outcome, "INFO");
+        if(runs.length < plan.runs){
+          showToast((currentLang === "ko" ? "통신 시험 " + run.number + "회차를 마쳤습니다\n" : "Link test run " + run.number + " finished\n") + outcome, "info", {key:"flash-link-report", duration:8000});
+          startFlashLinkReportCountdown();
+          return;
+        }
+      }
+      saveFlashLinkReport();
+    }
+    function saveFlashLinkReport(){
       clearFlashLinkReportTimer();
       flashLinkReportState.phase = "exporting";
       updateFlashLinkReportUi();
       setTimeout(()=>{
         try{
-          exportFlashLinkCommunicationReport(flashLinkReportState.samples.slice());
+          exportFlashLinkCommunicationReport(flashLinkReportState.samples.slice(), flashLinkReportState.runs);
         }catch(err){
           reportSilentException("flash-link-report-export", err);
           showToast(currentLang === "ko" ? "통신 보고서를 만들지 못했습니다\n다시 측정하세요." : "Could not create the link report\nMeasure again.", "error", {key:"flash-link-report"});
         }finally{
-          flashLinkReportState.phase = "idle";
-          flashLinkReportState.startedAtMs = 0;
-          flashLinkReportState.endsAtMs = 0;
-          flashLinkReportState.countdownEndsAtMs = 0;
-          flashLinkReportState.lastSampleMs = 0;
-          flashLinkReportState.samples = [];
-          updateFlashLinkReportUi();
-          hideFlashLinkReportOverlay();
+          resetFlashLinkReport();
         }
       }, 80);
     }
-    function recordFlashLinkReportSample(sample){
-      if(flashLinkReportState.phase !== "running") return;
+    function recordFlashLinkReportSample(sample, src){
+      if(flashLinkReportState.phase === "idle") return;
       const now = Date.now();
+      // The timers of a background tab come late; the data still starts and ends a run in time.
+      if(flashLinkReportState.phase === "countdown" && now >= flashLinkReportState.countdownEndsAtMs) beginFlashLinkReportCapture();
+      else if(flashLinkReportState.phase === "running" && now >= flashLinkReportState.endsAtMs) finishFlashLinkReportCapture();
+      if(flashLinkReportState.phase !== "running") return;
+      const run = flashLinkReportState.runs[flashLinkReportState.runs.length - 1];
+      if(run){
+        recordLinkTestFrame(run, {
+          ground:sample.role === "ground",
+          counters:readLinkTestCounters(src),
+          peerAgeMs:Number(src.fl_peer_age_ms ?? NaN),
+          rssiDbm:sample.rssiDbm
+        }, now);
+      }
       if(flashLinkReportState.lastSampleMs > 0 &&
-         (now - flashLinkReportState.lastSampleMs) < FLASH_LINK_REPORT_SAMPLE_MS){
+         (now - flashLinkReportState.lastSampleMs) < flashLinkReportState.plan.sampleMs){
         return;
       }
       flashLinkReportState.lastSampleMs = now;
-      flashLinkReportState.samples.push(Object.assign({time:now}, sample || {}));
+      flashLinkReportState.samples.push(Object.assign({time:now}, run ? {run:run.number} : {}, sample));
     }
     function flashLinkReportNumbers(samples, key){
       const out = [];
@@ -12333,10 +12500,10 @@ function updateDaqMockUi(force){
         p95:percentile(0.95)
       };
     }
-    function calcFlashLinkReportStats(samples){
+    function calcFlashLinkReportStats(samples, plan){
       const list = Array.isArray(samples) ? samples : [];
       const modeSample = list.find((sample)=>sample && sample.stage2Mode != null);
-      const targetHz = modeSample
+      const targetHz = plan.targetHz ? plan.targetHz : modeSample
         ? (modeSample.stage2Mode ? 50 : 100)
         : targetStreamHz();
       const sampleCount = list.length;
@@ -12356,7 +12523,7 @@ function updateDaqMockUi(force){
         if(sample.remoteValid) remoteValidCount += 1;
         if(isFinite(Number(sample.rxHz)) && Number(sample.rxHz) >= targetHz * 0.9) stableHzCount += 1;
         const dt = Math.max(0, Math.min(1000,
-          i + 1 < list.length ? (Number(list[i + 1].time) - Number(sample.time)) : FLASH_LINK_REPORT_SAMPLE_MS
+          i + 1 < list.length ? (Number(list[i + 1].time) - Number(sample.time)) : plan.sampleMs
         ));
         if(!operational) offlineMs += dt;
         if(!operational && !wasOffline) dropoutCount += 1;
@@ -12406,9 +12573,12 @@ function updateDaqMockUi(force){
       if(value == null || !isFinite(Number(value))) return "-";
       return Number(value).toFixed(digits == null ? 2 : digits) + (suffix || "");
     }
-    function exportFlashLinkCommunicationReport(samples){
+    function exportFlashLinkCommunicationReport(samples, runs){
       const list = Array.isArray(samples) ? samples : [];
-      const stats = calcFlashLinkReportStats(list);
+      const plan = flashLinkReportPlan();
+      const linkTest = plan.runs > 1;
+      const stats = calcFlashLinkReportStats(list, plan);
+      if(linkTest) Object.assign(stats, evaluateLinkTest(runs));
       const now = new Date();
       const pad = (n)=>String(n).padStart(2, "0");
       const stamp = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "_" +
@@ -12423,7 +12593,7 @@ function updateDaqMockUi(force){
         {cells:["Board role", roleLabel], style:3},
         {cells:["Peer", peer || "--"], style:3},
         {cells:["Target rate", stats.targetHz + " Hz"], style:3},
-        {cells:["Capture duration target", (FLASH_LINK_REPORT_DURATION_MS / 1000) + " s"], style:3},
+        {cells:["Capture duration target", (linkTest ? plan.runs + " x " : "") + (plan.runMs / 1000) + " s"], style:3},
         {cells:["Captured samples", stats.sampleCount], style:3},
         {cells:["Verdict", stats.grade + " - " + stats.verdict], style:3},
         {cells:["Note", "RSSI is dBm. dBi is antenna gain, not received signal strength."], style:3}
@@ -12450,9 +12620,7 @@ function updateDaqMockUi(force){
       const procedureRows = [
         {cells:["TEST PLACEMENT GUIDE"], style:2},
         ["Step", "Instruction"],
-        [1, getFlashLinkReportPlacementSteps()[0]],
-        [2, getFlashLinkReportPlacementSteps()[1]],
-        [3, getFlashLinkReportPlacementSteps()[2]],
+        ...getFlashLinkReportPlacementSteps(1).concat(getFlashLinkReportPlacementSteps(2)).map((text, index)=>[index + 1, text]),
         [4, "Recommended baseline: first test at 2-5 m line of sight, then repeat at increasing range with the same antenna orientation."],
         [5, "Do not run long high-power tests with antennas disconnected."]
       ];
@@ -12463,7 +12631,7 @@ function updateDaqMockUi(force){
       const sampleRows = [[
         "time_s", "time_iso", "status", "role", "origin", "peer",
         "rx_hz", "packet_loss_pct", "rssi_dbm", "rssi_age_ms",
-        "linked", "remote_valid", "app_rx_hz", "transport_online"
+        "linked", "remote_valid", "app_rx_hz", "transport_online", ...(linkTest ? ["run"] : [])
       ]];
       const baseMs = list.length ? Number(list[0].time) : Date.now();
       for(const sample of list){
@@ -12482,11 +12650,12 @@ function updateDaqMockUi(force){
           sample.linked ? 1 : 0,
           sample.remoteValid ? 1 : 0,
           reportRound(sample.appRxHz, 2),
-          sample.transportOnline ? 1 : 0
+          sample.transportOnline ? 1 : 0,
+          ...(linkTest ? [sample.run] : [])
         ]);
       }
       const chartRows = sampleRows.length;
-      const hzMax = Math.max(60, Math.ceil(((stats.hz.max == null ? 0 : stats.hz.max) + 5) / 10) * 10);
+      const hzMax = Math.max(linkTest ? 20 : 60, Math.ceil(((stats.hz.max == null ? 0 : stats.hz.max) + 5) / 10) * 10);
       const lossMax = Math.max(5, Math.ceil(((stats.loss.max == null ? 0 : stats.loss.max) + 1) / 5) * 5);
       const xTickSkip = list.length > 12 ? Math.max(1, Math.round(list.length / 12)) : 1;
       const chartConfig = chartRows >= 3 ? {
@@ -12501,9 +12670,9 @@ function updateDaqMockUi(force){
         chart1:{
           title:"RSSI (dBm)",
           axisYTitle:"dBm",
-          majorUnit:10,
-          yMin:-110,
-          yMax:-20,
+          majorUnit:linkTest ? 20 : 10,
+          yMin:linkTest ? -130 : -110,
+          yMax:linkTest ? -10 : -20,
           series:[{col:"I", nameCell:"SAMPLES!$I$1", color:"22C55E"}]
         },
         chart2:{
@@ -12526,6 +12695,7 @@ function updateDaqMockUi(force){
       const xlsxBytes = buildXlsxBytes([
         {name:"INFO", rows:infoRows},
         {name:"SUMMARY", rows:summaryRows},
+        ...(linkTest ? [{name:"PDR TEST", rows:buildLinkTestRows(runs)}] : []),
         {name:"SAMPLES", rows:sampleRows},
         {name:"PROCEDURE", rows:procedureRows},
         {name:"EVENT", rows:eventRows}
@@ -12536,7 +12706,7 @@ function updateDaqMockUi(force){
       );
       flashLinkReportState.lastExportName = filename;
       addLogLine("ALTIS INTELLIGENT LINK1 communication report XLSX export: " + filename, "INFO");
-      showToast(currentLang === "ko" ? "통신 보고서를 엑셀 파일로 저장했습니다" : "Communication report exported as XLSX.", "success", {key:"flash-link-report"});
+      showToast((currentLang === "ko" ? "통신 보고서를 엑셀 파일로 저장했습니다" : "Communication report exported as XLSX.") + (linkTest ? "\n" + stats.verdict : ""), "success", {key:"flash-link-report"});
     }
     function setDashboardCommunicationNodeState(name, state, statusText, current){
       if(!el.dashboardCommunicationCard) return;
@@ -12667,6 +12837,7 @@ function updateDaqMockUi(force){
     }
     function syncDashboardCommunicationUi(){
       if(!el.dashboardCommunicationCard) return;
+      syncMissionStageLabels();
       const flashLinkEnabled = getSettingsOperationModeValue() === "flash_link";
       const transportOnline = !!(connOk || wsConnected || serialConnected);
       const mobileClient = !!(
@@ -12739,7 +12910,7 @@ function updateDaqMockUi(force){
           ? (reverseRelayRoute
             ? "2단 역중계 자동 우회 경로"
             : (directRoute ? "2단 직통 백업 경로" : "1단 중계 우선 경로"))
-          : "1단 전용 · 100 Hz";
+          : (isSingleStageMission() ? "로켓 직접 연결" : "1단 전용 · 100 Hz");
       }
       if(el.dashboardCommunicationPeer){
         el.dashboardCommunicationPeer.textContent = "PEER  " + (flashLinkUiPeer || "--");
@@ -12848,7 +13019,8 @@ function updateDaqMockUi(force){
         const stage2 = el.flashLinkStageStatus.querySelector('[data-stage-link="2"]');
         if(stage1){
           stage1.classList.toggle("is-linked", stage1Linked);
-          stage1.textContent = (currentLang === "ko" ? "1단 " : "S1 ") + (stage1Linked ? "LINK" : "--");
+          stage1.textContent = (isSingleStageMission() ? "ROCKET " : currentLang === "ko" ? "1단 " : "S1 ") +
+            (stage1Linked ? "LINK" : "--");
         }
         if(stage2){
           stage2.classList.toggle("is-linked", stage2ModeEnabled && stage2Linked);
@@ -12908,7 +13080,7 @@ function updateDaqMockUi(force){
         origin:normalizeDataOrigin(src),
         appRxHz:isFinite(Number(rxHzWindow)) ? Math.max(0, Number(rxHzWindow)) : null,
         transportOnline:!!(connOk || linked)
-      });
+      }, src);
     }
 
     function readFlashLinkStatusFields(src){
@@ -12995,9 +13167,13 @@ function updateDaqMockUi(force){
       if(typeof updateFindingBuzzerUi === "function") updateFindingBuzzerUi();
     }
 
-    function syncDaqSequencePyroChannelToBoard(logIt){
+    // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
+    async function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
-      sendCommand({http:"/set?daq_seq_pyro=" + channel, ser:"/set?daq_seq_pyro=" + channel}, !!logIt);
+      const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
+      if(!reply.refused) return;
+      addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
+      showToast("보드가 점화 채널 CH" + channel + "을 받아들이지 않았습니다\nDAQ 시퀀스는 보드에 저장돼 있던 채널로 점화합니다. 설정에 표시된 채널을 확인하세요.", "error", {key:"daq-sequence-pyro-channel", duration:6000});
     }
     function getStatusMapMarkerMeta(){
       const mode = getStatusMapPopupMode();
@@ -13663,10 +13839,10 @@ function updateDaqMockUi(force){
         el.quickRelay2Label.innerHTML = `<span class="label-icon"></span>GYRO X`;
       }
       if(el.quickHxHzLabel){
-        el.quickHxHzLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "SD CARD" : "LOADCELL"}`;
+        el.quickHxHzLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "FLASH MEMORY" : "LOADCELL"}`;
       }
       if(el.quickNullLabel){
-        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "SD CARD"}`;
+        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "FLASH MEMORY"}`;
       }
       if(el.quickNull2Label){
         el.quickNull2Label.innerHTML = `<span class="label-icon"></span>NULL`;
@@ -15899,7 +16075,7 @@ function updateDaqMockUi(force){
     function showMissionArmRiskWarning(stageIds, reason){
       hideMobileControlsPanel();
       const stages = Array.from(new Set((stageIds || []).filter(id=>id === 1 || id === 2)));
-      const stagePrefix = stages.length ? stages.map(id=>id + "단부").join(" · ") : "에비오닉스";
+      const stagePrefix = stages.length && !isSingleStageMission() ? stages.map(id=>id + "단부").join(" · ") : "에비오닉스";
       const mode = reason || "released";
       let title = "ARM 해제 상태 감지";
       let body = "미션 대기를 중단하고 실행 권한을 회수했습니다. 안전 모드와 ARM 잠금이 적용되었습니다.";
@@ -15917,7 +16093,7 @@ function updateDaqMockUi(force){
         note = "비행 종료 전에는 발사체에 접근하지 말고 원격 텔레메트리 상태를 계속 확인하세요.";
       }else if(mode === "launch"){
         title = "발사 감지 비정상";
-        body = "점화 출력이 끝난 뒤에도 1단 ARM 해제가 확인되지 않았습니다. 발사 여부가 불명확합니다.";
+        body = missionStageText("점화 출력이 끝난 뒤에도 1단 ARM 해제가 확인되지 않았습니다. 발사 여부가 불명확합니다.");
         stageText = "발사체에 접근하지 말고 충분한 안전 대기 시간을 확보하세요.";
         note = "원격 상태와 점화 계통을 먼저 확인한 뒤 현장 안전 절차에 따라 접근하세요.";
       }else if(mode === "thrust-validation"){
@@ -15968,7 +16144,7 @@ function updateDaqMockUi(force){
         el.missionStandbyBtn.disabled = waiting || blocked;
         el.missionStandbyBtn.classList.toggle("is-running", waiting);
         el.missionStandbyBtn.setAttribute("aria-label", waiting
-          ? "1단 발사 감지 대기 중"
+          ? missionStageText("1단 발사 감지 대기 중")
           : "유선 점화 발사 감지 대기 시작");
       }
       if(el.missionStandbyBtnLabel){
@@ -15990,18 +16166,20 @@ function updateDaqMockUi(force){
     }
 
     function updateMissionStandbyReviewValues(){
+      const single = isSingleStageMission();
+      syncMissionStageLabels();
       const sec = value=>(Math.max(0, Number(value) || 0) / 1000).toFixed(1) + " s";
       const forceS1Ms = Math.max(0, Number(uiSettings.missionStage1SeparationBackupMs) || 0);
       const forceS2Ms = forceS1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0);
       if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (forceS1Ms / 1000).toFixed(1);
       if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (forceS2Ms / 1000).toFixed(1);
-      if(el.missionForceS1Action) el.missionForceS1Action.textContent = "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
-      if(el.missionForceS2Action) el.missionForceS2Action.textContent = "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "° · 파인딩 버저";
+      if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH1" : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
+      if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH2" : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
       if(el.missionReviewS1Separation){
-        el.missionReviewS1Separation.textContent = "T+" + sec(uiSettings.missionStage1SeparationBackupMs) + " · " + uiSettings.missionStage1SeparationAngleDeg + "°";
+        el.missionReviewS1Separation.textContent = "T+" + sec(uiSettings.missionStage1SeparationBackupMs) + (single ? " 백업" : " · " + uiSettings.missionStage1SeparationAngleDeg + "°");
       }
       if(el.missionReviewS1Ejection){
-        el.missionReviewS1Ejection.textContent = "2단 ARM +" + sec(uiSettings.missionStage1EjectionDelayMs) + " · " + uiSettings.missionStage1EjectionAngleDeg + "°";
+        el.missionReviewS1Ejection.textContent = (single ? "Drogue +" : "2단 ARM +") + sec(uiSettings.missionStage1EjectionDelayMs) + (single ? "" : " · " + uiSettings.missionStage1EjectionAngleDeg + "°");
       }
       if(el.missionReviewLinkFallback){
         el.missionReviewLinkFallback.textContent = "단분리 +" + sec(uiSettings.missionStage1EjectionDelayMs);
@@ -16067,8 +16245,8 @@ function updateDaqMockUi(force){
       missionStandbyUiActive = true;
       updateMissionStandbyButtonUi();
       setButtonsFromState(currentSt, lockoutLatched, true);
-      addLogLine("미션 대기 · 1단 ARM 해제 시 즉시 T+ 및 미션 제어권 획득", "MISSION");
-      showToast("미션 대기를 시작했습니다\n1단 ARM이 풀리면 이륙으로 판단합니다. 접근하지 마세요.", "success", {
+      addLogLine(missionStageText("미션 대기 · 1단 ARM 해제 시 즉시 T+ 및 미션 제어권 획득"), "MISSION");
+      showToast(missionStageText("미션 대기를 시작했습니다\n1단 ARM이 풀리면 이륙으로 판단합니다. 접근하지 마세요."), "success", {
         key:"mission-standby-active",
         duration:4200
       });
@@ -16124,23 +16302,28 @@ function updateDaqMockUi(force){
       void (Math.min(1, elapsedMs / VIRTUAL_MISSION_CH2_MS));
       syncMobileSequenceTime();
 
+      const single = isSingleStageMission();
       let statusText = "시간 기반 강제 미션 실행 중";
       let statusPillText = "FORCED";
       if(elapsedMs >= VIRTUAL_MISSION_CH2_MS){
-        statusText = "강제 CH2 · 회수 시퀀스";
+        statusText = single ? "강제 CH2 · " + MAIN_EJECTION_LABEL : "강제 CH2 · 회수 시퀀스";
         statusPillText = "CH2";
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
           addLogLine("강제 미션 CH2 시점 도달 · T+3.000 s", "MISSION");
-          showToast("이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
+          showToast(single
+            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH2) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
       }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
-        statusText = "강제 CH1 · 단분리 시퀀스";
+        statusText = single ? "강제 CH1 · " + DROGUE_EJECTION_LABEL : "강제 CH1 · 단분리 시퀀스";
         statusPillText = "CH1";
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
           addLogLine("강제 미션 CH1 시점 도달 · T+2.000 s", "MISSION");
-          showToast("이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
+          showToast(single
+            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH1) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
 
@@ -16210,7 +16393,7 @@ function updateDaqMockUi(force){
         addLogLine("실제 보드 시퀀스 감지 · 가상 미션 자동 종료", "VIRTUAL");
         showToast("가상 미션을 멈췄습니다\n보드에서 실제 시퀀스가 시작됐습니다. 접근하지 마세요.", "notice", {key:"virtual-mission-board"});
       }else{
-        addLogLine("강제 미션 사용자 중단 · 대기 중인 서보 동작 취소", "MISSION");
+        addLogLine("강제 미션 사용자 중단 · 대기 중인 " + (isSingleStageMission() ? "사출" : "서보") + " 동작 취소", "MISSION");
         showToast("강제 미션을 멈췄습니다", "notice", {key:"virtual-mission-stop"});
       }
     }
@@ -16275,8 +16458,9 @@ function updateDaqMockUi(force){
       virtualMissionStartMs = Date.now();
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
-      addLogLine("펌웨어 시간 기반 강제 미션 요청 · 파이로 출력 없음", "MISSION");
-      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 서보가 움직입니다. 접근하지 마세요.", "warn", {key:"forced-mission-start"});
+      const single = isSingleStageMission();
+      addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "사출 CH1·CH2 작동" : "파이로 출력 없음"), "MISSION");
+      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);
@@ -16385,7 +16569,7 @@ function updateDaqMockUi(force){
     }
 
 /* Shared link-quality scales and plotting for the dashboard and companion display. */
-    function getFlashLinkChartDefinition(metric, samples){
+    function getFlashLinkChartDefinition(metric, samples, singleStage){
       const list = Array.isArray(samples) ? samples : [];
       if(metric === "loss"){
         let observedMax = 0;
@@ -16415,7 +16599,8 @@ function updateDaqMockUi(force){
           digits:0
         };
       }
-      return {key:"rssi", unit:"dBm", color:"#22c55e", min:-110, max:-20, digits:0};
+      // The ARAEA-I radio receives down to -129 dBm (PDR p.85), so its scale ends at -130 dBm.
+      return {key:"rssi", unit:"dBm", color:"#22c55e", min:singleStage ? -130 : -110, max:singleStage ? -10 : -20, digits:0};
     }
     function formatFlashLinkChartValue(value, definition){
       const number = value == null || value === "" ? NaN : Number(value);
@@ -16564,6 +16749,132 @@ function prepareLinkQualityCanvas(canvas){
   if(!ctx) return null;
   ctx.setTransform(dpr,0,0,dpr,0,0);
   return {w,h,ctx};
+}
+
+/* Radio link test of ARAEA-I (PDR2 p.87): three runs of ten minutes at 10 Hz. It judges the downlink and its gaps from
+ * the packet counters of the ground board. The uplink requests, the receive limit of the radio and the comparison of
+ * both boards' logs are not available here; the report lists them as not measured. */
+const LINK_TEST = Object.freeze({
+  runs:3, runMs:600000, sampleMs:1000, targetHz:10, minReceptionPct:99, maxGapMs:3000, minMarginDb:20
+});
+
+function createLinkTestRun(number, startedAtMs){
+  return {number, startedAtMs, endedAtMs:0, complete:false, ground:false, counted:false, counters:null,
+    received:0, missing:0, checksumErrors:0, rssi:[],
+    lastPacketAtMs:startedAtMs, maxGapMs:0, lastFrameAtMs:startedAtMs, maxFrameGapMs:0};
+}
+
+// Packet totals of the board since its start; null when the frame has none, as in the simulation.
+function readLinkTestCounters(src){
+  if(src.fl_rx_frames == null || src.fl_rx_drop == null) return null;
+  return {received:Number(src.fl_rx_frames) || 0, missing:Number(src.fl_rx_drop) || 0, checksumErrors:Number(src.fl_crc_errors) || 0};
+}
+
+// Takes every frame that the ground board sends to the app, not only the sampled ones.
+function recordLinkTestFrame(run, {ground, counters, peerAgeMs, rssiDbm}, now){
+  const sinceFrame = now - run.lastFrameAtMs;
+  run.maxFrameGapMs = Math.max(run.maxFrameGapMs, sinceFrame);
+  run.lastFrameAtMs = now;
+  run.ground = ground;
+  if(!counters) return;
+  const before = run.counters;
+  run.counters = counters;
+  if(!before) return;
+  run.counted = true;
+  // A total that went back belongs to a board that started again.
+  const grown = (key)=>counters[key] >= before[key] ? counters[key] - before[key] : counters[key];
+  const received = grown("received"), missing = grown("missing");
+  run.received += received;
+  run.missing += missing;
+  run.checksumErrors += grown("checksumErrors");
+  let gapMs = now - run.lastPacketAtMs;
+  if(received > 0){
+    const packetAt = now - (peerAgeMs >= 0 && peerAgeMs <= sinceFrame ? peerAgeMs : 0);
+    // Several packets since the last one seen here: at worst all missing ones were missing in a row.
+    gapMs = (packetAt - run.lastPacketAtMs) * (missing + 1) / (missing + received);
+    run.lastPacketAtMs = packetAt;
+    if(rssiDbm != null) run.rssi.push(rssiDbm);
+  }
+  run.maxGapMs = Math.max(run.maxGapMs, gapMs);
+}
+
+function finishLinkTestRun(run, endedAtMs){
+  run.endedAtMs = endedAtMs;
+  run.complete = true;
+  run.maxGapMs = Math.max(run.maxGapMs, endedAtMs - run.lastPacketAtMs);
+  run.maxFrameGapMs = Math.max(run.maxFrameGapMs, endedAtMs - run.lastFrameAtMs);
+}
+
+function evaluateLinkTestRun(run){
+  // Packets that a silent rocket never sent are missing too: at least 10 per second are expected.
+  const expected = Math.max(run.received + run.missing,
+    Math.floor(LINK_TEST.targetHz * (run.endedAtMs - run.startedAtMs) / 1000));
+  const receptionOk = run.received * 100 >= expected * LINK_TEST.minReceptionPct;
+  const gapOk = run.maxGapMs <= LINK_TEST.maxGapMs;
+  return {
+    number:run.number, expected, receptionOk, gapOk,
+    receptionPct:expected ? Math.min(100, run.received * 100 / expected) : 0,
+    rssiP05:calcNumberStats(run.rssi).p05,
+    result:!run.ground || !run.counted ? "NOT MEASURED" : receptionOk && gapOk ? "PASS" : "FAIL"
+  };
+}
+
+function evaluateLinkTest(runs){
+  const results = runs.map(evaluateLinkTestRun);
+  const having = (result)=>results.filter((entry)=>entry.result === result).map((entry)=>entry.number).join(", ");
+  const ko = currentLang === "ko";
+  const [grade, verdict] = having("NOT MEASURED")
+    ? ["NOT MEASURED", ko ? "지상국 보드가 보낸 패킷 수가 없어 판정할 수 없습니다" : "No packet counters of a ground board"]
+    : having("FAIL")
+    ? ["FAIL", ko ? "기준 미달 " + having("FAIL") + "회차" : "Run " + having("FAIL") + " below the limits"]
+    : results.length < LINK_TEST.runs
+    ? ["INCOMPLETE", ko ? LINK_TEST.runs + "회 중 " + results.length + "회만 측정" : results.length + " of " + LINK_TEST.runs + " runs measured"]
+    : ["PASS", ko ? "세 번 모두 수신율과 끊김 기준 통과" : "Reception and gap limits met in every run"];
+  return {grade, verdict, results};
+}
+
+// One line for the operator after each run.
+function describeLinkTestRun(run){
+  const {receptionPct, result} = evaluateLinkTestRun(run);
+  const ko = currentLang === "ko";
+  if(result === "NOT MEASURED") return ko ? "지상국 보드가 보낸 패킷 수가 없어 판정할 수 없습니다" : "No packet counters of a ground board";
+  return (ko ? "수신율 " : "Reception ") + receptionPct.toFixed(2) + "% · " + (ko ? "최장 끊김 " : "longest gap ") +
+    (run.maxGapMs / 1000).toFixed(1) + (ko ? "초 · " + (result === "PASS" ? "합격" : "기준 미달") : " s · " + result);
+}
+
+function buildLinkTestRows(runs){
+  const {results} = evaluateLinkTest(runs);
+  const weakest = calcNumberStats(results.map((entry)=>entry.rssiP05).filter((value)=>value != null)).min;
+  const rejected = runs.reduce((sum, run)=>sum + run.checksumErrors, 0);
+  const judged = (key)=>results.some((entry)=>entry.result === "NOT MEASURED") ? "NOT MEASURED"
+    : results.some((entry)=>!entry[key]) ? "FAIL"
+    : results.length < LINK_TEST.runs ? "INCOMPLETE" : "PASS";
+  return [
+    {cells:["PDR2 P.87 LINK TEST"], style:2},
+    ["Run", "Start", "Duration (s)", "Expected packets", "Received", "Missing", "Rejected by checksum", "Reception (%)",
+      "Longest gap (s)", "RSSI lower 5% (dBm)", "Longest time without board data (s)", "Result"],
+    ...runs.map((run, index)=>{
+      const {expected, receptionPct, rssiP05, result} = results[index];
+      return [run.number, new Date(run.startedAtMs).toISOString(), reportRound((run.endedAtMs - run.startedAtMs) / 1000, 1),
+        expected, run.received, run.missing, run.checksumErrors, reportRound(receptionPct, 2),
+        reportRound(run.maxGapMs / 1000, 2), reportRound(rssiP05, 1), reportRound(run.maxFrameGapMs / 1000, 2), result];
+    }),
+    [],
+    {cells:["CRITERIA"], style:2},
+    ["Criterion", "Limit", "Result", "Note"],
+    ["Downlink reception of every run", ">= " + LINK_TEST.minReceptionPct + " %", judged("receptionOk"),
+      "At least " + LINK_TEST.targetHz + " packets per second are expected, so a silent rocket counts as lost packets."],
+    ["Longest gap between valid packets", "<= " + (LINK_TEST.maxGapMs / 1000) + " s", judged("gapOk"),
+      "When the app got no board data for longer than this, check the gap in the board log."],
+    ["Link margin", ">= " + LINK_TEST.minMarginDb + " dB", "NOT MEASURED", weakest == null
+      ? "Lower 5 % RSSI minus the measured receive limit of the radio. No RSSI was received."
+      : "Lower 5 % RSSI minus the measured receive limit of the radio. Weakest run " + reportText(weakest, 1, " dBm") +
+        ": passes when the measured limit is " + reportText(weakest - LINK_TEST.minMarginDb, 1, " dBm") + " or lower."],
+    ["Uplink diagnostic requests", "100 per run", "NOT MEASURED", "The boards have no diagnostic request yet."],
+    ["Content, number and checksum of accepted packets", "0 errors", "NOT MEASURED",
+      "Compare the original logs of both boards. Rejected by checksum on reception: " + rejected + "."],
+    ["Duplicate packets", "Counted separately", "NOT MEASURED", "Only the original logs of both boards show them."]
+  ];
 }
 
 /* Small DOM rules shared by the PC and mobile screens. */
@@ -16978,7 +17289,7 @@ const controlCenterSurfaceSpecs = Object.freeze({
   dataListOverlay:{title:"저장공간", close:"#dataListCloseBtn", width:420},
   gyroZeroOverlay:{title:"자이로 영점", close:"#gyroZeroCancel", width:400},
   rebootConfirmOverlay:{title:"재부팅", close:"#rebootConfirmCancel", width:400},
-  flashLinkReportOverlay:{title:"비행 보고서", close:"#flashLinkReportClose", width:460},
+  flashLinkReportOverlay:{title:"통신 보고서", close:"#flashLinkReportClose", width:460},
   dataResetConfirmOverlay:{title:"저장공간 초기화", close:"#dataResetCancelBtn", width:400},
   dataDownloadConfirmOverlay:{title:"기록 다운로드", close:"#dataDownloadConfirmCancel", width:400},
   storageDownloadProgressOverlay:{title:"다운로드", close:null, width:400},
@@ -18039,7 +18350,7 @@ function drawGyroSceneEnvironment(sky, palette, viewProj, eye, distance, view, o
  * https://static1.squarespace.com/static/687d3841f7d71450d1ba824d/t/69a0d16686b10911a06afa5e/1772147046804/2026%2BIREC%2BDTEG%2BV1.1.pdf
  */
 const GYRO_LAUNCH_RAIL=Object.freeze({lengthM:5.2,widthM:.0381,baseM:.35,nozzleM:.35,
-  lowerGuideM:.55,upperGuideM:2.05,headingDeg:34,pitchDeg:90,rocketLengthM:3.409});
+  lowerGuideM:.55,upperGuideM:2.05,headingDeg:34,pitchDeg:90,rocketLengthM:3.416});
 // Keep the display's rail behind the vehicle on the central plane of the support frame.
 const GYRO_LAUNCH_RAIL_DISPLAY_Z = -Math.hypot(.095,.095);
 
@@ -18910,7 +19221,7 @@ function handleGyroSceneSpace(event){
 /* Automatic views: follows the flight and picks the view for each part of it. Launch from the ground, the climb as a
  * path, the vehicle around apogee and both ejections, the path in between, the landing from the ground again.
  * It works from the displayed altitude, so live flights, replays and the simulator behave the same. Presentation only. */
-const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:500,groundM:150});
+const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:450,groundM:150});
 const GYRO_AUTO_FOCUS=Object.freeze({pad:"vehicle",boost:"ground",climb:"flight",apogee:"vehicle",drogue:"flight",main:"vehicle",landing:"ground"});
 const gyroAutoView={on:true,phase:"pad",applied:"",altM:NaN,vz:0,peakVz:0,at:0};
 
@@ -18956,12 +19267,13 @@ function stepGyroAutoView(altM,heightM,times,now=Date.now()){
 /* Recovery sequence of the single-stage ARAEA-I. First ejection: the nose section parts from the avionics
  * bay and the drogue opens. Second ejection: the booster parts from the lower end of that bay and the main
  * canopy leaves the new gap. The main is rigged to the top of the booster, not to the drogue: once it carries
- * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric.
+ * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric;
+ * length and canopies are those of the PDR: 3,416 mm (p.40), drogue 30 in (p.132), main 96 in (p.133).
  * It visualizes ejection signals (or simulator state). It is not evidence that a real canopy opened. */
 const GYRO_RECOVERY=Object.freeze({
-  lengthM:3.409, jointFromNoseM:1.684, mainJointFromNoseM:1.989, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
-  drogue:Object.freeze({radiusM:.5,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
-  main:Object.freeze({radiusM:1.8,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
+  lengthM:3.416, jointFromNoseM:1.687, mainJointFromNoseM:1.993, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
+  drogue:Object.freeze({radiusM:.381,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
+  main:Object.freeze({radiusM:1.219,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
   riserM:.42,
   // Side of the airframe where the nose hangs: across the default camera, so both halves stay visible.
   side:Object.freeze([.743,0,-.669]), across:Object.freeze([.669,0,.743]),
@@ -19444,16 +19756,36 @@ function drawCameraTelemetryChart(canvas, definitions, options){
 }
 
 
-/* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL. */
+/* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL.
+ * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
+ * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Brake travel p.118, canopies p.132-133.
+ * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
 const ARAEA_FLIGHT_SIM = Object.freeze({
-  targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:6,
-  gravity:9.80665, motorAcceleration:86,
-  bodyDrag:0.0002, brakeDrag:0.0026, atmosphereHeightM:8500,
-  servoTravelDeg:90, deploymentRate:1.1, controlIntervalSec:0.12
+  targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
+  gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
+  bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
+  servoTravelDeg:64, deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
+  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:450, mainFallMps:6.1, ejectionStateMs:2000
 });
 
 function createAraeaFlightController(){
   return {deployment:0, target:0, servoAngleDeg:0, predictedApogeeM:0, nextControlSec:0, mode:"STOWED"};
+}
+
+// Flight state of the PDR (p.93), as a step of the mission sequence.
+function getAraeaSimulationStep(state, now){
+  if(state.flightStartMs==null) return state.st===1 ? "count" : "standby";
+  if(state.landed) return "landed";
+  const opening = since=>now-since < ARAEA_FLIGHT_SIM.ejectionStateMs;
+  if(state.mainDeployed) return opening(state.mainDeployedMs) ? "main-ejection" : "main-descent";
+  if(state.drogueDeployed) return opening(state.drogueDeployedMs) ? "drogue-ejection" : "drogue-descent";
+  if(state.apogeeMs) return "apogee";
+  if(state.araeaFlight?.mode==="APOGEE_CONTROL") return "braking";
+  return now-state.flightStartMs < ARAEA_FLIGHT_SIM.burnSec*1000 ? "powered" : "coasting";
+}
+// Name of that state on the status bar and the second screen. The first ones keep the names every mission uses.
+function getAraeaStepLabel(step){
+  return {standby:"PRE FLIGHT", count:"COUNTDOWN", powered:"POWERED FLIGHT"}[step] || step.replace(/-/g," ").toUpperCase();
 }
 
 function constrainAraeaLaunchRail(state,stepMs,dt,previousAltitude,previousVelocity){
@@ -19492,9 +19824,9 @@ function predictAraeaApogee(altitude, velocity, deployment){
 function stepAraeaFlightController(control, altitude, velocity, elapsedSec, dt, recovering){
   const boost = elapsedSec < ARAEA_FLIGHT_SIM.burnSec;
   const coasting = !boost && velocity > 0 && !recovering;
-  if(!coasting){
+  if(!coasting || elapsedSec < ARAEA_FLIGHT_SIM.burnSec+ARAEA_FLIGHT_SIM.brakeDelaySec){
     control.target = 0;
-    control.mode = boost ? "BOOST" : "RECOVERY";
+    control.mode = boost ? "BOOST" : coasting ? "COASTING" : "RECOVERY";
   }else if(elapsedSec >= control.nextControlSec){
     control.nextControlSec = elapsedSec + ARAEA_FLIGHT_SIM.controlIntervalSec;
     let low = 0, high = 1;
@@ -19515,8 +19847,10 @@ function stepAraeaFlightController(control, altitude, velocity, elapsedSec, dt, 
   control.deployment = Math.max(0,Math.min(1,control.deployment+change));
   control.servoAngleDeg = control.deployment*ARAEA_FLIGHT_SIM.servoTravelDeg;
   if(coasting) control.predictedApogeeM = predictAraeaApogee(altitude,velocity,control.deployment);
-  const u = Math.max(0,Math.min(1,elapsedSec/ARAEA_FLIGHT_SIM.burnSec));
-  const motor = boost ? ARAEA_FLIGHT_SIM.motorAcceleration*(.88+.12*Math.sin(Math.PI*u)) : 0;
+  // Thrust averaged over the step that ends now, so that the flight does not depend on the step length.
+  const from = elapsedSec-dt, burning = Math.max(0,Math.min(1,(ARAEA_FLIGHT_SIM.burnSec-from)/dt));
+  const u = Math.max(0,(from+burning*dt*.5)/ARAEA_FLIGHT_SIM.burnSec);
+  const motor = burning*ARAEA_FLIGHT_SIM.motorAcceleration*(1-ARAEA_FLIGHT_SIM.motorDecline*u);
   return motor-ARAEA_FLIGHT_SIM.gravity-araeaDragAcceleration(altitude,velocity,control.deployment);
 }
 
@@ -20841,6 +21175,12 @@ function initMissionOperations(appScope) {
           {
             powered: 'POWERED_FLIGHT',
             coasting: 'COASTING',
+            braking: 'COASTING',
+            apogee: 'DESCENT',
+            'drogue-ejection': 'EJECTION',
+            'drogue-descent': 'DESCENT',
+            'main-ejection': 'EJECTION',
+            'main-descent': 'DESCENT',
             descent: 'DESCENT',
             landed: 'LANDED',
             ejection: 'EJECTION'
@@ -21318,9 +21658,12 @@ function buildDesktopSplitLinkQuality(includeHistory){
   })};
 }
 
+// ARAEA-I follows the ten flight states of its PDR (p.93), here with the countdown and the ignition after STANDBY.
+const SINGLE_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","braking","apogee",
+  "drogue-ejection","drogue-descent","main-ejection","main-descent","landed"]);
+const TWO_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","separation","ejection","descent","landed"]);
 function buildDesktopMissionTimeline(data, options = {}){
-  const steps=["standby","count","ignition","powered","coasting","separation","ejection","descent","landed"];
-  if(options.singleStage) steps.splice(5,1);
+  const steps=(options.singleStage ? SINGLE_STAGE_MISSION_STEPS : TWO_STAGE_MISSION_STEPS).slice();
   if(!options.available) return {steps,active:null,progress:0};
   const st=Number(data.st),phase=Number(data.flightPhaseCode ?? data.flight_phase_code);
   const deployment=Number(data.deploymentState ?? data.deployment_state) || 0;
@@ -21330,9 +21673,16 @@ function buildDesktopMissionTimeline(data, options = {}){
   else if(phase===2) active="coasting";
   else if(phase===3) active="descent";
   else if(phase===4) active="landed";
-  if(!Number.isFinite(phase) || phase<3){
-    if((flags & (1<<5)) && !(flags & (1<<6))) active="ejection";
-    else if(deployment>=2 && !(flags & (1<<3))) active=options.singleStage ? "ejection" : "separation";
+  const primary=deployment>=2 && !(flags & (1<<3)),secondaryFlag=!!(flags & (1<<5)),secondaryFailed=!!(flags & (1<<6));
+  if(options.singleStage){
+    // The simulation names its step. A board sends five phases and its ejections: no BRAKING, no end of an ejection.
+    const main=(deployment>=3 || secondaryFlag) && !secondaryFailed;
+    if(steps.includes(data.flight_step)) active=data.flight_step;
+    else if(active==="descent") active=main ? "main-descent" : (primary ? "drogue-descent" : "apogee");
+    else if(active!=="landed" && (main || primary)) active=main ? "main-ejection" : "drogue-ejection";
+  }else if(!Number.isFinite(phase) || phase<3){
+    if(secondaryFlag && !secondaryFailed) active="ejection";
+    else if(primary) active="separation";
   }
   let fraction=0;
   if(st===1 && data.td!=null && Number.isFinite(Number(data.td))){
@@ -21351,8 +21701,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const values = buildCameraHudStageValues({
     connected:!!(simEnabled || connOk || serialConnected || wsConnected || isReplayDataSourceActive),
     altitudeM:derived.altitudeM, speedMps:derived.speedMps, gforceG:derived.totalAccelG,
-    stateText:araea ? (Number(snapshot.sample.st)===1 ? "COUNTDOWN" :
-      String(snapshot.sample.flight_phase || "PRE_FLIGHT").replace(/_/g," ")) : el.statusPill?.textContent || "--"
+    stateText:araea ? getAraeaStepLabel(snapshot.sample.flight_step || "standby") : el.statusPill?.textContent || "--"
   });
   const rates = readCameraGyroRates(getActiveGyroTelemetryData(snapshot.sample));
   const selected = stageTelemetryModeActive ? stageTelemetryStore[cameraHudActiveStageId] : null;
@@ -21371,7 +21720,7 @@ function buildDesktopSplitSnapshot(includeHistory = false){
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
-      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || (!isReplayDataSourceActive && uiSettings.selectedMission === "araea_i"),
+      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission(),
       countdownTotalMs:(Number(uiSettings.countdownSec) || 10)*1000
     }),
     linkQuality:buildDesktopSplitLinkQuality(includeHistory)
@@ -22068,8 +22417,7 @@ function initDesktopSplitEntry(){
       }
       if(sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive || userWaitingLocal){
         lastAbortReason = "user";
-        sendCommand({http:"/abort", ser:"ABORT"}, true);
-        showToast(t("abortRequestedToast", {safety:safetyLineSuffix()}), "error");
+        requestSequenceAbort();
         hideConfirm();
         return;
       }
@@ -23155,7 +23503,7 @@ function bindPlatformLayoutEvents(scope){
         
         el.statusPill.textContent = "LAUNCH FAULT";
         
-        el.statusText.textContent = "점화 출력 후 1단 ARM 해제가 감지되지 않았습니다. 발사체에 접근하지 마세요.";
+        el.statusText.textContent = missionStageText("점화 출력 후 1단 ARM 해제가 감지되지 않았습니다. 발사체에 접근하지 마세요.");
         
         return 10;
       }
@@ -23164,7 +23512,7 @@ function bindPlatformLayoutEvents(scope){
         
         el.statusPill.textContent = "WAITING LAUNCH";
         
-        el.statusText.textContent = "점화 출력 완료 · 1단 ARM 해제와 발사 인식을 계속 감시합니다.";
+        el.statusText.textContent = missionStageText("점화 출력 완료 · 1단 ARM 해제와 발사 인식을 계속 감시합니다.");
         
         return 8;
       }
@@ -24207,7 +24555,7 @@ function bindPlatformLayoutEvents(scope){
         hz:linkSamples.filter((sample)=>sample.hz != null && isFinite(Number(sample.hz)))
       };
       replayState.linkDefinitions = {
-        rssi:getFlashLinkChartDefinition("rssi", replayState.linkSeries.rssi),
+        rssi:getFlashLinkChartDefinition("rssi", replayState.linkSeries.rssi, isSingleStageMission()),
         loss:getFlashLinkChartDefinition("loss", replayState.linkSeries.loss),
         hz:getFlashLinkChartDefinition("hz", replayState.linkSeries.hz)
       };
@@ -24420,7 +24768,7 @@ function bindPlatformLayoutEvents(scope){
       const definition =
         replayState.linkDefinitions && replayState.linkDefinitions[replayLinkChartMetric]
           ? replayState.linkDefinitions[replayLinkChartMetric]
-          : getFlashLinkChartDefinition(replayLinkChartMetric, samples);
+          : getFlashLinkChartDefinition(replayLinkChartMetric, samples, isSingleStageMission());
       const currentValue = current && current[definition.key] != null
         ? Number(current[definition.key])
         : NaN;
@@ -29426,7 +29774,7 @@ function bindPlatformLayoutEvents(scope){
     function firmwareUpdateTransportLabel(){
       const kind = firmwareUpdateTransportKind();
       if(kind === "ai_link"){
-        return "A.I LINK DIRECT · STAGE " + firmwareUpdateRemoteNode();
+        return "A.I LINK DIRECT · " + missionStageName(firmwareUpdateRemoteNode());
       }
       if(kind === "serial") return "USB DIRECT";
       if(kind === "wifi") return "GROUND WI-FI";
@@ -29434,9 +29782,8 @@ function bindPlatformLayoutEvents(scope){
     }
 
     function firmwareUpdateTargetLabel(){
-      if(firmwareUpdateTarget === "stage1") return "STAGE 1 에비오닉스";
-      if(firmwareUpdateTarget === "stage2") return "STAGE 2 에비오닉스";
-      return "현재 연결된 보드";
+      const node = firmwareUpdateRemoteNode();
+      return node ? missionStageName(node) + " 에비오닉스" : "현재 연결된 보드";
     }
 
     function firmwareUpdateGroundRole(){
@@ -30554,6 +30901,38 @@ function bindPlatformLayoutEvents(scope){
     // =====================
     // 공통: 샘플 수신 처리
     // =====================
+    // One-stage wording for the board events that name a stage. The board keeps sending its two-stage names.
+    const SINGLE_STAGE_ALARM_TITLES = Object.freeze({
+      "Backup deployment":"예비 시간이 되어 Drogue 사출을 실행했습니다",
+      "Coasting backup":"예비 시간이 되어 Drogue 사출을 실행했습니다",
+      "Forced separation":"강제 Drogue 사출을 실행했습니다",
+      "Stage separation fault":"Drogue 사출에 실패했습니다",
+      "Servo 1 failed":"Drogue 사출에 실패했습니다",
+      "Secondary deployment":"Main 사출을 실행했습니다",
+      "Stage-1 ejection":"Main 사출을 실행했습니다",
+      "Stage-1 ejection fault":"Main 사출에 실패했습니다",
+      "Servo 2 failed":"Main 사출에 실패했습니다",
+      "Interstage link lost":"예비 사출 순서로 진행합니다"
+    });
+    const SINGLE_STAGE_ALARM_MESSAGES = Object.freeze({
+      "Stage-1 ejection fallback uses separation time.":"Drogue 사출 시각을 기준으로 Main 사출을 실행합니다.",
+      "No coasting by T+2.0s. Backup deploy started.":"T+2.0초까지 코스팅 미감지 · 예비 Drogue 사출을 실행했습니다.",
+      "Filtered coasting confirmed. Separation executed.":"필터링된 코스팅 확인 · Drogue 사출을 실행했습니다."
+    });
+    // The present firmware ejects with servos, while ARAEA-I is to fire pyros. Until a board reports a fired pyro,
+    // the text claims neither and says only that the channel got its signal.
+    function ejectionChannelText(text){
+      return text
+        .replace(/서보 (?:CH)?([12])[을를] (?:80°로 움직였|설정한 각도로 움직였|85도로 작동했)습니다/, "CH$1로 사출 신호를 보냈습니다")
+        .replace(/서보 (?:CH)?([12])/g, "CH$1");
+    }
+    function singleStageMissionAlarm(title, message, localized){
+      return {
+        title:SINGLE_STAGE_ALARM_TITLES[title] || localized.title,
+        message:SINGLE_STAGE_ALARM_MESSAGES[message] || ejectionChannelText(
+          missionStageText(localized.message).replace("ARM이나 단 분리 장치", "ARM이나 사출 장치"))
+      };
+    }
     function localizeFirmwareMissionAlarm(rawTitle, rawMessage){
       const title = normalizeMissionAlarmTitle(rawTitle);
       const message = normalizeMissionAlarmMessage(rawMessage);
@@ -30665,10 +31044,11 @@ function bindPlatformLayoutEvents(scope){
         };
         localizedMessage = messages[message] || message;
       }
-      return {
+      const localized = {
         title:localizedTitle || title || "미션 알람",
         message:localizedMessage || "미션 알람"
       };
+      return isSingleStageMission() ? singleStageMissionAlarm(title, message, localized) : localized;
     }
 
     function handleMissionAlarmTelemetry(data, src, isReplaySample, stageIdOverride){
@@ -30698,7 +31078,7 @@ function bindPlatformLayoutEvents(scope){
           if(oldestKey) missionAlarmEventKeys.delete(oldestKey);
         }
         const localized = localizeFirmwareMissionAlarm(event.title, event.message);
-        const stagePrefix = eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
+        const stagePrefix = isSingleStageMission() ? "" : eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
         const title = (/[12]단/.test(localized.title) ? "" : stagePrefix) + localized.title;
         const message = localized.message;
         const rawTitle = normalizeMissionAlarmTitle(event.title);
@@ -31641,9 +32021,11 @@ function bindPlatformLayoutEvents(scope){
       }else if(sequenceStateCode===1 && isIgniterCheckEnabled() && icKnown && !icOn && !igniterAbortSent){
         igniterAbortSent = true;
         lastAbortReason = "igniter";
-        sendCommand({http:"/abort", ser:"ABORT"}, true);
-        addLogLine(t("igniterLostAbortLog"), "ABORT");
-        showToast(t("igniterLostAbortToast", {safety:safetyLineSuffix()}), "error");
+        sendAbortCommand().then((sent)=>{
+          if(!sent) return;
+          addLogLine(t("igniterLostAbortLog"), "ABORT");
+          showToast(t("igniterLostAbortToast", {safety:safetyLineSuffix()}), "error");
+        });
       }
     }
 
@@ -32239,7 +32621,7 @@ function bindPlatformLayoutEvents(scope){
         else if(sequenceStateCode===0) stateStatus = "ok";
       }
       if(isAraeaFlightSimulation() && !lockoutLatched && !ab){
-        stateLabel = sequenceStateCode===1 ? "COUNTDOWN" : simState.flightPhase.replace(/_/g," ");
+        stateLabel = getAraeaStepLabel(getAraeaSimulationStep(simState, Date.now()));
         stateStatus = sequenceStateCode===1 ? "warn" : "ok";
       }
       return {stateLabel, stateStatus, isNotArmed};
@@ -33084,7 +33466,7 @@ function bindPlatformLayoutEvents(scope){
       const avionics = remote || origin === "avionics";
       const requestedStage = normalizeStorageStageNode(opts && opts.stageNode);
       const stageNode = remote ? (requestedStage || 1) : 0;
-      const stageLabel = stageNode ? (" STAGE " + stageNode) : "";
+      const stageLabel = stageNode ? (" " + missionStageName(stageNode)) : "";
       return {
         remote,
         stageNode,
@@ -33325,7 +33707,7 @@ function bindPlatformLayoutEvents(scope){
       const status = getFlightLoggingGuardStatus();
       const ids = status.missing.concat(status.unknown);
       const stageText = ids.length
-        ? ids.map((id)=>id + "단부").join(", ")
+        ? ids.map((id)=>missionStageNameKo(id, "단부")).join(", ")
         : "에비오닉스";
       const unknownOnly = status.missing.length === 0 && status.unknown.length > 0;
       if(el.flightLoggingGuardText){
@@ -33470,7 +33852,7 @@ function bindPlatformLayoutEvents(scope){
           flightDataLoggingByStage[stageId] !== next
         );
         const stageText = unresolved.length
-          ? unresolved.map((stageId)=>stageId + "단").join(", ") + "의 비행 기록 상태를 확인하지 못했습니다"
+          ? unresolved.map((stageId)=>missionStageNameKo(stageId)).join(", ") + "의 비행 기록 상태를 확인하지 못했습니다"
           : "비행 기록 상태를 확인하지 못했습니다";
         showToast(
           commandAccepted
@@ -33508,7 +33890,7 @@ function bindPlatformLayoutEvents(scope){
           label:groundMode ? "에비오닉스 저장공간 확인 필요" : ""
         };
       }
-      if(pct >= 70) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
+      if(pct >= 80) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
       if(pct >= 50) return {level:"orange", pct, blocked:false, label:"저장공간 경고"};
       if(pct >= 30) return {level:"green", pct, blocked:false, label:"저장공간 확인"};
       return {level:"ok", pct, blocked:false, label:""};
@@ -34287,7 +34669,7 @@ function bindPlatformLayoutEvents(scope){
       const stageNode = normalizeStorageStageNode(item.storageStage || item.stage_node);
       return {
         title:String(item.name || "BOARD BIN"),
-        note:(stageNode ? ("STAGE " + stageNode + " · ") : "") +
+        note:(stageNode ? (missionStageName(stageNode) + " · ") : "") +
           "AVIONICS BIN · 레코드 " +
           Math.max(0, Number(item.records || 0)).toLocaleString("ko-KR") +
           "개 · " + formatBytesCompact(item.bytes || 0)
@@ -34651,7 +35033,7 @@ function bindPlatformLayoutEvents(scope){
           ? "저장공간"
           : (expandedGroup === "app"
               ? "APP 비행 데이터"
-              : ("STAGE " + String(expandedStageMatch ? expandedStageMatch[1] : selectedStage || 1) + " 비행 데이터"));
+              : (missionStageName(expandedStageMatch ? expandedStageMatch[1] : selectedStage || 1) + " 비행 데이터"));
       }
       if(back) back.hidden = !detailsOpen;
       if(!detailsOpen) body.scrollTop = 0;
@@ -34666,10 +35048,10 @@ function bindPlatformLayoutEvents(scope){
         const stageError = stageNode &&
           overlay._remoteStageError &&
           overlay._remoteStageError[stageNode];
-        if(stageError) return stageNode + '단 저장 기록을 다시 동기화하는 중입니다…';
+        if(stageError) return missionStageNameKo(stageNode) + ' 저장 기록을 다시 동기화하는 중입니다…';
         if(overlay._boardError) return '에비오닉스 보드 저장공간은 연결 후 확인할 수 있습니다.';
         return stageNode
-          ? stageNode + '단 저장공간에 저장된 기록이 없습니다.'
+          ? missionStageNameKo(stageNode) + ' 저장공간에 저장된 기록이 없습니다.'
           : '에비오닉스 저장공간에 저장된 기록이 없습니다.';
       };
       const renderBoardRows = (items, stageNode)=>{
@@ -34684,7 +35066,7 @@ function bindPlatformLayoutEvents(scope){
           const records = Math.max(0, Number(item.records || 0));
           const bytes = formatBytesCompact(item.bytes || 0);
           const itemStage = normalizeStorageStageNode(item.storageStage || item.stage_node);
-          const stageText = itemStage ? ("STAGE " + itemStage + " · ") : "";
+          const stageText = itemStage ? (missionStageName(itemStage) + " · ") : "";
           const currentText = Number(item.current || 0) ? " · 현재 기록 중" : "";
           return '<button class="agent-help-issue data-list-item" type="button" data-data-key="' + escapeHtmlText(item.dataKey) + '">' +
             '<span class="agent-help-dot" aria-hidden="true"></span><span>' +
@@ -37463,6 +37845,7 @@ function bindPlatformLayoutEvents(scope){
       const valueEl = field("actionValue");
       const valueModeEl = field("actionValueMode");
       const operatorEl = field("actionExprOp");
+      const previousType = row.getAttribute("data-action-type");
       row.setAttribute("data-action-type", type);
       setMissionFieldText(field("actionPhrase"), info.phrase);
       setMissionFieldText(unitEl, info.unit);
@@ -37494,7 +37877,8 @@ function bindPlatformLayoutEvents(scope){
       updateMissionOperandUi(row, "Rhs", showExpr);
 
       if(channelEl && !isWait){
-        const max = isVar ? 8 : (type === "pyro" ? PYRO_CHANNELS.length : SERVO_CHANNELS.length);
+        const storedPyroChannel = previousType && previousType !== "pyro" ? 1 : channelEl.value;
+        const max = isVar ? 8 : (type === "pyro" ? listedPyroChannelCount(storedPyroChannel) : SERVO_CHANNELS.length);
         fillMissionNumberOptions(channelEl, max, type === "servo" ? "PWM" : "");
       }
       if(valueEl && !isWait){
@@ -39382,14 +39766,14 @@ function bindPlatformLayoutEvents(scope){
     function updateFindingBuzzerUi(){
       const stage = findingBuzzerTargetNode();
       const active = !!findingBuzzerActiveByStage[stage];
-      if(el.findingBuzzerTarget) el.findingBuzzerTarget.textContent = "STAGE " + stage + " locator";
+      if(el.findingBuzzerTarget) el.findingBuzzerTarget.textContent = missionStageName(stage) + " locator";
       if(el.findingBuzzerBtn){
         el.findingBuzzerBtn.classList.toggle("is-active", active);
         el.findingBuzzerBtn.disabled = findingBuzzerCommandBusy;
         el.findingBuzzerBtn.setAttribute("aria-pressed", active ? "true" : "false");
         el.findingBuzzerBtn.setAttribute(
           "aria-label",
-          "STAGE " + stage + " 파인딩 버저 " + (active ? "끄기" : "켜기")
+          missionStageName(stage) + " 파인딩 버저 " + (active ? "끄기" : "켜기")
         );
       }
       if(el.mobileFindingBuzzerBtn){
@@ -39422,7 +39806,7 @@ function bindPlatformLayoutEvents(scope){
       if(result && result.ok){
         findingBuzzerActiveByStage[stage] = nextActive;
         showToast(
-          stage + "단 위치 찾기 버저를 " + (nextActive ? "켰습니다" : "껐습니다"),
+          missionStageNameKo(stage) + " 위치 찾기 버저를 " + (nextActive ? "켰습니다" : "껐습니다"),
           nextActive ? "info" : "success"
         );
       }else{
@@ -40797,6 +41181,11 @@ function bindPlatformLayoutEvents(scope){
         return shifted;
       };
       let primaryDeploymentLogged = false;
+      const singleStage = isSingleStageMission();
+      const primaryName = singleStage ? DROGUE_EJECTION_LABEL : "단분리";
+      const secondaryName = singleStage ? MAIN_EJECTION_LABEL : "사출";
+      const servo = singleStage ? "" : "서보 ";
+      const servoAngle = singleStage ? "" : " 85°";
       const append = (row, tag, message, uniqueKey)=>{
         const time = row && row.time ? row.time : "";
         const key = uniqueKey || (time + "|" + tag + "|" + message);
@@ -40863,12 +41252,12 @@ function bindPlatformLayoutEvents(scope){
           const primaryEventRow = inferredFromSecondary ? shiftEventRow(row, -1000) : row;
           append(
             primaryEventRow,
-            "STAGE_SEPARATION",
+            singleStage ? "DROGUE_EJECTION" : "STAGE_SEPARATION",
             primaryFailed
-              ? "단분리 명령 실패 (서보 CH1)"
+              ? primaryName + " 명령 실패 (" + servo + "CH1)"
               : (inferredFromSecondary
-                ? "단분리 실행 (서보 CH1 85° · CH2 시점에서 1초 역산)"
-                : "단분리 실행 (서보 CH1 85°)"),
+                ? primaryName + " 실행 (" + servo + "CH1" + servoAngle + " · CH2 시점에서 1초 역산)"
+                : primaryName + " 실행 (" + servo + "CH1" + servoAngle + ")"),
             "stage-separation-ch1"
           );
           primaryDeploymentLogged = true;
@@ -40877,8 +41266,10 @@ function bindPlatformLayoutEvents(scope){
           const secondaryFailed = (deploymentFlags & (1 << 6)) !== 0;
           append(
             row,
-            "SECONDARY_DEPLOYMENT",
-            secondaryFailed ? "사출 명령 실패 (서보 CH2)" : "사출 실행 (서보 CH2 85°)",
+            singleStage ? "MAIN_EJECTION" : "SECONDARY_DEPLOYMENT",
+            secondaryFailed
+              ? secondaryName + " 명령 실패 (" + servo + "CH2)"
+              : secondaryName + " 실행 (" + servo + "CH2" + servoAngle + ")",
             "secondary-deployment-ch2"
           );
         }
@@ -41282,12 +41673,13 @@ function bindPlatformLayoutEvents(scope){
         "ESTIMATED_SPEED_MPS", "SPEED_SOURCE",
         "GPS_RANGE_ENVELOPE_M", "MODEL_RANGE_LIMIT_M", "EVENT"
       ]];
+      const singleStage = isSingleStageMission();
       points.forEach((point)=>{
         const pointIndex = point.pointIndex;
         const estimatedSpeedMps = Number(rawTrajectorySpeedMps[pointIndex]);
         const eventLabels = [];
-        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push("STAGE_SEPARATION_CH1");
-        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push("EJECTION_CH2");
+        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push(singleStage ? "DROGUE_EJECTION_CH1" : "STAGE_SEPARATION_CH1");
+        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push(singleStage ? "MAIN_EJECTION_CH2" : "EJECTION_CH2");
         dataRows.push([
           Number((point.elapsedSec - trajectoryStartElapsedSec).toFixed(3)),
           Number(point.eastM.toFixed(3)),
@@ -42263,7 +42655,7 @@ function bindPlatformLayoutEvents(scope){
         drawMarker(
           ejectionEvent.point,
           "#7c3aed",
-          "EJECTION  T+" + ejectionTPlusSec.toFixed(3) + " s · " +
+          (isSingleStageMission() ? "MAIN EJECTION  T+" : "EJECTION  T+") + ejectionTPlusSec.toFixed(3) + " s · " +
             ejectionEvent.point.altitudeM.toFixed(1) + " m",
           projected.x > width * 0.72,
           28
@@ -43121,6 +43513,7 @@ function bindPlatformLayoutEvents(scope){
         }, charts.sheetCharts) : null;
         const infoMaxAltitude = altitudeRange.maximum() ?? 0;
         const infoMaxSpeed = speedRange.maximum() ?? 0;
+        const singleStage = isSingleStageMission();
         const infoRows = [
           {cells:["FLIGHT RECORD"], style:2},
           {cells:["운용 모드: AVIONICS"], style:3},
@@ -43148,8 +43541,8 @@ function bindPlatformLayoutEvents(scope){
           )], style:3},
           {cells:["궤적 기울기 판정: 발사 자세 대비 3° 초과부터 횡가속도 반영"], style:3},
           {cells:["궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증"], style:3},
-          {cells:["단분리 시점 (서보 CH1): " + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
-          {cells:["사출 시점 (서보 CH2): " + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
+          {cells:[(singleStage ? DROGUE_EJECTION_LABEL + " 시점 (CH1): " : "단분리 시점 (서보 CH1): ") + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
+          {cells:[(singleStage ? MAIN_EJECTION_LABEL + " 시점 (CH2): " : "사출 시점 (서보 CH2): ") + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
           {cells:["이벤트 원본: BIN/텔레메트리 저장 레코드"], style:3},
           {cells:["발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")], style:3}
         ];
@@ -43167,8 +43560,10 @@ function bindPlatformLayoutEvents(scope){
           const selectedDocxCharts = [charts.images[0], charts.images[2]]
             .filter((entry)=>entry && entry.pngBytes instanceof Uint8Array && entry.pngBytes.length > 0);
           const docxBytes = buildDocxBytes({
-            title:"ALTIS FLASH FLIGHT T" + testLabel + " FIRST STAGE REPORT",
-            subtitle:"모델 로켓 1단부 비행 데이터 보고서",
+            title:"ALTIS FLASH FLIGHT T" + testLabel + (singleStage ? " REPORT" : " FIRST STAGE REPORT"),
+            subtitle:singleStage ? "모델 로켓 비행 데이터 보고서" : "모델 로켓 1단부 비행 데이터 보고서",
+            separationName:singleStage ? DROGUE_EJECTION_LABEL : "",
+            ejectionName:singleStage ? MAIN_EJECTION_LABEL : "",
             dateText:reportDateText,
             sourceText:"Avionics Flash Memory Flight Record (bin / telemetry)",
             createdDate:reportReferenceDate,
@@ -43656,6 +44051,40 @@ function bindPlatformLayoutEvents(scope){
         httpResult
       };
     }
+    // Pyro outputs and their settings. Over USB the board refuses them on a line of its own, after the write has
+    // succeeded; `ok` without `refused` only says that the command was sent.
+    async function sendPyroCommand(path, logIt){
+      const answer = !simEnabled && serialEnabled && serialConnected
+        ? createSerialAckWaiter((evt)=>evt.kind === "err"
+          ? /PYRO/i.test(evt.message) : /PYRO_TEST|DAQ_SEQ_PYRO=/.test(evt.message), 1500)
+        : null;
+      const result = await sendCommand({http:path, ser:path}, logIt);
+      if(answer && !result.serialOk) cancelSerialAckWaiter(answer, "SERIAL_WRITE_FAIL");
+      const reply = answer ? await answer.promise : null;
+      if(reply && reply.kind === "err") return {ok:false, refused:true, reason:reply.message};
+      const http = result.httpResult;
+      return {ok:result.ok, refused:!result.ok && !!http && http.status >= 400, reason:(http && http.reason) || result.reason || ""};
+    }
+    // Sends a command that stops the sequence. When it reached neither USB nor HTTP the operator is told so,
+    // instead of reading that it was sent.
+    async function sendStopCommand(cmd){
+      const result = await sendCommand(cmd, true);
+      if(result && result.ok) return true;
+      addLogLine(t("stopCommandFailedLog", {cmd:cmd.http}), "ERR");
+      showToast(t("stopCommandFailedToast"), "error", {key:"stop-command-failed", duration:6000});
+      return false;
+    }
+    function sendAbortCommand(){
+      return sendStopCommand({http:"/abort", ser:"ABORT"});
+    }
+    async function requestSequenceAbort(){
+      if(await sendAbortCommand()) showToast(t("abortRequestedToast", {safety:safetyLineSuffix()}), "error");
+    }
+    async function requestSequenceEnd(){
+      if(!(await sendStopCommand({http:"/sequence_end", ser:"SEQUENCE_END"}))) return;
+      addLogLine(t("sequenceEndLog"), "SEQ");
+      showToast(t("sequenceEndToast"), "info");
+    }
     async function sendBoardToggleCommand(kind, enabled){
       const isSafety = kind === "safety";
       const param = isSafety ? "safe" : "arm_lock";
@@ -43725,11 +44154,11 @@ function bindPlatformLayoutEvents(scope){
 
     function showTerminalHelp(){
       addLogLine("Terminal commands:", "HELP");
-      addLogLine("  HTTP paths: /set?... /launcher?dir=up|down|stop /servo?ch=1~5&deg=0~180 /pyro_test?ch=1~2&ms=10~30000 /countdown_start /ignite /force_ignite /abort /sequence_end /precount?uw=0|1&cd=ms", "HELP");
+      addLogLine("  HTTP paths: /set?... /launcher?dir=up|down|stop /servo?ch=1~5&deg=0~180 /pyro_test?ch=1~3&ms=10~30000 /countdown_start /ignite /force_ignite /abort /sequence_end /precount?uw=0|1&cd=ms", "HELP");
       addLogLine("  SPI Flash: /storage/spi_flash/status /storage/spi_flash/init", "HELP");
       addLogLine("  Shortcuts: FORCE, COUNTDOWN, ABORT, IGNITE, SEQUENCE_END", "HELP");
       addLogLine("  Params: PRECOUNT <uw> <ms>, RS <0|1>, IGS <0|1>, SAFE <0|1>, ARMLOCK <0|1>", "HELP");
-      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-4> <0-360>, PYRO <1-4> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
+      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-4> <0-360>, PYRO <1-3> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
     }
 
     function buildTerminalCommand(rawInput){
@@ -43806,8 +44235,9 @@ function bindPlatformLayoutEvents(scope){
         http = "/servo?ch=" + ch + "&deg=" + deg;
         ser = "SERVO " + ch + " " + deg;
       }else if(head === "PYRO"){
-        const chRaw = (parts[1] != null) ? (Number(parts[1])|0) : 1;
-        const ch = normalizePyroChannel(chRaw, 1);
+        const ch = (parts[1] != null) ? Number(parts[1]) : 1;
+        // Never ignite another output than the typed one.
+        if(!PYRO_CHANNELS.includes(ch)) return {error:"PYRO channel must be 1-" + PYRO_CHANNELS.length + ": " + raw};
         const msRaw = (parts[2] != null) ? (Number(parts[2])|0) : 500;
         const ms = clampToRange(PYRO_TEST_MS_RANGE, msRaw);
         http = "/pyro_test?ch=" + ch + "&ms=" + ms;
@@ -44879,6 +45309,7 @@ function bindPlatformLayoutEvents(scope){
       el.flashLinkCommandStatus = document.getElementById("flashLinkCommandStatus");
       el.flashLinkReportBtn = document.getElementById("flashLinkReportBtn");
       el.flashLinkReportStatus = document.getElementById("flashLinkReportStatus");
+      el.flashLinkReportHint = document.getElementById("flashLinkReportHint");
       el.flashLinkReportOverlay = document.getElementById("flashLinkReportOverlay");
       el.flashLinkReportTitle = document.getElementById("flashLinkReportTitle");
       el.flashLinkReportStep = document.getElementById("flashLinkReportStep");
@@ -45269,6 +45700,10 @@ function bindPlatformLayoutEvents(scope){
           }
           const cmd = buildTerminalCommand(trimmed);
           if(!cmd) return;
+          if(cmd.error){
+            addLogLine(cmd.error, "ERR");
+            return;
+          }
           el.termInput.value = "";
           await sendCommand(cmd, true);
         });
@@ -45441,7 +45876,7 @@ function bindPlatformLayoutEvents(scope){
               resetSimState();
               resetGyroPathTracking();
             }else{
-              sendCommand({http:"/abort", ser:"ABORT"}, true);
+              sendAbortCommand();
             }
           }
         });
@@ -45658,16 +46093,13 @@ function bindPlatformLayoutEvents(scope){
             return;
           }
           if(isFirmwareTplusState(currentSt) || tplusUiActive){
-            sendCommand({http:"/sequence_end", ser:"SEQUENCE_END"}, true);
+            requestSequenceEnd();
             if(virtualMissionActive) stopVirtualMission("user");
-            addLogLine(t("sequenceEndLog"),"SEQ");
-            showToast(t("sequenceEndToast"), "info");
             hideConfirm();
             return;
           }
           lastAbortReason = "user";
-          sendCommand({http:"/abort", ser:"ABORT"}, true);
-          showToast(t("abortRequestedToast", {safety:safetyLineSuffix()}),"error");
+          requestSequenceAbort();
           hideConfirm();
         });
       }
@@ -47482,8 +47914,8 @@ function bindPlatformLayoutEvents(scope){
         el.pyroControlConfirmCancel
       );
       if(pyroInlineOpen){
-        el.pyroControlConfirmTitle.textContent = "STAGE " + targetStage + " · CH" + ch + " 동작 확인";
-        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\nSTAGE " + targetStage + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
+        el.pyroControlConfirmTitle.textContent = missionStageName(targetStage) + " · CH" + ch + " 동작 확인";
+        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\n" + missionStageName(targetStage) + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
         el.pyroControlDialog.classList.add("is-confirming");
         return new Promise((resolve)=>{
           let settled = false;
@@ -47537,7 +47969,7 @@ function bindPlatformLayoutEvents(scope){
         return Promise.resolve(false);
       }
       titleEl.textContent = "파이로 동작 확인";
-      descEl.textContent = "파이로 제어는 고위험 동작 입니다! STAGE " + targetStage + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
+      descEl.textContent = "파이로 제어는 고위험 동작 입니다! " + missionStageName(targetStage) + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
       hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
       setOverlayVisible(overlay, true);
       return new Promise((resolve)=>{
@@ -47561,6 +47993,14 @@ function bindPlatformLayoutEvents(scope){
       });
     }
 
+    function pyroFailureText(reply, ch){
+      if(!reply.refused) return "파이로 CH" + ch + " 명령을 보내지 못했습니다\n보드 연결을 확인하세요. 명령이 늦게 전달될 수 있으니 접근하지 마세요.";
+      const why = /SAFETY/i.test(reply.reason) ? "보드가 안전 모드입니다."
+        : /ARGUMENT/i.test(reply.reason) ? "보드에 올라간 프로그램이 이 채널을 지원하지 않습니다."
+        : "보드 응답: " + reply.reason;
+      return "보드가 파이로 CH" + ch + " 명령을 거부했습니다\n" + why;
+    }
+
     async function runHardwarePyroTest(channel, durationOverrideMs){
       const ch = normalizePyroChannel(channel, 1);
       let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
@@ -47580,9 +48020,11 @@ function bindPlatformLayoutEvents(scope){
       const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
       if(!ok) return;
       const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-      showToast("파이로 테스트 명령을 보냅니다\n" + targetStage + "단 CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
-      await sendCommand({http:path, ser:path}, true);
-      addLogLine("STAGE " + targetStage + " Hardware PYRO CH" + ch + " → ON " + durMs + "ms", "CMD");
+      showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+      const reply = await sendPyroCommand(path, true);
+      const sent = reply.ok && !reply.refused;
+      addLogLine(missionStageName(targetStage) + " Hardware PYRO CH" + ch + (sent ? " → ON " + durMs + "ms" : " FAILED :: " + reply.reason), sent ? "CMD" : "ERR");
+      if(!sent) showToast(pyroFailureText(reply, ch), "error", {key:"hardware-pyro-fire-ch" + ch, duration:6000});
     }
 
     function forceHardwarePyroRowLayout(){

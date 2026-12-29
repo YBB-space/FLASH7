@@ -1,12 +1,13 @@
 /* Recovery sequence of the single-stage ARAEA-I. First ejection: the nose section parts from the avionics
  * bay and the drogue opens. Second ejection: the booster parts from the lower end of that bay and the main
  * canopy leaves the new gap. The main is rigged to the top of the booster, not to the drogue: once it carries
- * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric.
+ * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric;
+ * length and canopies are those of the PDR: 3,416 mm (p.40), drogue 30 in (p.132), main 96 in (p.133).
  * It visualizes ejection signals (or simulator state). It is not evidence that a real canopy opened. */
 const GYRO_RECOVERY=Object.freeze({
-  lengthM:3.409, jointFromNoseM:1.684, mainJointFromNoseM:1.989, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
-  drogue:Object.freeze({radiusM:.5,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
-  main:Object.freeze({radiusM:1.8,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
+  lengthM:3.416, jointFromNoseM:1.687, mainJointFromNoseM:1.993, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
+  drogue:Object.freeze({radiusM:.381,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
+  main:Object.freeze({radiusM:1.219,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
   riserM:.42,
   // Side of the airframe where the nose hangs: across the default camera, so both halves stay visible.
   side:Object.freeze([.743,0,-.669]), across:Object.freeze([.669,0,.743]),

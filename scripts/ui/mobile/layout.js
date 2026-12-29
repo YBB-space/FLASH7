@@ -564,8 +564,7 @@
       }
       if(sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive || userWaitingLocal){
         lastAbortReason = "user";
-        sendCommand({http:"/abort", ser:"ABORT"}, true);
-        showToast(t("abortRequestedToast", {safety:safetyLineSuffix()}), "error");
+        requestSequenceAbort();
         hideConfirm();
         return;
       }

@@ -1,16 +1,17 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const context=vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/araea-flight-sim.js'),'utf8'),context);
+// Like the simulator, every step is given the time at its end.
 const simulate=dt=>vm.runInContext(`(()=>{
  const control=createAraeaFlightController();let h=0,v=0,peak=0,maximum=0,apogeeAt=0,previous=0;
- for(let t=0;t<80;t+=${dt}){
+ for(let t=${dt};t<80;t+=${dt}){
    const acceleration=stepAraeaFlightController(control,h,v,t,${dt},v<0);
-   if(t<ARAEA_FLIGHT_SIM.burnSec && control.deployment!==0)throw Error('deployment during boost');
+   if(t<ARAEA_FLIGHT_SIM.burnSec+1 && control.deployment!==0)throw Error('deployment during boost or COASTING');
    if(Math.abs(control.deployment-previous)>ARAEA_FLIGHT_SIM.deploymentRate*${dt}+1e-9)throw Error('servo rate limit');
-   if(Math.abs(control.servoAngleDeg-control.deployment*90)>1e-9)throw Error('common servo angle');
+   if(Math.abs(control.servoAngleDeg-control.deployment*64)>1e-9)throw Error('common servo angle');
    previous=control.deployment;maximum=Math.max(maximum,control.deployment);
    v+=acceleration*${dt};h+=v*${dt};peak=Math.max(peak,h);
-   if(v<=0&&t>6&&!apogeeAt)apogeeAt=t;
+   if(v<=0&&t>4.26&&!apogeeAt)apogeeAt=t;
    if(apogeeAt&&t>apogeeAt+1.2)return {peak,maximum,stowed:control.deployment===0,apogeeAt};
  }
  throw Error('missing apogee');
@@ -21,8 +22,37 @@ for(const dt of [.005,.02,.06]){
  assert.ok(flight.maximum>.25&&flight.maximum<.9,'brakes modulate rather than toggling fully open');
  assert.ok(flight.stowed,'brakes retract for recovery');
 }
-const noBrakePeak=vm.runInContext(`(()=>{let h=0,v=0;for(let t=0;t<80;t+=.02){const u=Math.min(1,t/6),motor=t<6?86*(.88+.12*Math.sin(Math.PI*u)):0;v+=(motor-9.80665-araeaDragAcceleration(h,v,0))*.02;h+=v*.02;if(t>6&&v<=0)return h;}return h;})()`,context);
-assert.ok(noBrakePeak>3400,'braking actually reduces an otherwise excessive apogee');
+// The ascent of PDR p.42 (brake shut) and the ratio of p.124 (brake fully open): 3,236 m x 2,662.49 / 3,322.62.
+const ascent=(open,dt)=>vm.runInContext(`(()=>{
+ const control=createAraeaFlightController();let h=0,v=0,maxV=0,maxA=0,rail=0,cutoff=0;
+ for(let t=${dt};t<80;t+=${dt}){
+   let a=stepAraeaFlightController(control,h,v,t,${dt},true);
+   if(${open}&&t-${dt}/2>ARAEA_FLIGHT_SIM.burnSec)a=-ARAEA_FLIGHT_SIM.gravity-araeaDragAcceleration(h,v,Math.min(1,(t-ARAEA_FLIGHT_SIM.burnSec)*ARAEA_FLIGHT_SIM.deploymentRate));
+   if(a>0)cutoff=t;
+   const from=[h,v];v+=a*${dt};h+=v*${dt};maxV=Math.max(maxV,v);maxA=Math.max(maxA,a);
+   if(!rail&&h>=4.43)rail=from[1]+(v-from[1])*(4.43-from[0])/(h-from[0]);
+   if(t>5&&v<=0)return {apogee:h,maxV,maxA,rail,cutoff};
+ }
+})()`,context);
+const close=(value,expected,tolerance,what)=>assert.ok(Math.abs(value-expected)<=tolerance,`${what}: ${value} instead of ${expected}`);
+for(const dt of [.007,.01,.02]){
+ const pdr=ascent(false,dt);
+ close(pdr.apogee,3236,5,'apogee with the brake shut');close(pdr.maxV,308,1,'top speed');close(pdr.maxA,98.4,.5,'top acceleration');
+ close(pdr.rail,28.49,.5,'speed after 4.43 m of rail');close(pdr.cutoff,4.26,.021,'burn time');
+ close(ascent(true,dt).apogee,2593,8,'apogee with the brake fully open');
+}
+// Flight states of PDR p.93, from the state of the simulator.
+const step=state=>{context.state=Object.assign({st:0,flightStartMs:null,landed:false,apogeeMs:null,drogueDeployed:false,mainDeployed:false,araeaFlight:{mode:'BOOST'}},state);return vm.runInContext('getAraeaSimulationStep(state,100000)',context);};
+const label=name=>{context.name=name;return vm.runInContext('getAraeaStepLabel(name)',context);};
+const airborne={st:2,flightStartMs:50000,araeaFlight:{mode:'APOGEE_CONTROL'}},falling={...airborne,apogeeMs:75000,araeaFlight:{mode:'RECOVERY'}};
+for(const [state,expected,text] of [
+ [{},'standby','PRE FLIGHT'],[{st:1},'count','COUNTDOWN'],[{st:2,flightStartMs:97000},'powered','POWERED FLIGHT'],
+ [{flightStartMs:95000,araeaFlight:{mode:'COASTING'}},'coasting','COASTING'],[airborne,'braking','BRAKING'],[falling,'apogee','APOGEE'],
+ [{...falling,drogueDeployed:true,drogueDeployedMs:98500},'drogue-ejection','DROGUE EJECTION'],[{...falling,drogueDeployed:true,drogueDeployedMs:98000},'drogue-descent','DROGUE DESCENT'],
+ [{...falling,drogueDeployed:true,drogueDeployedMs:76000,mainDeployed:true,mainDeployedMs:99000},'main-ejection','MAIN EJECTION'],
+ [{...falling,drogueDeployed:true,drogueDeployedMs:76000,mainDeployed:true,mainDeployedMs:90000},'main-descent','MAIN DESCENT'],
+ [{...falling,drogueDeployed:true,drogueDeployedMs:76000,mainDeployed:true,mainDeployedMs:90000,landed:true},'landed','LANDED']
+]){assert.equal(step(state),expected);assert.equal(label(expected),text);}
 // Exercise the actual legacy entry functions, so an old button cannot bypass
 // the selected one-stage simulation and start the two-stage mission UI.
 function sourceFunction(file,name){
@@ -74,5 +104,5 @@ const routes=[
  vm.runInContext(sourceFunction('flash7-shell.js','resetCameraStageSeparation')+';resetCameraStageSeparation(false)',reset);
  assert.deepEqual(reset.cancelled,[12,13,14]);
  for(const field of ['cameraStageSeparationManualAt','cameraStageSeparationCountdownUntil','cameraStageSeparationTriggerAt','cameraStageSeparationProgress'])assert.equal(reset[field],0,'old preview cannot survive reset: '+field);
- console.log('FLASH7 ARAEA flight: PASS (10,000 ft closed loop, servo limits, recovery, legacy launch routes, preview cancellation, stale stage-2 isolation, replay isolation)');
+ console.log('FLASH7 ARAEA flight: PASS (PDR ascent, 10,000 ft closed loop, servo limits, PDR flight states, recovery, legacy launch routes, preview cancellation, stale stage-2 isolation, replay isolation)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

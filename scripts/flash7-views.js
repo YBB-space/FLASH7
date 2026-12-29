@@ -181,9 +181,9 @@
     let flashLinkRoleUnlockLatched = false;
     let flashLinkRoleConfigLastConfirmedKey = "";
     let flashLinkStage2MismatchDetected = false;
-    const FLASH_LINK_REPORT_DURATION_MS = 60000;
+    // One-minute check of the two-stage missions; ARAEA-I runs LINK_TEST.
+    const FLASH_LINK_CHECK = Object.freeze({runs:1, runMs:60000, sampleMs:200});
     const FLASH_LINK_REPORT_COUNTDOWN_SEC = 3;
-    const FLASH_LINK_REPORT_SAMPLE_MS = 200;
     const DATA_TIMEOUT_ALARM_MS = 4500;
     let lastWsQueueDropCount = 0;
 
@@ -1725,7 +1725,8 @@
       const now = Date.now();
       const cutoff = now - FLASH_LINK_CHART_WINDOW_MS;
       const samples = flashLinkChartSamples.filter((sample)=>sample.time >= cutoff);
-      const definition = getFlashLinkChartDefinition(flashLinkChartMetric, samples);
+      const singleStage = isSingleStageMission();
+      const definition = getFlashLinkChartDefinition(flashLinkChartMetric, samples, singleStage);
       drawFlashLinkQualityChartTarget(
         el.flashLinkQualityChart,
         el.flashLinkChartValue,
@@ -1738,7 +1739,8 @@
           .filter((sample)=>sample.time >= cutoff);
         const stageDefinition = getFlashLinkChartDefinition(
           dashboardStageLinkChartMetrics[stageId],
-          stageSamples
+          stageSamples,
+          singleStage
         );
         drawFlashLinkQualityChartTarget(
           stageId === 1
@@ -1798,8 +1800,26 @@
       }
       scheduleFlashLinkChartRender();
     }
+    // A started capture keeps its plan when the mission changes.
+    function flashLinkReportPlan(){
+      if(flashLinkReportState.phase !== "idle") return flashLinkReportState.plan;
+      return isSingleStageMission() ? LINK_TEST : FLASH_LINK_CHECK;
+    }
     function getFlashLinkReportPlacementSteps(step){
       const currentStep = Number(step) === 2 ? 2 : 1;
+      if(flashLinkReportPlan().runs > 1){
+        const ko = currentLang === "ko";
+        return currentStep === 1
+          ? [ko ? "지상국은 PC/폰 옆에, 로켓 보드는 시험할 거리에 두세요. PDR의 시험 거리는 5km입니다."
+              : "Place Ground beside the PC/phone and the rocket board at the test distance. The PDR tests at 5 km."]
+          : (ko ? [
+              "지상국 안테나를 로켓 쪽으로 향하게 하고, 금속·배터리·손·노트북에서 30cm 이상 띄우세요.",
+              "10분씩 3회 측정합니다. 끝날 때까지 두 보드를 움직이거나 화면을 끄지 마세요."
+            ] : [
+              "Point the ground antenna at the rocket and keep it 30 cm from metal, batteries, hands, and laptops.",
+              "Three runs of 10 minutes follow. Do not move the boards or turn off the screen until they end."
+            ]);
+      }
       if(currentLang === "en"){
         return currentStep === 1
           ? ["Place Ground beside the PC/phone and Avionics 2-5 m ahead at the same height."]
@@ -1821,21 +1841,39 @@
         .map((text)=>'<div class="flash-link-report-step">' + escapeHtmlText(text) + '</div>')
         .join("");
     }
+    // "1/3" while the runs of the link test are counted down and measured, otherwise empty.
+    function flashLinkReportRunLabel(){
+      const {phase, plan, runs} = flashLinkReportState;
+      if(!plan || plan.runs < 2 || (phase !== "countdown" && phase !== "running")) return "";
+      return (runs.length + (phase === "countdown" ? 1 : 0)) + "/" + plan.runs;
+    }
+    function flashLinkReportRemain(){
+      const seconds = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
+      if(!flashLinkReportRunLabel()) return seconds + "s";
+      return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    }
     function flashLinkReportPhaseLabel(){
       const phase = flashLinkReportState.phase;
+      const run = flashLinkReportRunLabel();
+      const prefix = run ? run + " " : "";
       if(phase === "countdown"){
         const remain = Math.max(1, Math.ceil((flashLinkReportState.countdownEndsAtMs - Date.now()) / 1000));
-        return currentLang === "ko" ? ("START " + remain + "s") : ("START " + remain + "s");
+        return prefix + "START " + remain + "s";
       }
-      if(phase === "running"){
-        const remain = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
-        return currentLang === "ko" ? ("REC " + remain + "s") : ("REC " + remain + "s");
-      }
+      if(phase === "running") return prefix + "REC " + flashLinkReportRemain();
       if(phase === "exporting") return "XLSX";
       return flashLinkReportState.lastExportName ? "DONE" : "READY";
     }
     function updateFlashLinkReportUi(){
       const phase = flashLinkReportState.phase;
+      const run = flashLinkReportRunLabel();
+      if(el.flashLinkReportHint){
+        const hintKey = flashLinkReportPlan().runs > 1 ? "settingsFlashLinkTestHint" : "settingsFlashLinkReportHint";
+        if(el.flashLinkReportHint.getAttribute("data-i18n") !== hintKey){
+          el.flashLinkReportHint.setAttribute("data-i18n", hintKey);
+          el.flashLinkReportHint.textContent = t(hintKey);
+        }
+      }
       if(el.flashLinkReportStatus){
         el.flashLinkReportStatus.textContent = flashLinkReportPhaseLabel();
       }
@@ -1846,9 +1884,9 @@
         }else if(phase === "running"){
           const span = Math.max(1, flashLinkReportState.endsAtMs - flashLinkReportState.startedAtMs);
           const done = Math.max(0, Math.min(1, (Date.now() - flashLinkReportState.startedAtMs) / span));
-          el.flashLinkReportBtn.textContent = currentLang === "ko"
-            ? ("수집 중 " + Math.round(done * 100) + "%")
-            : ("Recording " + Math.round(done * 100) + "%");
+          el.flashLinkReportBtn.textContent = (currentLang === "ko"
+            ? (run ? run + "회 측정 중 " : "수집 중 ")
+            : (run ? "Run " + run + " " : "Recording ")) + Math.round(done * 100) + "%";
         }else if(phase === "exporting"){
           el.flashLinkReportBtn.textContent = currentLang === "ko" ? "XLSX 생성중" : "Building XLSX";
         }else{
@@ -1877,11 +1915,19 @@
             : "Summarizing collected data and generating Excel charts.";
         }else if(running){
           const remain = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
-          el.flashLinkReportText.textContent = currentLang === "ko"
+          el.flashLinkReportText.textContent = run
+            ? (currentLang === "ko"
+              ? run + "회차 측정 중입니다. 두 보드를 움직이거나 화면을 끄지 마세요. 이 창은 닫아도 측정이 계속됩니다."
+              : "Run " + run + " is being measured. Do not move the boards or turn off the screen. Closing this window does not stop it.")
+            : currentLang === "ko"
             ? ("남은 시간 " + remain + "초. 두 보드를 움직이지 말고 사이를 가리지 마세요.")
             : (remain + " seconds remaining. Do not move or block the boards.");
         }else if(countdown){
-          el.flashLinkReportText.textContent = currentLang === "ko"
+          el.flashLinkReportText.textContent = run
+            ? (currentLang === "ko"
+              ? "3초 후 " + run + "회차 10분 측정을 시작합니다. 지금부터 두 기기를 고정해 주세요."
+              : "Run " + run + " of 10 minutes starts after 3 seconds. Keep both devices still now.")
+            : currentLang === "ko"
             ? "3초 후 60초 측정을 시작합니다. 지금부터 두 기기를 고정해 주세요."
             : "The 60-second capture starts after 3 seconds. Keep both devices still now.";
         }else{
@@ -1920,8 +1966,7 @@
           const remain = Math.max(1, Math.ceil((flashLinkReportState.countdownEndsAtMs - Date.now()) / 1000));
           el.flashLinkReportProgress.textContent = String(remain);
         }else if(running){
-          const remain = Math.max(0, Math.ceil((flashLinkReportState.endsAtMs - Date.now()) / 1000));
-          el.flashLinkReportProgress.textContent = remain + "s";
+          el.flashLinkReportProgress.textContent = flashLinkReportRemain();
         }
       }
       if(el.flashLinkReportStart){
@@ -1957,9 +2002,11 @@
     function hideFlashLinkReportOverlay(){
       setOverlayVisible(el.flashLinkReportOverlay, false);
     }
-    function abortFlashLinkReport(){
+    function resetFlashLinkReport(){
       clearFlashLinkReportTimer();
       flashLinkReportState.phase = "idle";
+      flashLinkReportState.plan = null;
+      flashLinkReportState.runs = [];
       flashLinkReportState.startedAtMs = 0;
       flashLinkReportState.endsAtMs = 0;
       flashLinkReportState.countdownEndsAtMs = 0;
@@ -1967,12 +2014,29 @@
       flashLinkReportState.samples = [];
       updateFlashLinkReportUi();
       hideFlashLinkReportOverlay();
+    }
+    function abortFlashLinkReport(){
+      // Finished runs of the link test are saved: each of them took ten minutes.
+      const finished = flashLinkReportState.runs.filter((run)=>run.complete);
+      if(finished.length){
+        flashLinkReportState.runs = finished;
+        flashLinkReportState.samples = flashLinkReportState.samples.filter((sample)=>finished.some((run)=>run.number === sample.run));
+        saveFlashLinkReport();
+        return;
+      }
+      resetFlashLinkReport();
       showToast(currentLang === "ko" ? "통신 측정을 취소했습니다" : "Communication report capture canceled.", "notice", {key:"flash-link-report"});
+    }
+    function startFlashLinkReport(){
+      flashLinkReportState.plan = flashLinkReportPlan();
+      flashLinkReportState.runs = [];
+      flashLinkReportState.samples = [];
+      startFlashLinkReportCountdown();
+      showFlashLinkReportOverlay();
     }
     function startFlashLinkReportCountdown(){
       clearFlashLinkReportTimer();
       flashLinkReportState.phase = "countdown";
-      flashLinkReportState.samples = [];
       flashLinkReportState.lastSampleMs = 0;
       flashLinkReportState.countdownEndsAtMs = Date.now() + (FLASH_LINK_REPORT_COUNTDOWN_SEC * 1000);
       flashLinkReportState.timer = setInterval(()=>{
@@ -1982,7 +2046,6 @@
         }
         updateFlashLinkReportUi();
       }, 120);
-      showFlashLinkReportOverlay();
       updateFlashLinkReportUi();
     }
     function handleFlashLinkReportControl(controlId){
@@ -1996,11 +2059,14 @@
           updateFlashLinkReportUi();
           return true;
         }
-        startFlashLinkReportCountdown();
+        startFlashLinkReport();
         return true;
       }
       if(controlId === "flashLinkReportCancel" || controlId === "flashLinkReportClose"){
-        if(flashLinkReportState.phase === "countdown" || flashLinkReportState.phase === "running"){
+        if(controlId === "flashLinkReportClose" && flashLinkReportRunLabel()){
+          hideFlashLinkReportOverlay();
+          showToast(currentLang === "ko" ? "통신 시험은 계속됩니다\n설정의 통신 보고서에서 진행 상황을 보거나 취소할 수 있습니다." : "The link test continues\nSee its progress or cancel it in the settings, Communication report.", "info", {key:"flash-link-report"});
+        }else if(flashLinkReportState.phase === "countdown" || flashLinkReportState.phase === "running"){
           abortFlashLinkReport();
         }else{
           hideFlashLinkReportOverlay();
@@ -2012,10 +2078,11 @@
     function beginFlashLinkReportCapture(){
       clearFlashLinkReportTimer();
       const now = Date.now();
+      const {plan, runs} = flashLinkReportState;
+      if(plan.runs > 1) runs.push(createLinkTestRun(runs.length + 1, now));
       flashLinkReportState.phase = "running";
-      flashLinkReportState.samples = [];
       flashLinkReportState.startedAtMs = now;
-      flashLinkReportState.endsAtMs = now + FLASH_LINK_REPORT_DURATION_MS;
+      flashLinkReportState.endsAtMs = now + plan.runMs;
       flashLinkReportState.lastSampleMs = 0;
       flashLinkReportState.timer = setInterval(()=>{
         if(Date.now() >= flashLinkReportState.endsAtMs){
@@ -2024,42 +2091,68 @@
         }
         updateFlashLinkReportUi();
       }, 180);
-      addLogLine("ALTIS INTELLIGENT LINK1 communication report capture started.", "INFO");
-      showToast(currentLang === "ko" ? "60초 동안 통신 상태를 측정합니다\n두 기기를 움직이지 마세요." : "Measuring the link for 60 seconds\nKeep both devices still.", "info", {key:"flash-link-report"});
+      const run = flashLinkReportRunLabel();
+      addLogLine("ALTIS INTELLIGENT LINK1 communication report capture started." + (run ? " Run " + run : ""), "INFO");
+      if(run && runs.length === 1){
+        showToast(currentLang === "ko" ? "통신 시험 1회차를 시작합니다\n10분 동안 두 보드를 움직이지 마세요." : "Link test run 1 started\nKeep both boards still for 10 minutes.", "info", {key:"flash-link-report"});
+      }else if(!run){
+        showToast(currentLang === "ko" ? "60초 동안 통신 상태를 측정합니다\n두 기기를 움직이지 마세요." : "Measuring the link for 60 seconds\nKeep both devices still.", "info", {key:"flash-link-report"});
+      }
       updateFlashLinkReportUi();
     }
     function finishFlashLinkReportCapture(){
       if(flashLinkReportState.phase !== "running") return;
+      const {plan, runs} = flashLinkReportState;
+      const run = runs[runs.length - 1];
+      if(run){
+        finishLinkTestRun(run, flashLinkReportState.endsAtMs);
+        const outcome = describeLinkTestRun(run);
+        addLogLine("Link test run " + run.number + "/" + plan.runs + " :: " + outcome, "INFO");
+        if(runs.length < plan.runs){
+          showToast((currentLang === "ko" ? "통신 시험 " + run.number + "회차를 마쳤습니다\n" : "Link test run " + run.number + " finished\n") + outcome, "info", {key:"flash-link-report", duration:8000});
+          startFlashLinkReportCountdown();
+          return;
+        }
+      }
+      saveFlashLinkReport();
+    }
+    function saveFlashLinkReport(){
       clearFlashLinkReportTimer();
       flashLinkReportState.phase = "exporting";
       updateFlashLinkReportUi();
       setTimeout(()=>{
         try{
-          exportFlashLinkCommunicationReport(flashLinkReportState.samples.slice());
+          exportFlashLinkCommunicationReport(flashLinkReportState.samples.slice(), flashLinkReportState.runs);
         }catch(err){
           reportSilentException("flash-link-report-export", err);
           showToast(currentLang === "ko" ? "통신 보고서를 만들지 못했습니다\n다시 측정하세요." : "Could not create the link report\nMeasure again.", "error", {key:"flash-link-report"});
         }finally{
-          flashLinkReportState.phase = "idle";
-          flashLinkReportState.startedAtMs = 0;
-          flashLinkReportState.endsAtMs = 0;
-          flashLinkReportState.countdownEndsAtMs = 0;
-          flashLinkReportState.lastSampleMs = 0;
-          flashLinkReportState.samples = [];
-          updateFlashLinkReportUi();
-          hideFlashLinkReportOverlay();
+          resetFlashLinkReport();
         }
       }, 80);
     }
-    function recordFlashLinkReportSample(sample){
-      if(flashLinkReportState.phase !== "running") return;
+    function recordFlashLinkReportSample(sample, src){
+      if(flashLinkReportState.phase === "idle") return;
       const now = Date.now();
+      // The timers of a background tab come late; the data still starts and ends a run in time.
+      if(flashLinkReportState.phase === "countdown" && now >= flashLinkReportState.countdownEndsAtMs) beginFlashLinkReportCapture();
+      else if(flashLinkReportState.phase === "running" && now >= flashLinkReportState.endsAtMs) finishFlashLinkReportCapture();
+      if(flashLinkReportState.phase !== "running") return;
+      const run = flashLinkReportState.runs[flashLinkReportState.runs.length - 1];
+      if(run){
+        recordLinkTestFrame(run, {
+          ground:sample.role === "ground",
+          counters:readLinkTestCounters(src),
+          peerAgeMs:Number(src.fl_peer_age_ms ?? NaN),
+          rssiDbm:sample.rssiDbm
+        }, now);
+      }
       if(flashLinkReportState.lastSampleMs > 0 &&
-         (now - flashLinkReportState.lastSampleMs) < FLASH_LINK_REPORT_SAMPLE_MS){
+         (now - flashLinkReportState.lastSampleMs) < flashLinkReportState.plan.sampleMs){
         return;
       }
       flashLinkReportState.lastSampleMs = now;
-      flashLinkReportState.samples.push(Object.assign({time:now}, sample || {}));
+      flashLinkReportState.samples.push(Object.assign({time:now}, run ? {run:run.number} : {}, sample));
     }
     function flashLinkReportNumbers(samples, key){
       const out = [];
@@ -2096,10 +2189,10 @@
         p95:percentile(0.95)
       };
     }
-    function calcFlashLinkReportStats(samples){
+    function calcFlashLinkReportStats(samples, plan){
       const list = Array.isArray(samples) ? samples : [];
       const modeSample = list.find((sample)=>sample && sample.stage2Mode != null);
-      const targetHz = modeSample
+      const targetHz = plan.targetHz ? plan.targetHz : modeSample
         ? (modeSample.stage2Mode ? 50 : 100)
         : targetStreamHz();
       const sampleCount = list.length;
@@ -2119,7 +2212,7 @@
         if(sample.remoteValid) remoteValidCount += 1;
         if(isFinite(Number(sample.rxHz)) && Number(sample.rxHz) >= targetHz * 0.9) stableHzCount += 1;
         const dt = Math.max(0, Math.min(1000,
-          i + 1 < list.length ? (Number(list[i + 1].time) - Number(sample.time)) : FLASH_LINK_REPORT_SAMPLE_MS
+          i + 1 < list.length ? (Number(list[i + 1].time) - Number(sample.time)) : plan.sampleMs
         ));
         if(!operational) offlineMs += dt;
         if(!operational && !wasOffline) dropoutCount += 1;
@@ -2169,9 +2262,12 @@
       if(value == null || !isFinite(Number(value))) return "-";
       return Number(value).toFixed(digits == null ? 2 : digits) + (suffix || "");
     }
-    function exportFlashLinkCommunicationReport(samples){
+    function exportFlashLinkCommunicationReport(samples, runs){
       const list = Array.isArray(samples) ? samples : [];
-      const stats = calcFlashLinkReportStats(list);
+      const plan = flashLinkReportPlan();
+      const linkTest = plan.runs > 1;
+      const stats = calcFlashLinkReportStats(list, plan);
+      if(linkTest) Object.assign(stats, evaluateLinkTest(runs));
       const now = new Date();
       const pad = (n)=>String(n).padStart(2, "0");
       const stamp = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "_" +
@@ -2186,7 +2282,7 @@
         {cells:["Board role", roleLabel], style:3},
         {cells:["Peer", peer || "--"], style:3},
         {cells:["Target rate", stats.targetHz + " Hz"], style:3},
-        {cells:["Capture duration target", (FLASH_LINK_REPORT_DURATION_MS / 1000) + " s"], style:3},
+        {cells:["Capture duration target", (linkTest ? plan.runs + " x " : "") + (plan.runMs / 1000) + " s"], style:3},
         {cells:["Captured samples", stats.sampleCount], style:3},
         {cells:["Verdict", stats.grade + " - " + stats.verdict], style:3},
         {cells:["Note", "RSSI is dBm. dBi is antenna gain, not received signal strength."], style:3}
@@ -2213,9 +2309,7 @@
       const procedureRows = [
         {cells:["TEST PLACEMENT GUIDE"], style:2},
         ["Step", "Instruction"],
-        [1, getFlashLinkReportPlacementSteps()[0]],
-        [2, getFlashLinkReportPlacementSteps()[1]],
-        [3, getFlashLinkReportPlacementSteps()[2]],
+        ...getFlashLinkReportPlacementSteps(1).concat(getFlashLinkReportPlacementSteps(2)).map((text, index)=>[index + 1, text]),
         [4, "Recommended baseline: first test at 2-5 m line of sight, then repeat at increasing range with the same antenna orientation."],
         [5, "Do not run long high-power tests with antennas disconnected."]
       ];
@@ -2226,7 +2320,7 @@
       const sampleRows = [[
         "time_s", "time_iso", "status", "role", "origin", "peer",
         "rx_hz", "packet_loss_pct", "rssi_dbm", "rssi_age_ms",
-        "linked", "remote_valid", "app_rx_hz", "transport_online"
+        "linked", "remote_valid", "app_rx_hz", "transport_online", ...(linkTest ? ["run"] : [])
       ]];
       const baseMs = list.length ? Number(list[0].time) : Date.now();
       for(const sample of list){
@@ -2245,11 +2339,12 @@
           sample.linked ? 1 : 0,
           sample.remoteValid ? 1 : 0,
           reportRound(sample.appRxHz, 2),
-          sample.transportOnline ? 1 : 0
+          sample.transportOnline ? 1 : 0,
+          ...(linkTest ? [sample.run] : [])
         ]);
       }
       const chartRows = sampleRows.length;
-      const hzMax = Math.max(60, Math.ceil(((stats.hz.max == null ? 0 : stats.hz.max) + 5) / 10) * 10);
+      const hzMax = Math.max(linkTest ? 20 : 60, Math.ceil(((stats.hz.max == null ? 0 : stats.hz.max) + 5) / 10) * 10);
       const lossMax = Math.max(5, Math.ceil(((stats.loss.max == null ? 0 : stats.loss.max) + 1) / 5) * 5);
       const xTickSkip = list.length > 12 ? Math.max(1, Math.round(list.length / 12)) : 1;
       const chartConfig = chartRows >= 3 ? {
@@ -2264,9 +2359,9 @@
         chart1:{
           title:"RSSI (dBm)",
           axisYTitle:"dBm",
-          majorUnit:10,
-          yMin:-110,
-          yMax:-20,
+          majorUnit:linkTest ? 20 : 10,
+          yMin:linkTest ? -130 : -110,
+          yMax:linkTest ? -10 : -20,
           series:[{col:"I", nameCell:"SAMPLES!$I$1", color:"22C55E"}]
         },
         chart2:{
@@ -2289,6 +2384,7 @@
       const xlsxBytes = buildXlsxBytes([
         {name:"INFO", rows:infoRows},
         {name:"SUMMARY", rows:summaryRows},
+        ...(linkTest ? [{name:"PDR TEST", rows:buildLinkTestRows(runs)}] : []),
         {name:"SAMPLES", rows:sampleRows},
         {name:"PROCEDURE", rows:procedureRows},
         {name:"EVENT", rows:eventRows}
@@ -2299,7 +2395,7 @@
       );
       flashLinkReportState.lastExportName = filename;
       addLogLine("ALTIS INTELLIGENT LINK1 communication report XLSX export: " + filename, "INFO");
-      showToast(currentLang === "ko" ? "통신 보고서를 엑셀 파일로 저장했습니다" : "Communication report exported as XLSX.", "success", {key:"flash-link-report"});
+      showToast((currentLang === "ko" ? "통신 보고서를 엑셀 파일로 저장했습니다" : "Communication report exported as XLSX.") + (linkTest ? "\n" + stats.verdict : ""), "success", {key:"flash-link-report"});
     }
     function setDashboardCommunicationNodeState(name, state, statusText, current){
       if(!el.dashboardCommunicationCard) return;
@@ -2430,6 +2526,7 @@
     }
     function syncDashboardCommunicationUi(){
       if(!el.dashboardCommunicationCard) return;
+      syncMissionStageLabels();
       const flashLinkEnabled = getSettingsOperationModeValue() === "flash_link";
       const transportOnline = !!(connOk || wsConnected || serialConnected);
       const mobileClient = !!(
@@ -2502,7 +2599,7 @@
           ? (reverseRelayRoute
             ? "2단 역중계 자동 우회 경로"
             : (directRoute ? "2단 직통 백업 경로" : "1단 중계 우선 경로"))
-          : "1단 전용 · 100 Hz";
+          : (isSingleStageMission() ? "로켓 직접 연결" : "1단 전용 · 100 Hz");
       }
       if(el.dashboardCommunicationPeer){
         el.dashboardCommunicationPeer.textContent = "PEER  " + (flashLinkUiPeer || "--");
@@ -2611,7 +2708,8 @@
         const stage2 = el.flashLinkStageStatus.querySelector('[data-stage-link="2"]');
         if(stage1){
           stage1.classList.toggle("is-linked", stage1Linked);
-          stage1.textContent = (currentLang === "ko" ? "1단 " : "S1 ") + (stage1Linked ? "LINK" : "--");
+          stage1.textContent = (isSingleStageMission() ? "ROCKET " : currentLang === "ko" ? "1단 " : "S1 ") +
+            (stage1Linked ? "LINK" : "--");
         }
         if(stage2){
           stage2.classList.toggle("is-linked", stage2ModeEnabled && stage2Linked);
@@ -2671,7 +2769,7 @@
         origin:normalizeDataOrigin(src),
         appRxHz:isFinite(Number(rxHzWindow)) ? Math.max(0, Number(rxHzWindow)) : null,
         transportOnline:!!(connOk || linked)
-      });
+      }, src);
     }
 
     function readFlashLinkStatusFields(src){
@@ -2758,9 +2856,13 @@
       if(typeof updateFindingBuzzerUi === "function") updateFindingBuzzerUi();
     }
 
-    function syncDaqSequencePyroChannelToBoard(logIt){
+    // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
+    async function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
-      sendCommand({http:"/set?daq_seq_pyro=" + channel, ser:"/set?daq_seq_pyro=" + channel}, !!logIt);
+      const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
+      if(!reply.refused) return;
+      addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
+      showToast("보드가 점화 채널 CH" + channel + "을 받아들이지 않았습니다\nDAQ 시퀀스는 보드에 저장돼 있던 채널로 점화합니다. 설정에 표시된 채널을 확인하세요.", "error", {key:"daq-sequence-pyro-channel", duration:6000});
     }
     function getStatusMapMarkerMeta(){
       const mode = getStatusMapPopupMode();
@@ -3426,10 +3528,10 @@
         el.quickRelay2Label.innerHTML = `<span class="label-icon"></span>GYRO X`;
       }
       if(el.quickHxHzLabel){
-        el.quickHxHzLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "SD CARD" : "LOADCELL"}`;
+        el.quickHxHzLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "FLASH MEMORY" : "LOADCELL"}`;
       }
       if(el.quickNullLabel){
-        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "SD CARD"}`;
+        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "FLASH MEMORY"}`;
       }
       if(el.quickNull2Label){
         el.quickNull2Label.innerHTML = `<span class="label-icon"></span>NULL`;
@@ -5662,7 +5764,7 @@
     function showMissionArmRiskWarning(stageIds, reason){
       hideMobileControlsPanel();
       const stages = Array.from(new Set((stageIds || []).filter(id=>id === 1 || id === 2)));
-      const stagePrefix = stages.length ? stages.map(id=>id + "단부").join(" · ") : "에비오닉스";
+      const stagePrefix = stages.length && !isSingleStageMission() ? stages.map(id=>id + "단부").join(" · ") : "에비오닉스";
       const mode = reason || "released";
       let title = "ARM 해제 상태 감지";
       let body = "미션 대기를 중단하고 실행 권한을 회수했습니다. 안전 모드와 ARM 잠금이 적용되었습니다.";
@@ -5680,7 +5782,7 @@
         note = "비행 종료 전에는 발사체에 접근하지 말고 원격 텔레메트리 상태를 계속 확인하세요.";
       }else if(mode === "launch"){
         title = "발사 감지 비정상";
-        body = "점화 출력이 끝난 뒤에도 1단 ARM 해제가 확인되지 않았습니다. 발사 여부가 불명확합니다.";
+        body = missionStageText("점화 출력이 끝난 뒤에도 1단 ARM 해제가 확인되지 않았습니다. 발사 여부가 불명확합니다.");
         stageText = "발사체에 접근하지 말고 충분한 안전 대기 시간을 확보하세요.";
         note = "원격 상태와 점화 계통을 먼저 확인한 뒤 현장 안전 절차에 따라 접근하세요.";
       }else if(mode === "thrust-validation"){
@@ -5731,7 +5833,7 @@
         el.missionStandbyBtn.disabled = waiting || blocked;
         el.missionStandbyBtn.classList.toggle("is-running", waiting);
         el.missionStandbyBtn.setAttribute("aria-label", waiting
-          ? "1단 발사 감지 대기 중"
+          ? missionStageText("1단 발사 감지 대기 중")
           : "유선 점화 발사 감지 대기 시작");
       }
       if(el.missionStandbyBtnLabel){
@@ -5753,18 +5855,20 @@
     }
 
     function updateMissionStandbyReviewValues(){
+      const single = isSingleStageMission();
+      syncMissionStageLabels();
       const sec = value=>(Math.max(0, Number(value) || 0) / 1000).toFixed(1) + " s";
       const forceS1Ms = Math.max(0, Number(uiSettings.missionStage1SeparationBackupMs) || 0);
       const forceS2Ms = forceS1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0);
       if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (forceS1Ms / 1000).toFixed(1);
       if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (forceS2Ms / 1000).toFixed(1);
-      if(el.missionForceS1Action) el.missionForceS1Action.textContent = "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
-      if(el.missionForceS2Action) el.missionForceS2Action.textContent = "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "° · 파인딩 버저";
+      if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH1" : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
+      if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH2" : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
       if(el.missionReviewS1Separation){
-        el.missionReviewS1Separation.textContent = "T+" + sec(uiSettings.missionStage1SeparationBackupMs) + " · " + uiSettings.missionStage1SeparationAngleDeg + "°";
+        el.missionReviewS1Separation.textContent = "T+" + sec(uiSettings.missionStage1SeparationBackupMs) + (single ? " 백업" : " · " + uiSettings.missionStage1SeparationAngleDeg + "°");
       }
       if(el.missionReviewS1Ejection){
-        el.missionReviewS1Ejection.textContent = "2단 ARM +" + sec(uiSettings.missionStage1EjectionDelayMs) + " · " + uiSettings.missionStage1EjectionAngleDeg + "°";
+        el.missionReviewS1Ejection.textContent = (single ? "Drogue +" : "2단 ARM +") + sec(uiSettings.missionStage1EjectionDelayMs) + (single ? "" : " · " + uiSettings.missionStage1EjectionAngleDeg + "°");
       }
       if(el.missionReviewLinkFallback){
         el.missionReviewLinkFallback.textContent = "단분리 +" + sec(uiSettings.missionStage1EjectionDelayMs);
@@ -5830,8 +5934,8 @@
       missionStandbyUiActive = true;
       updateMissionStandbyButtonUi();
       setButtonsFromState(currentSt, lockoutLatched, true);
-      addLogLine("미션 대기 · 1단 ARM 해제 시 즉시 T+ 및 미션 제어권 획득", "MISSION");
-      showToast("미션 대기를 시작했습니다\n1단 ARM이 풀리면 이륙으로 판단합니다. 접근하지 마세요.", "success", {
+      addLogLine(missionStageText("미션 대기 · 1단 ARM 해제 시 즉시 T+ 및 미션 제어권 획득"), "MISSION");
+      showToast(missionStageText("미션 대기를 시작했습니다\n1단 ARM이 풀리면 이륙으로 판단합니다. 접근하지 마세요."), "success", {
         key:"mission-standby-active",
         duration:4200
       });
@@ -5887,23 +5991,28 @@
       void (Math.min(1, elapsedMs / VIRTUAL_MISSION_CH2_MS));
       syncMobileSequenceTime();
 
+      const single = isSingleStageMission();
       let statusText = "시간 기반 강제 미션 실행 중";
       let statusPillText = "FORCED";
       if(elapsedMs >= VIRTUAL_MISSION_CH2_MS){
-        statusText = "강제 CH2 · 회수 시퀀스";
+        statusText = single ? "강제 CH2 · " + MAIN_EJECTION_LABEL : "강제 CH2 · 회수 시퀀스";
         statusPillText = "CH2";
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
           addLogLine("강제 미션 CH2 시점 도달 · T+3.000 s", "MISSION");
-          showToast("이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
+          showToast(single
+            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH2) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
       }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
-        statusText = "강제 CH1 · 단분리 시퀀스";
+        statusText = single ? "강제 CH1 · " + DROGUE_EJECTION_LABEL : "강제 CH1 · 단분리 시퀀스";
         statusPillText = "CH1";
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
           addLogLine("강제 미션 CH1 시점 도달 · T+2.000 s", "MISSION");
-          showToast("이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
+          showToast(single
+            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH1) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
 
@@ -5973,7 +6082,7 @@
         addLogLine("실제 보드 시퀀스 감지 · 가상 미션 자동 종료", "VIRTUAL");
         showToast("가상 미션을 멈췄습니다\n보드에서 실제 시퀀스가 시작됐습니다. 접근하지 마세요.", "notice", {key:"virtual-mission-board"});
       }else{
-        addLogLine("강제 미션 사용자 중단 · 대기 중인 서보 동작 취소", "MISSION");
+        addLogLine("강제 미션 사용자 중단 · 대기 중인 " + (isSingleStageMission() ? "사출" : "서보") + " 동작 취소", "MISSION");
         showToast("강제 미션을 멈췄습니다", "notice", {key:"virtual-mission-stop"});
       }
     }
@@ -6038,8 +6147,9 @@
       virtualMissionStartMs = Date.now();
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
-      addLogLine("펌웨어 시간 기반 강제 미션 요청 · 파이로 출력 없음", "MISSION");
-      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 서보가 움직입니다. 접근하지 마세요.", "warn", {key:"forced-mission-start"});
+      const single = isSingleStageMission();
+      addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "사출 CH1·CH2 작동" : "파이로 출력 없음"), "MISSION");
+      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);

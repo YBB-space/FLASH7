@@ -14,6 +14,7 @@
       "flash7-daq.js",
       "flash7-views.js",
       "ui/shared/link-quality.js",
+      "ui/shared/link-test.js",
       "ui/shared/dom-helpers.js",
       "ui/shared/layout.js",
       "ui/shared/side-modals.js",

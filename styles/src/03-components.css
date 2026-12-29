@@ -3592,7 +3592,7 @@ body.flight-dashboard-view-active .camera-switch-btn:not(:disabled):hover{
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-grid{
     display:grid !important;
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    grid-template-columns:repeat(var(--pyro-channels,2),minmax(0,1fr)) !important;
     gap:6px !important;
     margin:0 0 16px !important;
     padding:4px !important;
@@ -4775,29 +4775,36 @@ body.flight-dashboard-view-active .camera-hud-attitude-group{
   }
 }
 
-.desktop-nav-abort{display:none}
-
 /* The sequence stop sits at the middle of the right edge, drawn like the modal cards. It is above the right-hand
-   panels and steps to their left (--desktop-abort-right, set in layout.js), so nothing ever covers it. */
+   panels and steps to their left (--desktop-abort-right, set in layout.js), so nothing ever covers it.
+   Phones held sideways use it too: their own stop buttons are below the fold there. */
+body .desktop-nav-abort{
+  position:fixed;right:var(--desktop-abort-right,18px);top:calc((100dvh - var(--replay-transport-height,0px)) / 2);
+  z-index:90950;display:none;align-items:center;justify-content:center;gap:9px;
+  width:auto;height:44px;min-height:44px;padding:0 17px 0 14px;
+  border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;box-shadow:none;
+  margin:-22px 0 0;transform:none;font:600 12px/1 "Helvetica Neue","Inter","Segoe UI",Arial,sans-serif;
+  letter-spacing:.02em;white-space:nowrap;transition:right .18s ease,background-color .16s ease,border-color .16s ease;
+}
+body .desktop-nav-abort svg{width:19px;height:19px;fill:none;stroke:#ef7180;stroke-width:1.5}
+body .desktop-nav-abort svg rect{fill:#ef7180;stroke:none}
+body .desktop-nav-abort:disabled{cursor:not-allowed;opacity:.45}
+body .desktop-nav-abort.is-active:not(:disabled){cursor:pointer}
+/* Shared button styles move buttons on hover and press; this one must stay under the pointer. */
+body .desktop-nav-abort.is-active:not(:disabled):is(:hover,:active){transform:none}
+body .desktop-nav-abort.is-active:not(:disabled):hover{background:#231a1d;border-color:#8a4a54}
+body .desktop-nav-abort.is-active:not(:disabled):active{background:#2d1e22}
+body .desktop-nav-abort:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:3px}
+html.phone-landscape-layout body .desktop-nav-abort{right:calc(12px + env(safe-area-inset-right,0px))}
+html.phone-landscape-layout body .desktop-nav-abort.is-visible{display:flex}
+/* The open control panel is min(380px, 100vw - 24px) wide, 8px from the edge. Left of it the notices take the
+   upper part of a small phone, so the button goes to the bottom. */
+html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
+  top:auto;bottom:calc(12px + env(safe-area-inset-bottom,0px));margin:0;
+  right:calc(min(380px,100vw - 24px) + 20px + env(safe-area-inset-right,0px));
+}
 @media (min-width:901px){
-  body .desktop-nav-abort{
-    position:fixed;right:var(--desktop-abort-right,18px);top:calc((100dvh - var(--replay-transport-height,0px)) / 2);
-    z-index:90950;display:none;align-items:center;justify-content:center;gap:9px;
-    width:auto;height:44px;min-height:44px;padding:0 17px 0 14px;
-    border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;box-shadow:none;
-    margin:-22px 0 0;transform:none;font:600 12px/1 "Helvetica Neue","Inter","Segoe UI",Arial,sans-serif;
-    letter-spacing:.02em;white-space:nowrap;transition:right .18s ease,background-color .16s ease,border-color .16s ease;
-  }
   body .desktop-nav-abort.is-visible{display:flex}
-  body .desktop-nav-abort svg{width:19px;height:19px;fill:none;stroke:#ef7180;stroke-width:1.5}
-  body .desktop-nav-abort svg rect{fill:#ef7180;stroke:none}
-  body .desktop-nav-abort:disabled{cursor:not-allowed;opacity:.45}
-  body .desktop-nav-abort.is-active:not(:disabled){cursor:pointer}
-  /* Shared button styles move buttons on hover and press; this one must stay under the pointer. */
-  body .desktop-nav-abort.is-active:not(:disabled):is(:hover,:active){transform:none}
-  body .desktop-nav-abort.is-active:not(:disabled):hover{background:#231a1d;border-color:#8a4a54}
-  body .desktop-nav-abort.is-active:not(:disabled):active{background:#2d1e22}
-  body .desktop-nav-abort:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:3px}
   body.flight-dashboard-view-active #dashboardView{
     left:clamp(18px,2vw,34px) !important;
     right:calc(14px + 72px + clamp(18px,2vw,34px)) !important;
@@ -4976,7 +4983,7 @@ body.flight-dashboard-view-active .camera-hud-attitude-group{
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-grid,
   html:not(.phone-landscape-layout) body #dataListOverlay .data-origin-filter{
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    grid-template-columns:repeat(var(--pyro-channels,2),minmax(0,1fr)) !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn,
   html:not(.phone-landscape-layout) body #dataListOverlay .data-origin-filter button{
@@ -5537,7 +5544,7 @@ body.flight-dashboard-view-active .camera-hud-attitude-group{
   body #pyroControlDialog .pyro-channel-grid,
   body #dataListOverlay .data-origin-filter{
     display:grid !important;
-    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    grid-template-columns:repeat(var(--pyro-channels,2),minmax(0,1fr)) !important;
     gap:6px !important;
   }
   body #pyroControlDialog .pyro-control-panel,

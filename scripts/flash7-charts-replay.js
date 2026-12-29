@@ -1004,7 +1004,7 @@
         
         el.statusPill.textContent = "LAUNCH FAULT";
         
-        el.statusText.textContent = "점화 출력 후 1단 ARM 해제가 감지되지 않았습니다. 발사체에 접근하지 마세요.";
+        el.statusText.textContent = missionStageText("점화 출력 후 1단 ARM 해제가 감지되지 않았습니다. 발사체에 접근하지 마세요.");
         
         return 10;
       }
@@ -1013,7 +1013,7 @@
         
         el.statusPill.textContent = "WAITING LAUNCH";
         
-        el.statusText.textContent = "점화 출력 완료 · 1단 ARM 해제와 발사 인식을 계속 감시합니다.";
+        el.statusText.textContent = missionStageText("점화 출력 완료 · 1단 ARM 해제와 발사 인식을 계속 감시합니다.");
         
         return 8;
       }
@@ -2056,7 +2056,7 @@
         hz:linkSamples.filter((sample)=>sample.hz != null && isFinite(Number(sample.hz)))
       };
       replayState.linkDefinitions = {
-        rssi:getFlashLinkChartDefinition("rssi", replayState.linkSeries.rssi),
+        rssi:getFlashLinkChartDefinition("rssi", replayState.linkSeries.rssi, isSingleStageMission()),
         loss:getFlashLinkChartDefinition("loss", replayState.linkSeries.loss),
         hz:getFlashLinkChartDefinition("hz", replayState.linkSeries.hz)
       };
@@ -2269,7 +2269,7 @@
       const definition =
         replayState.linkDefinitions && replayState.linkDefinitions[replayLinkChartMetric]
           ? replayState.linkDefinitions[replayLinkChartMetric]
-          : getFlashLinkChartDefinition(replayLinkChartMetric, samples);
+          : getFlashLinkChartDefinition(replayLinkChartMetric, samples, isSingleStageMission());
       const currentValue = current && current[definition.key] != null
         ? Number(current[definition.key])
         : NaN;

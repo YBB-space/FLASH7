@@ -128,6 +128,38 @@
     // =====================
     // 공통: 샘플 수신 처리
     // =====================
+    // One-stage wording for the board events that name a stage. The board keeps sending its two-stage names.
+    const SINGLE_STAGE_ALARM_TITLES = Object.freeze({
+      "Backup deployment":"예비 시간이 되어 Drogue 사출을 실행했습니다",
+      "Coasting backup":"예비 시간이 되어 Drogue 사출을 실행했습니다",
+      "Forced separation":"강제 Drogue 사출을 실행했습니다",
+      "Stage separation fault":"Drogue 사출에 실패했습니다",
+      "Servo 1 failed":"Drogue 사출에 실패했습니다",
+      "Secondary deployment":"Main 사출을 실행했습니다",
+      "Stage-1 ejection":"Main 사출을 실행했습니다",
+      "Stage-1 ejection fault":"Main 사출에 실패했습니다",
+      "Servo 2 failed":"Main 사출에 실패했습니다",
+      "Interstage link lost":"예비 사출 순서로 진행합니다"
+    });
+    const SINGLE_STAGE_ALARM_MESSAGES = Object.freeze({
+      "Stage-1 ejection fallback uses separation time.":"Drogue 사출 시각을 기준으로 Main 사출을 실행합니다.",
+      "No coasting by T+2.0s. Backup deploy started.":"T+2.0초까지 코스팅 미감지 · 예비 Drogue 사출을 실행했습니다.",
+      "Filtered coasting confirmed. Separation executed.":"필터링된 코스팅 확인 · Drogue 사출을 실행했습니다."
+    });
+    // The present firmware ejects with servos, while ARAEA-I is to fire pyros. Until a board reports a fired pyro,
+    // the text claims neither and says only that the channel got its signal.
+    function ejectionChannelText(text){
+      return text
+        .replace(/서보 (?:CH)?([12])[을를] (?:80°로 움직였|설정한 각도로 움직였|85도로 작동했)습니다/, "CH$1로 사출 신호를 보냈습니다")
+        .replace(/서보 (?:CH)?([12])/g, "CH$1");
+    }
+    function singleStageMissionAlarm(title, message, localized){
+      return {
+        title:SINGLE_STAGE_ALARM_TITLES[title] || localized.title,
+        message:SINGLE_STAGE_ALARM_MESSAGES[message] || ejectionChannelText(
+          missionStageText(localized.message).replace("ARM이나 단 분리 장치", "ARM이나 사출 장치"))
+      };
+    }
     function localizeFirmwareMissionAlarm(rawTitle, rawMessage){
       const title = normalizeMissionAlarmTitle(rawTitle);
       const message = normalizeMissionAlarmMessage(rawMessage);
@@ -239,10 +271,11 @@
         };
         localizedMessage = messages[message] || message;
       }
-      return {
+      const localized = {
         title:localizedTitle || title || "미션 알람",
         message:localizedMessage || "미션 알람"
       };
+      return isSingleStageMission() ? singleStageMissionAlarm(title, message, localized) : localized;
     }
 
     function handleMissionAlarmTelemetry(data, src, isReplaySample, stageIdOverride){
@@ -272,7 +305,7 @@
           if(oldestKey) missionAlarmEventKeys.delete(oldestKey);
         }
         const localized = localizeFirmwareMissionAlarm(event.title, event.message);
-        const stagePrefix = eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
+        const stagePrefix = isSingleStageMission() ? "" : eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
         const title = (/[12]단/.test(localized.title) ? "" : stagePrefix) + localized.title;
         const message = localized.message;
         const rawTitle = normalizeMissionAlarmTitle(event.title);
@@ -1215,9 +1248,11 @@
       }else if(sequenceStateCode===1 && isIgniterCheckEnabled() && icKnown && !icOn && !igniterAbortSent){
         igniterAbortSent = true;
         lastAbortReason = "igniter";
-        sendCommand({http:"/abort", ser:"ABORT"}, true);
-        addLogLine(t("igniterLostAbortLog"), "ABORT");
-        showToast(t("igniterLostAbortToast", {safety:safetyLineSuffix()}), "error");
+        sendAbortCommand().then((sent)=>{
+          if(!sent) return;
+          addLogLine(t("igniterLostAbortLog"), "ABORT");
+          showToast(t("igniterLostAbortToast", {safety:safetyLineSuffix()}), "error");
+        });
       }
     }
 
@@ -1813,7 +1848,7 @@
         else if(sequenceStateCode===0) stateStatus = "ok";
       }
       if(isAraeaFlightSimulation() && !lockoutLatched && !ab){
-        stateLabel = sequenceStateCode===1 ? "COUNTDOWN" : simState.flightPhase.replace(/_/g," ");
+        stateLabel = getAraeaStepLabel(getAraeaSimulationStep(simState, Date.now()));
         stateStatus = sequenceStateCode===1 ? "warn" : "ok";
       }
       return {stateLabel, stateStatus, isNotArmed};

@@ -1,13 +1,33 @@
-/* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL. */
+/* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL.
+ * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
+ * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Brake travel p.118, canopies p.132-133.
+ * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
 const ARAEA_FLIGHT_SIM = Object.freeze({
-  targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:6,
-  gravity:9.80665, motorAcceleration:86,
-  bodyDrag:0.0002, brakeDrag:0.0026, atmosphereHeightM:8500,
-  servoTravelDeg:90, deploymentRate:1.1, controlIntervalSec:0.12
+  targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
+  gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
+  bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
+  servoTravelDeg:64, deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
+  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:450, mainFallMps:6.1, ejectionStateMs:2000
 });
 
 function createAraeaFlightController(){
   return {deployment:0, target:0, servoAngleDeg:0, predictedApogeeM:0, nextControlSec:0, mode:"STOWED"};
+}
+
+// Flight state of the PDR (p.93), as a step of the mission sequence.
+function getAraeaSimulationStep(state, now){
+  if(state.flightStartMs==null) return state.st===1 ? "count" : "standby";
+  if(state.landed) return "landed";
+  const opening = since=>now-since < ARAEA_FLIGHT_SIM.ejectionStateMs;
+  if(state.mainDeployed) return opening(state.mainDeployedMs) ? "main-ejection" : "main-descent";
+  if(state.drogueDeployed) return opening(state.drogueDeployedMs) ? "drogue-ejection" : "drogue-descent";
+  if(state.apogeeMs) return "apogee";
+  if(state.araeaFlight?.mode==="APOGEE_CONTROL") return "braking";
+  return now-state.flightStartMs < ARAEA_FLIGHT_SIM.burnSec*1000 ? "powered" : "coasting";
+}
+// Name of that state on the status bar and the second screen. The first ones keep the names every mission uses.
+function getAraeaStepLabel(step){
+  return {standby:"PRE FLIGHT", count:"COUNTDOWN", powered:"POWERED FLIGHT"}[step] || step.replace(/-/g," ").toUpperCase();
 }
 
 function constrainAraeaLaunchRail(state,stepMs,dt,previousAltitude,previousVelocity){
@@ -46,9 +66,9 @@ function predictAraeaApogee(altitude, velocity, deployment){
 function stepAraeaFlightController(control, altitude, velocity, elapsedSec, dt, recovering){
   const boost = elapsedSec < ARAEA_FLIGHT_SIM.burnSec;
   const coasting = !boost && velocity > 0 && !recovering;
-  if(!coasting){
+  if(!coasting || elapsedSec < ARAEA_FLIGHT_SIM.burnSec+ARAEA_FLIGHT_SIM.brakeDelaySec){
     control.target = 0;
-    control.mode = boost ? "BOOST" : "RECOVERY";
+    control.mode = boost ? "BOOST" : coasting ? "COASTING" : "RECOVERY";
   }else if(elapsedSec >= control.nextControlSec){
     control.nextControlSec = elapsedSec + ARAEA_FLIGHT_SIM.controlIntervalSec;
     let low = 0, high = 1;
@@ -69,8 +89,10 @@ function stepAraeaFlightController(control, altitude, velocity, elapsedSec, dt, 
   control.deployment = Math.max(0,Math.min(1,control.deployment+change));
   control.servoAngleDeg = control.deployment*ARAEA_FLIGHT_SIM.servoTravelDeg;
   if(coasting) control.predictedApogeeM = predictAraeaApogee(altitude,velocity,control.deployment);
-  const u = Math.max(0,Math.min(1,elapsedSec/ARAEA_FLIGHT_SIM.burnSec));
-  const motor = boost ? ARAEA_FLIGHT_SIM.motorAcceleration*(.88+.12*Math.sin(Math.PI*u)) : 0;
+  // Thrust averaged over the step that ends now, so that the flight does not depend on the step length.
+  const from = elapsedSec-dt, burning = Math.max(0,Math.min(1,(ARAEA_FLIGHT_SIM.burnSec-from)/dt));
+  const u = Math.max(0,(from+burning*dt*.5)/ARAEA_FLIGHT_SIM.burnSec);
+  const motor = burning*ARAEA_FLIGHT_SIM.motorAcceleration*(1-ARAEA_FLIGHT_SIM.motorDecline*u);
   return motor-ARAEA_FLIGHT_SIM.gravity-araeaDragAcceleration(altitude,velocity,control.deployment);
 }
 

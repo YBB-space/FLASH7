@@ -233,6 +233,11 @@
         return shifted;
       };
       let primaryDeploymentLogged = false;
+      const singleStage = isSingleStageMission();
+      const primaryName = singleStage ? DROGUE_EJECTION_LABEL : "단분리";
+      const secondaryName = singleStage ? MAIN_EJECTION_LABEL : "사출";
+      const servo = singleStage ? "" : "서보 ";
+      const servoAngle = singleStage ? "" : " 85°";
       const append = (row, tag, message, uniqueKey)=>{
         const time = row && row.time ? row.time : "";
         const key = uniqueKey || (time + "|" + tag + "|" + message);
@@ -299,12 +304,12 @@
           const primaryEventRow = inferredFromSecondary ? shiftEventRow(row, -1000) : row;
           append(
             primaryEventRow,
-            "STAGE_SEPARATION",
+            singleStage ? "DROGUE_EJECTION" : "STAGE_SEPARATION",
             primaryFailed
-              ? "단분리 명령 실패 (서보 CH1)"
+              ? primaryName + " 명령 실패 (" + servo + "CH1)"
               : (inferredFromSecondary
-                ? "단분리 실행 (서보 CH1 85° · CH2 시점에서 1초 역산)"
-                : "단분리 실행 (서보 CH1 85°)"),
+                ? primaryName + " 실행 (" + servo + "CH1" + servoAngle + " · CH2 시점에서 1초 역산)"
+                : primaryName + " 실행 (" + servo + "CH1" + servoAngle + ")"),
             "stage-separation-ch1"
           );
           primaryDeploymentLogged = true;
@@ -313,8 +318,10 @@
           const secondaryFailed = (deploymentFlags & (1 << 6)) !== 0;
           append(
             row,
-            "SECONDARY_DEPLOYMENT",
-            secondaryFailed ? "사출 명령 실패 (서보 CH2)" : "사출 실행 (서보 CH2 85°)",
+            singleStage ? "MAIN_EJECTION" : "SECONDARY_DEPLOYMENT",
+            secondaryFailed
+              ? secondaryName + " 명령 실패 (" + servo + "CH2)"
+              : secondaryName + " 실행 (" + servo + "CH2" + servoAngle + ")",
             "secondary-deployment-ch2"
           );
         }
@@ -718,12 +725,13 @@
         "ESTIMATED_SPEED_MPS", "SPEED_SOURCE",
         "GPS_RANGE_ENVELOPE_M", "MODEL_RANGE_LIMIT_M", "EVENT"
       ]];
+      const singleStage = isSingleStageMission();
       points.forEach((point)=>{
         const pointIndex = point.pointIndex;
         const estimatedSpeedMps = Number(rawTrajectorySpeedMps[pointIndex]);
         const eventLabels = [];
-        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push("STAGE_SEPARATION_CH1");
-        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push("EJECTION_CH2");
+        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push(singleStage ? "DROGUE_EJECTION_CH1" : "STAGE_SEPARATION_CH1");
+        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push(singleStage ? "MAIN_EJECTION_CH2" : "EJECTION_CH2");
         dataRows.push([
           Number((point.elapsedSec - trajectoryStartElapsedSec).toFixed(3)),
           Number(point.eastM.toFixed(3)),
@@ -1699,7 +1707,7 @@
         drawMarker(
           ejectionEvent.point,
           "#7c3aed",
-          "EJECTION  T+" + ejectionTPlusSec.toFixed(3) + " s · " +
+          (isSingleStageMission() ? "MAIN EJECTION  T+" : "EJECTION  T+") + ejectionTPlusSec.toFixed(3) + " s · " +
             ejectionEvent.point.altitudeM.toFixed(1) + " m",
           projected.x > width * 0.72,
           28
@@ -2557,6 +2565,7 @@
         }, charts.sheetCharts) : null;
         const infoMaxAltitude = altitudeRange.maximum() ?? 0;
         const infoMaxSpeed = speedRange.maximum() ?? 0;
+        const singleStage = isSingleStageMission();
         const infoRows = [
           {cells:["FLIGHT RECORD"], style:2},
           {cells:["운용 모드: AVIONICS"], style:3},
@@ -2584,8 +2593,8 @@
           )], style:3},
           {cells:["궤적 기울기 판정: 발사 자세 대비 3° 초과부터 횡가속도 반영"], style:3},
           {cells:["궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증"], style:3},
-          {cells:["단분리 시점 (서보 CH1): " + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
-          {cells:["사출 시점 (서보 CH2): " + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
+          {cells:[(singleStage ? DROGUE_EJECTION_LABEL + " 시점 (CH1): " : "단분리 시점 (서보 CH1): ") + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
+          {cells:[(singleStage ? MAIN_EJECTION_LABEL + " 시점 (CH2): " : "사출 시점 (서보 CH2): ") + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
           {cells:["이벤트 원본: BIN/텔레메트리 저장 레코드"], style:3},
           {cells:["발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")], style:3}
         ];
@@ -2603,8 +2612,10 @@
           const selectedDocxCharts = [charts.images[0], charts.images[2]]
             .filter((entry)=>entry && entry.pngBytes instanceof Uint8Array && entry.pngBytes.length > 0);
           const docxBytes = buildDocxBytes({
-            title:"ALTIS FLASH FLIGHT T" + testLabel + " FIRST STAGE REPORT",
-            subtitle:"모델 로켓 1단부 비행 데이터 보고서",
+            title:"ALTIS FLASH FLIGHT T" + testLabel + (singleStage ? " REPORT" : " FIRST STAGE REPORT"),
+            subtitle:singleStage ? "모델 로켓 비행 데이터 보고서" : "모델 로켓 1단부 비행 데이터 보고서",
+            separationName:singleStage ? DROGUE_EJECTION_LABEL : "",
+            ejectionName:singleStage ? MAIN_EJECTION_LABEL : "",
             dateText:reportDateText,
             sourceText:"Avionics Flash Memory Flight Record (bin / telemetry)",
             createdDate:reportReferenceDate,

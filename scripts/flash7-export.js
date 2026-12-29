@@ -810,12 +810,12 @@
     body += docxParagraph("3. 비행 이벤트", {style:"SectionHeading"});
     body += docxTable(eventRows, [2400, 3100, 4740], {alignments:["center", "center", "center"]});
     body += docxParagraph("Table 2. 비행 이벤트", {style:"Caption"});
-    body += docxParagraph("4. 단분리", {style:"SectionHeading", pageBreakBefore:true});
+    body += docxParagraph("4. " + (data.separationName || "단분리"), {style:"SectionHeading", pageBreakBefore:true});
     body += docxTable(stageRows, [5120, 5120], {alignments:["center", "center"]});
-    body += docxParagraph("Table 3. 단분리 시점 상태", {style:"Caption"});
-    body += docxParagraph("5. 낙하산 사출", {style:"SectionHeading"});
+    body += docxParagraph("Table 3. " + (data.separationName || "단분리") + " 시점 상태", {style:"Caption"});
+    body += docxParagraph("5. " + (data.ejectionName || "낙하산 사출"), {style:"SectionHeading"});
     body += docxTable(ejectionRows, [5120, 5120], {alignments:["center", "center"]});
-    body += docxParagraph("Table 4. 사출 시점 상태", {style:"Caption"});
+    body += docxParagraph("Table 4. " + (data.ejectionName || "사출") + " 시점 상태", {style:"Caption"});
     body += '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>' +
       '<w:cols w:space="708"/><w:docGrid w:linePitch="360"/></w:sectPr>';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +

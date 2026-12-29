@@ -105,14 +105,14 @@
     function updateFindingBuzzerUi(){
       const stage = findingBuzzerTargetNode();
       const active = !!findingBuzzerActiveByStage[stage];
-      if(el.findingBuzzerTarget) el.findingBuzzerTarget.textContent = "STAGE " + stage + " locator";
+      if(el.findingBuzzerTarget) el.findingBuzzerTarget.textContent = missionStageName(stage) + " locator";
       if(el.findingBuzzerBtn){
         el.findingBuzzerBtn.classList.toggle("is-active", active);
         el.findingBuzzerBtn.disabled = findingBuzzerCommandBusy;
         el.findingBuzzerBtn.setAttribute("aria-pressed", active ? "true" : "false");
         el.findingBuzzerBtn.setAttribute(
           "aria-label",
-          "STAGE " + stage + " 파인딩 버저 " + (active ? "끄기" : "켜기")
+          missionStageName(stage) + " 파인딩 버저 " + (active ? "끄기" : "켜기")
         );
       }
       if(el.mobileFindingBuzzerBtn){
@@ -145,7 +145,7 @@
       if(result && result.ok){
         findingBuzzerActiveByStage[stage] = nextActive;
         showToast(
-          stage + "단 위치 찾기 버저를 " + (nextActive ? "켰습니다" : "껐습니다"),
+          missionStageNameKo(stage) + " 위치 찾기 버저를 " + (nextActive ? "켰습니다" : "껐습니다"),
           nextActive ? "info" : "success"
         );
       }else{

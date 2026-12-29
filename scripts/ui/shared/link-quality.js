@@ -1,5 +1,5 @@
 /* Shared link-quality scales and plotting for the dashboard and companion display. */
-    function getFlashLinkChartDefinition(metric, samples){
+    function getFlashLinkChartDefinition(metric, samples, singleStage){
       const list = Array.isArray(samples) ? samples : [];
       if(metric === "loss"){
         let observedMax = 0;
@@ -29,7 +29,8 @@
           digits:0
         };
       }
-      return {key:"rssi", unit:"dBm", color:"#22c55e", min:-110, max:-20, digits:0};
+      // The ARAEA-I radio receives down to -129 dBm (PDR p.85), so its scale ends at -130 dBm.
+      return {key:"rssi", unit:"dBm", color:"#22c55e", min:singleStage ? -130 : -110, max:singleStage ? -10 : -20, digits:0};
     }
     function formatFlashLinkChartValue(value, definition){
       const number = value == null || value === "" ? NaN : Number(value);

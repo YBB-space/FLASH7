@@ -16,6 +16,7 @@ const context = vm.createContext({
 vm.runInContext(read("scripts/ui/shared/link-quality.js"),context);
 const views = read("scripts/flash7-views.js");
 vm.runInContext(views.slice(views.indexOf("function getDashboardStageLinkSnapshot("),views.indexOf("function syncDashboardStageLinkMetrics(")),context);
+vm.runInContext(read("scripts/ui/shared/araea-flight-sim.js"),context);
 vm.runInContext(read("scripts/ui/desktop/split-entry.js"),context);
 const buildLink = vm.runInContext("buildDesktopSplitLinkQuality",context);
 const buildQuick = vm.runInContext("buildDesktopSplitQuickData",context);
@@ -55,15 +56,16 @@ assert.equal(quick.delaySeconds,null);
 assert.equal(quick.arm,"--");assert.equal(quick.pyro,"--");assert.equal(quick.storage,"--");
 assert.deepEqual(Array.from(quick.attitude),[null,null,null],"missing selected-stage attitude must not use ground-board attitude");
 assert.equal(vm.runInContext('formatFlashLinkChartValue(null,{unit:"dBm",digits:0})',context),"-- dBm");
-const simulatedSample={simulation_profile:"araea_i_10000ft",flight_phase:"COASTING",st:0};
+const simulatedSample={simulation_profile:"araea_i_10000ft",flight_phase:"COASTING",flight_step:"braking",st:0};
 Object.assign(context,{window:{Flash7:{telemetryStore:{getSnapshot:()=>({sample:simulatedSample,derived:{},receivedAt:now})}}},simEnabled:true,isReplayDataSourceActive:false,isReplayScreenActive:false,connOk:false,serialConnected:false,wsConnected:false,cameraHudActiveStageId:1,buildCameraHudStageValues:values=>values,readCameraGyroRates:()=>[0,0,0]});
 context.el.statusPill={textContent:"SEQUENCE"};
 Object.assign(context,{selectedMotorName:"MOTOR A",DEFAULT_MISSION_NAME:"DEFAULT MISSION"});
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().mission',context),"MOTOR A");
 context.el.missionName={value:" ARAEA-I MISSION "};
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().mission',context),"ARAEA-I MISSION","companion keeps the mission name without the 3D view label");
-assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"COASTING","companion shows simulated phase instead of legacy sequence state");
-simulatedSample.st=1;
+assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"BRAKING","companion shows the simulated flight state instead of legacy sequence state");
+assert.equal(vm.runInContext('buildDesktopSplitSnapshot().timeline.active',context),"braking");
+simulatedSample.st=1;simulatedSample.flight_step="count";
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"COUNTDOWN");
 context.isReplayDataSourceActive=true;
 assert.equal(vm.runInContext('buildDesktopSplitSnapshot().state',context),"SEQUENCE","replay retains its recorded status");
@@ -82,10 +84,22 @@ assert.equal(timeline({deployment_state:2,deployment_flags:8},available).active,
 assert.equal(timeline({deployment_flags:32},available).active,"ejection");
 assert.equal(timeline({deployment_flags:96},available).active,"standby");
 assert.equal(timeline({flight_phase_code:4,deployment_flags:32},available).active,"landed","landing wins over old deployment bits");
-const sample={st:0,flight_phase_code:2},single=timeline(sample,{available:true,singleStage:true});
-assert.equal(single.steps.length,8);assert.ok(!single.steps.includes("separation"));
-assert.equal(single.active,"coasting");assert.equal(single.progress,4/7);
-assert.equal(timeline({deployment_state:2},{available:true,singleStage:true}).active,"ejection","single-stage deployment never becomes separation");
+// One stage: the ten flight states of PDR p.93 with the countdown and the ignition after STANDBY.
+const sample={st:0,flight_phase_code:2},one={available:true,singleStage:true},single=timeline(sample,one);
+assert.deepEqual(Array.from(single.steps),["standby","count","ignition","powered","coasting","braking","apogee","drogue-ejection","drogue-descent","main-ejection","main-descent","landed"]);
+assert.equal(single.active,"coasting");assert.equal(single.progress,4/11);
+assert.equal(timeline({st:0,flight_phase_code:2,flight_step:"braking"},one).active,"braking","the simulation names its step");
+assert.equal(timeline({st:0,flight_phase_code:2,flight_step:"separation"},one).active,"coasting","an unknown step falls back to the board phase");
+assert.equal(timeline({st:0,flight_phase_code:2,flight_step:"braking"},available).active,"coasting","two-stage missions keep their own steps");
+for(const [data,active] of [
+  [{st:0},"standby"],[{st:2},"ignition"],[{flight_phase_code:1},"powered"],[{flight_phase_code:3},"apogee"],
+  [{flight_phase_code:3,deployment_state:2},"drogue-descent"],[{flight_phase_code:3,deployment_state:2,deployment_flags:8},"apogee"],
+  [{flight_phase_code:3,deployment_state:3},"main-descent"],[{flight_phase_code:3,deployment_state:2,deployment_flags:32},"main-descent"],
+  [{flight_phase_code:3,deployment_state:3,deployment_flags:64},"drogue-descent"],[{flight_phase_code:4,deployment_state:3},"landed"],
+  [{deployment_state:2},"drogue-ejection"],[{deployment_state:3},"main-ejection"],[{deployment_state:2,deployment_flags:8},"standby"]
+]) assert.equal(timeline(data,one).active,active,JSON.stringify(data));
+assert.equal(timeline({st:1,td:5000},one).progress,1.5/11);
+assert.equal(available.singleStage,undefined);assert.equal(timeline(sample,available).steps.length,9,"two-stage missions keep nine steps");
 assert.equal(timeline(sample,{available:false}).active,null,"unavailable telemetry has no fabricated active phase");
 assert.deepEqual(sample,{st:0,flight_phase_code:2},"timeline derivation cannot mutate the received sample");
 context.cameraHudActiveStageId=2;

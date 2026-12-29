@@ -247,6 +247,40 @@
         httpResult
       };
     }
+    // Pyro outputs and their settings. Over USB the board refuses them on a line of its own, after the write has
+    // succeeded; `ok` without `refused` only says that the command was sent.
+    async function sendPyroCommand(path, logIt){
+      const answer = !simEnabled && serialEnabled && serialConnected
+        ? createSerialAckWaiter((evt)=>evt.kind === "err"
+          ? /PYRO/i.test(evt.message) : /PYRO_TEST|DAQ_SEQ_PYRO=/.test(evt.message), 1500)
+        : null;
+      const result = await sendCommand({http:path, ser:path}, logIt);
+      if(answer && !result.serialOk) cancelSerialAckWaiter(answer, "SERIAL_WRITE_FAIL");
+      const reply = answer ? await answer.promise : null;
+      if(reply && reply.kind === "err") return {ok:false, refused:true, reason:reply.message};
+      const http = result.httpResult;
+      return {ok:result.ok, refused:!result.ok && !!http && http.status >= 400, reason:(http && http.reason) || result.reason || ""};
+    }
+    // Sends a command that stops the sequence. When it reached neither USB nor HTTP the operator is told so,
+    // instead of reading that it was sent.
+    async function sendStopCommand(cmd){
+      const result = await sendCommand(cmd, true);
+      if(result && result.ok) return true;
+      addLogLine(t("stopCommandFailedLog", {cmd:cmd.http}), "ERR");
+      showToast(t("stopCommandFailedToast"), "error", {key:"stop-command-failed", duration:6000});
+      return false;
+    }
+    function sendAbortCommand(){
+      return sendStopCommand({http:"/abort", ser:"ABORT"});
+    }
+    async function requestSequenceAbort(){
+      if(await sendAbortCommand()) showToast(t("abortRequestedToast", {safety:safetyLineSuffix()}), "error");
+    }
+    async function requestSequenceEnd(){
+      if(!(await sendStopCommand({http:"/sequence_end", ser:"SEQUENCE_END"}))) return;
+      addLogLine(t("sequenceEndLog"), "SEQ");
+      showToast(t("sequenceEndToast"), "info");
+    }
     async function sendBoardToggleCommand(kind, enabled){
       const isSafety = kind === "safety";
       const param = isSafety ? "safe" : "arm_lock";
@@ -316,11 +350,11 @@
 
     function showTerminalHelp(){
       addLogLine("Terminal commands:", "HELP");
-      addLogLine("  HTTP paths: /set?... /launcher?dir=up|down|stop /servo?ch=1~5&deg=0~180 /pyro_test?ch=1~2&ms=10~30000 /countdown_start /ignite /force_ignite /abort /sequence_end /precount?uw=0|1&cd=ms", "HELP");
+      addLogLine("  HTTP paths: /set?... /launcher?dir=up|down|stop /servo?ch=1~5&deg=0~180 /pyro_test?ch=1~3&ms=10~30000 /countdown_start /ignite /force_ignite /abort /sequence_end /precount?uw=0|1&cd=ms", "HELP");
       addLogLine("  SPI Flash: /storage/spi_flash/status /storage/spi_flash/init", "HELP");
       addLogLine("  Shortcuts: FORCE, COUNTDOWN, ABORT, IGNITE, SEQUENCE_END", "HELP");
       addLogLine("  Params: PRECOUNT <uw> <ms>, RS <0|1>, IGS <0|1>, SAFE <0|1>, ARMLOCK <0|1>", "HELP");
-      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-4> <0-360>, PYRO <1-4> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
+      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-4> <0-360>, PYRO <1-3> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
     }
 
     function buildTerminalCommand(rawInput){
@@ -397,8 +431,9 @@
         http = "/servo?ch=" + ch + "&deg=" + deg;
         ser = "SERVO " + ch + " " + deg;
       }else if(head === "PYRO"){
-        const chRaw = (parts[1] != null) ? (Number(parts[1])|0) : 1;
-        const ch = normalizePyroChannel(chRaw, 1);
+        const ch = (parts[1] != null) ? Number(parts[1]) : 1;
+        // Never ignite another output than the typed one.
+        if(!PYRO_CHANNELS.includes(ch)) return {error:"PYRO channel must be 1-" + PYRO_CHANNELS.length + ": " + raw};
         const msRaw = (parts[2] != null) ? (Number(parts[2])|0) : 500;
         const ms = clampToRange(PYRO_TEST_MS_RANGE, msRaw);
         http = "/pyro_test?ch=" + ch + "&ms=" + ms;

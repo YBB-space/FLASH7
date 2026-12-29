@@ -8,11 +8,13 @@ function chooseSplitDisplayOffer(offers,session,peer){
 function createSplitMissionTimeline(root){
   const items=Array.from(root.querySelectorAll("[data-sequence-step]"));
   const current=root.querySelector("#splitSequenceCurrent"),counter=root.querySelector("#splitSequenceStep");
+  const initialKeys=items.filter(item=>!item.hidden).map(item=>item.dataset.sequenceStep);
   return function(payload){
-    const keys=Array.isArray(payload?.steps) ? payload.steps : items.map(item=>item.dataset.sequenceStep);
+    const keys=Array.isArray(payload?.steps) ? payload.steps : initialKeys;
     const visible=items.filter(item=>keys.includes(item.dataset.sequenceStep));
     const active=visible.findIndex(item=>item.dataset.sequenceStep===payload?.active);
     root.classList.toggle("is-waiting",active<0);
+    root.classList.toggle("is-detailed",visible.length>9);
     root.style.setProperty("--sequence-steps",String(Math.max(1,visible.length)));
     const progress=Number(payload?.progress);
     root.style.setProperty("--sequence-progress",String(active<0 ? 0 : Math.max(0,Math.min(1,Number.isFinite(progress) ? progress : active/Math.max(1,visible.length-1)))));
@@ -33,7 +35,7 @@ function createSplitAirbrakePreview(root){
   const valueNode = root.querySelector("[data-airbrake-value]");
   const servoAngleNode = root.querySelector("[data-airbrake-servo-angle]");
   const servoCore = root.querySelector("[data-airbrake-servo-core]");
-  const mockServoTravelDeg = 90; // Visual simulation only; not hardware calibration.
+  const mockServoTravelDeg = 64; // Full travel of the PDR (p.118). Visual simulation only; not hardware calibration.
   const statusNode = root.querySelector("[data-airbrake-status]");
   const modeNode = root.querySelector("[data-airbrake-mode]");
   const meter = root.querySelector(".split-airbrake-meter");
@@ -61,7 +63,7 @@ function createSplitAirbrakePreview(root){
     servoAngleNode.textContent = enabled ? (feedbackState ? feedbackState.servoAngleDeg : percent * mockServoTravelDeg / 100).toFixed(1) : "--";
     servoCore.setAttribute("transform", `rotate(${enabled ? value * mockServoTravelDeg / 100 : 0} 80 64)`);
     modeNode.textContent = feedbackState ? "AUTO" : enabled ? "SIMULATION" : "WAITING";
-    const text = feedbackState ? ({PRE_FLIGHT:"발사 대기 · 수납",POWERED_FLIGHT:"상승 · 에어브레이크 수납",COASTING:"목표 고도 제어 중",DESCENT:"하강 · 에어브레이크 수납",LANDED:"착륙 · 수납"}[feedbackState.phase] || "목표 고도 제어 중") : !enabled ? "전개 데이터 대기" : value === target
+    const text = feedbackState ? ({PRE_FLIGHT:"발사 대기 · 수납",POWERED_FLIGHT:"상승 · 에어브레이크 수납",COASTING:"상승 · 에어브레이크 수납",BRAKING:"목표 고도 제어 중",DESCENT:"하강 · 에어브레이크 수납",LANDED:"착륙 · 수납"}[feedbackState.phase] || "목표 고도 제어 중") : !enabled ? "전개 데이터 대기" : value === target
       ? (value === 0 ? "수납" : "전개 완료") : (target > value ? "전개 중" : "수납 중");
     if(statusNode.textContent !== text) statusNode.textContent = text;
     if(enabled) meter.setAttribute("aria-valuenow", String(percent));
@@ -130,7 +132,7 @@ function createSplitAirbrakePreview(root){
   let session = new URLSearchParams(window.location.hash.slice(1)).get("session") || "";
   if(!/^[a-f0-9]{32}$/.test(session)) session="";
   const history = {altitude:[],speed:[],gforce:[],x:[],y:[],z:[]};
-  const linkQuality = {metric:"rssi",samples:[],current:{}};
+  const linkQuality = {metric:"rssi",samples:[],current:{},singleStage:false};
   const airbrakePreview = createSplitAirbrakePreview(document.getElementById("splitAirbrake"));
   let link, discovery, heartbeat, lastSeen = 0, lastSample = 0, activeStage = 0, peer = null, expectedHost=null, live = false, disposed = false;
   let disconnectedAt=Date.now();
@@ -148,7 +150,7 @@ function createSplitAirbrakePreview(root){
     const colors = {rssi:"#8faa9a",loss:"#b68f8b",hz:"#92aec1"};
     const now = Date.now();
     linkQuality.samples = linkQuality.samples.filter(sample=>sample.time >= now-30000).slice(-162);
-    const definition = Object.assign({},getFlashLinkChartDefinition(linkQuality.metric,linkQuality.samples),{color:colors[linkQuality.metric]});
+    const definition = Object.assign({},getFlashLinkChartDefinition(linkQuality.metric,linkQuality.samples,linkQuality.singleStage),{color:colors[linkQuality.metric]});
     const value = document.getElementById("splitLink1Value");
     drawFlashLinkQualityChartTarget(document.getElementById("splitLink1Chart"),value,linkQuality.samples,definition,now,{fontSize:10,compact:true});
     value.textContent = formatFlashLinkChartValue(linkQuality.current[linkQuality.metric],definition);
@@ -188,12 +190,19 @@ function createSplitAirbrakePreview(root){
     write("splitLink1Rate",format(quality.current.hz,0));
   }
 
+  // Only two-stage missions have a separation step. With one stage the panels name the rocket instead of a stage.
+  function applyMissionStages(snapshot){
+    const steps = snapshot.timeline?.steps, single = Array.isArray(steps) && steps.length > 0 && !steps.includes("separation");
+    linkQuality.singleStage = single;
+    write("splitDisplayStage", single ? "DISPLAY 02" : "STAGE " + snapshot.stageId + " · DISPLAY 02");
+    write("splitLinkStage", single ? "ROCKET" : "STAGE 1");
+  }
   function apply(snapshot){
     if(!snapshot || !Array.isArray(snapshot.gyro)) return;
     write("splitDisplayConnection", snapshot.connected ? "연결됨 · " + (snapshot.source || "LIVE") : "텔레메트리 연결 대기");
     write("splitDisplayMission", snapshot.mission || "FLASH7 MISSION");
     document.getElementById("splitDisplayMission").title = snapshot.mission || "FLASH7 MISSION";
-    write("splitDisplayStage", "STAGE " + snapshot.stageId + " · DISPLAY 02");
+    applyMissionStages(snapshot);
     write("splitDisplayState", snapshot.state || "--");
     write("splitDisplayCountdown", snapshot.countdown || "T- 00:00");
     updateTimeline(snapshot.timeline);

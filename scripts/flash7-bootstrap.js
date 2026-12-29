@@ -1054,6 +1054,7 @@
       el.flashLinkCommandStatus = document.getElementById("flashLinkCommandStatus");
       el.flashLinkReportBtn = document.getElementById("flashLinkReportBtn");
       el.flashLinkReportStatus = document.getElementById("flashLinkReportStatus");
+      el.flashLinkReportHint = document.getElementById("flashLinkReportHint");
       el.flashLinkReportOverlay = document.getElementById("flashLinkReportOverlay");
       el.flashLinkReportTitle = document.getElementById("flashLinkReportTitle");
       el.flashLinkReportStep = document.getElementById("flashLinkReportStep");
@@ -1444,6 +1445,10 @@
           }
           const cmd = buildTerminalCommand(trimmed);
           if(!cmd) return;
+          if(cmd.error){
+            addLogLine(cmd.error, "ERR");
+            return;
+          }
           el.termInput.value = "";
           await sendCommand(cmd, true);
         });
@@ -1616,7 +1621,7 @@
               resetSimState();
               resetGyroPathTracking();
             }else{
-              sendCommand({http:"/abort", ser:"ABORT"}, true);
+              sendAbortCommand();
             }
           }
         });
@@ -1833,16 +1838,13 @@
             return;
           }
           if(isFirmwareTplusState(currentSt) || tplusUiActive){
-            sendCommand({http:"/sequence_end", ser:"SEQUENCE_END"}, true);
+            requestSequenceEnd();
             if(virtualMissionActive) stopVirtualMission("user");
-            addLogLine(t("sequenceEndLog"),"SEQ");
-            showToast(t("sequenceEndToast"), "info");
             hideConfirm();
             return;
           }
           lastAbortReason = "user";
-          sendCommand({http:"/abort", ser:"ABORT"}, true);
-          showToast(t("abortRequestedToast", {safety:safetyLineSuffix()}),"error");
+          requestSequenceAbort();
           hideConfirm();
         });
       }
@@ -3657,8 +3659,8 @@
         el.pyroControlConfirmCancel
       );
       if(pyroInlineOpen){
-        el.pyroControlConfirmTitle.textContent = "STAGE " + targetStage + " · CH" + ch + " 동작 확인";
-        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\nSTAGE " + targetStage + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
+        el.pyroControlConfirmTitle.textContent = missionStageName(targetStage) + " · CH" + ch + " 동작 확인";
+        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\n" + missionStageName(targetStage) + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
         el.pyroControlDialog.classList.add("is-confirming");
         return new Promise((resolve)=>{
           let settled = false;
@@ -3712,7 +3714,7 @@
         return Promise.resolve(false);
       }
       titleEl.textContent = "파이로 동작 확인";
-      descEl.textContent = "파이로 제어는 고위험 동작 입니다! STAGE " + targetStage + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
+      descEl.textContent = "파이로 제어는 고위험 동작 입니다! " + missionStageName(targetStage) + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
       hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
       setOverlayVisible(overlay, true);
       return new Promise((resolve)=>{
@@ -3736,6 +3738,14 @@
       });
     }
 
+    function pyroFailureText(reply, ch){
+      if(!reply.refused) return "파이로 CH" + ch + " 명령을 보내지 못했습니다\n보드 연결을 확인하세요. 명령이 늦게 전달될 수 있으니 접근하지 마세요.";
+      const why = /SAFETY/i.test(reply.reason) ? "보드가 안전 모드입니다."
+        : /ARGUMENT/i.test(reply.reason) ? "보드에 올라간 프로그램이 이 채널을 지원하지 않습니다."
+        : "보드 응답: " + reply.reason;
+      return "보드가 파이로 CH" + ch + " 명령을 거부했습니다\n" + why;
+    }
+
     async function runHardwarePyroTest(channel, durationOverrideMs){
       const ch = normalizePyroChannel(channel, 1);
       let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
@@ -3755,9 +3765,11 @@
       const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
       if(!ok) return;
       const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-      showToast("파이로 테스트 명령을 보냅니다\n" + targetStage + "단 CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
-      await sendCommand({http:path, ser:path}, true);
-      addLogLine("STAGE " + targetStage + " Hardware PYRO CH" + ch + " → ON " + durMs + "ms", "CMD");
+      showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+      const reply = await sendPyroCommand(path, true);
+      const sent = reply.ok && !reply.refused;
+      addLogLine(missionStageName(targetStage) + " Hardware PYRO CH" + ch + (sent ? " → ON " + durMs + "ms" : " FAILED :: " + reply.reason), sent ? "CMD" : "ERR");
+      if(!sent) showToast(pyroFailureText(reply, ch), "error", {key:"hardware-pyro-fire-ch" + ch, duration:6000});
     }
 
     function forceHardwarePyroRowLayout(){

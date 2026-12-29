@@ -1,7 +1,7 @@
 /* Automatic views: follows the flight and picks the view for each part of it. Launch from the ground, the climb as a
  * path, the vehicle around apogee and both ejections, the path in between, the landing from the ground again.
  * It works from the displayed altitude, so live flights, replays and the simulator behave the same. Presentation only. */
-const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:500,groundM:150});
+const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:450,groundM:150});
 const GYRO_AUTO_FOCUS=Object.freeze({pad:"vehicle",boost:"ground",climb:"flight",apogee:"vehicle",drogue:"flight",main:"vehicle",landing:"ground"});
 const gyroAutoView={on:true,phase:"pad",applied:"",altM:NaN,vz:0,peakVz:0,at:0};
 
