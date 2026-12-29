@@ -205,12 +205,15 @@
         }
       }catch(_e){}
     }
+    function clearSequenceWaiting(){
+      userWaitingLocal=false;
+      missionStandbyUiActive=false;
+    }
     function closeSequenceStartOverlay(sendPrecountReset){
       if(lpTimer){ clearInterval(lpTimer); lpTimer=null; }
       releaseLongPressPointerCapture();
       resetLongPressVisual();
-      userWaitingLocal=false;
-      missionStandbyUiActive=false;
+      clearSequenceWaiting();
       setOverlayVisible(confirmOverlayEl, false);
       if(!sendPrecountReset) updateDesktopNavAbortButton();
       if(sendPrecountReset){

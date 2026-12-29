@@ -36,6 +36,18 @@ if (typeof window !== "undefined") {
       }
     }
 
+    // run() receives {signal} for its fetch options. The limit covers everything run() awaits,
+    // so a reply body that must also arrive in time has to be read inside run().
+    async function withRequestTimeout(timeoutMs, run){
+      const controller = createAbortControllerSafe();
+      const timer = controller ? setTimeout(()=>{ try{ controller.abort(); }catch(_e){} }, timeoutMs) : null;
+      try{
+        return await run(controller ? {signal:controller.signal} : {});
+      }finally{
+        if(timer) clearTimeout(timer);
+      }
+    }
+
     bootBeacon("js_loaded", (typeof location !== "undefined" ? location.pathname : "/"));
 
     function isIgnorableRuntimeNoise(msg){
@@ -79,26 +91,12 @@ if (typeof window !== "undefined") {
     let eventLog = [];
     let alarmHistory = [];
     let alarmHistoryUnreadCount = 0;
-    const ALARM_HISTORY_MAX = 100;
     let thrustBaseHistory = [];
     let pressureBaseHistory = [];
     let quickAltitudeHistory = [];
-    let quickAltitudeRateHistory = [];
-    let quickVelocityHistory = [];
-    let quickSpeedHistory = [];
     let cameraStageSeparationProgress = 0;
-    let cameraStageSeparationFallbackAt = 0;
     let cameraStageSeparationLatched = false;
-    let cameraStageSeparationAutoRaf = 0;
     let cameraStageSeparationManualAt = 0;
-    let cameraStageSeparationManualRaf = 0;
-    let cameraStageSeparationCountdownUntil = 0;
-    let cameraStageSeparationTriggerAt = 0;
-    let cameraStageSeparationCountdownTimer = 0;
-    let cameraEventStateText = "";
-    let cameraEventStateUntil = 0;
-    let cameraLastEventStateKey = "";
-    let gyroSpeedHistory = [];
     let accelMagHistory = [];
     let ascentAccelHistory = [];
     let accelXHistory = [];
@@ -110,60 +108,17 @@ if (typeof window !== "undefined") {
     let chipTempHistory = [];
     let perfLoadHistory = [];
     let batteryPctHistory = [];
-    let chipPerfUiLastUpdateMs = 0;
-    let chipTempUiDisplayText = "--°C";
-    let perfUiDisplayText = "--%";
-    let chipTempModalLastRenderMs = 0;
-    let perfModalLastRenderMs = 0;
     let chartTimeHistory = [];
     let sampleHistory = [];
-    let mobileChartSelectedKeys = [];
-    const SAMPLE_HISTORY_MAX = 10000;
-    const EVENT_LOG_MAX = 5000;
-    const RAW_LOG_MAX   = 20000;
-    const HISTORY_TRIM_CHUNK = 256;
-    const LOG_TRIM_CHUNK = 128;
-    const APP_DATA_DB_NAME = "altis_flash7_app_data";
-    const APP_DATA_DB_VERSION = 1;
-    const APP_DATA_SESSION_GAP_MS = 5000;
-    const APP_DATA_CHUNK_SAMPLES = 200;
-    let appDataDbPromise = null;
-    let appDataSession = null;
-    let appDataPendingSamples = [];
-    let appDataLastStoredAtMs = 0;
-    let appDataFlushPromise = Promise.resolve();
-    let flightDataLoggingEnabled = false;
-    let flightDataLoggingPending = false;
-    let flightDataLoggingKnown = false;
-    let flightDataLoggingDesired = null;
-    let flightLoggingGuardCheckPromise = null;
-    // Ground/dual-stage telemetry carries an independent logging flag for
-    // each avionics board. Keep those flags separate so mission guards do not
-    // accidentally accept stage 1 logging as proof that stage 2 is logging.
-    const flightDataLoggingByStage = {1:null, 2:null};
 
     const IGN_THRUST_THRESHOLD = 10.0;  // kgf, ignition delay threshold
-    const IGN_PRESSURE_WINDOW_THRESHOLD_MPA = 0.3;
     const IGN_PRESSURE_BURN_THRESHOLD_MPA = 0.1;
-    const IGN_PRE_WINDOW_MS    = 2000;
-    const IGN_POST_WINDOW_MS   = 1000;
 
-    let prevStForIgn = 0;
     let ignitionAnalysis = createIgnitionAnalysis(null);
     const DEFAULT_MISSION_NAME = "ARAEA-I MISSION";
     let selectedMotorName = DEFAULT_MISSION_NAME;
-    let missionProfileDoc = null;
     let missionBlocksState = [];
-    let missionBoardSavePending = false;
-    let missionFirmwareLocked = false;
-    let missionFirmwareSource = "";
-    let missionFirmwareLockReason = "";
-    let replayMissionRuntime = null;
-    let replayHasStoredMissionAlarms = false;
-    const missionAlarmEventKeys = new Set();
-    let replayAlarmEvents = [];
     let replayAlarmEventsOpen = false;
-    let replayDockHidden = false;
 
     function createIgnitionAnalysis(startMs){
       return {
@@ -326,7 +281,6 @@ if (typeof window !== "undefined") {
       });
     }
 
-    const MAX_POINTS         = 300;
     const CHART_WINDOW_MS_DEFAULT = 25000;
     const CHART_WINDOW_MS_MIN = 5000;
     const CHART_WINDOW_MS_MAX = 120000;
@@ -371,7 +325,6 @@ if (typeof window !== "undefined") {
     // Absolute heading is not available yet. Terrain marks the GPS launch place,
     // but GPS must not rotate or bend the local flight path.
     const GYRO_ABSOLUTE_TRAJECTORY_ENABLED = false;
-    const GYRO_TERRAIN_DEFAULT_CAMERA_DISTANCE = 2.4;
     const MOBILE_MOCKUP_3MF_PATH = "3d/ALTIS INTELLIGNET3b3 Mockup.3mf";
     const MOBILE_MOCKUP_PREVIEW_PATH = "3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json";
     const MOBILE_MOCKUP_MAX_TRIANGLES = 16000;
@@ -598,25 +551,13 @@ if (typeof window !== "undefined") {
       return {velocityX, velocityZ, positionX, positionZ};
     }
 
-    // HTTP polling is only a fallback; WebSocket carries the high-rate stream.
-    const POLL_INTERVAL      = 500;
     const SIM_SAMPLE_HZ      = 100;
-    const SIM_SAMPLE_INTERVAL_MS = 1000 / SIM_SAMPLE_HZ;
 
-    // Keep the main console and OBS HUD on the same visible sample cadence.
-    // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
-    // settles near 30 Hz without running the full DOM path for every packet.
-    const UI_SAMPLE_SKIP     = 2;
-    const CHART_MIN_INTERVAL = 40;
-    const PARACHUTE_STATUS_HOLD_MS = 18000;
 
-    let lastChartRedraw = 0;
     let sampleCounter = 0;
-    let telemetryUiSampleCounter = 0;
     let isUpdating = false;
     let chartView = { startMs: null, windowMs: CHART_WINDOW_MS_DEFAULT, allowSmallWindow:false };
     let autoScrollChart = true;
-    let disconnectedLogged = false;
     let lastStatusCode = -1;
     let currentSt = 0;
     function isFirmwareSequenceRunningState(value){
@@ -705,18 +646,12 @@ if (typeof window !== "undefined") {
         document.body.style.removeProperty("overflow");
       }
     }
-    let rxWindowStartMs = 0;
-    let rxWindowCount = 0;
     let rxHzWindow = 0;
-    let sampleRateWindowStartMs = 0;
-    let sampleRateWindowCount = 0;
     let sampleRateHzWindow = 0;
-    let lastSampleTimelineMs = NaN;
     let gyroLastUiMs = 0;
     let liveGyroRenderRaf = 0;
     let liveGyroLastRateY = 0;
     let offlineGyroPreviewRenderRaf = 0;
-    let lastMobilePreviewOnline = null;
     let gyroAttitudeLastMs = 0;
     let gyroAttitudeReady = false;
     let gyroYawDeg = 0;
@@ -736,10 +671,6 @@ if (typeof window !== "undefined") {
     let mobileMockup3dPromise = null;
     let mobileMockup3dRaf = 0;
     let gyroViewportBindingsReady = false;
-    let statusMapViewportBindingsReady = false;
-    let statusMapResizeObserver = null;
-    let statusMapRefreshRaf = null;
-    let statusMapRefreshTimers = [];
     const gyroCameraState = {
       yawDeg: GYRO_CAMERA_DEFAULT.yawDeg,
       pitchDeg: GYRO_CAMERA_DEFAULT.pitchDeg,
@@ -762,37 +693,7 @@ if (typeof window !== "undefined") {
     const gyroViewportPortalState = {
       homeParent: null,
       homeNextSibling: null,
-      mountedToBody: false
-    };
-    const desktopGyroPreviewPortalState = {
-      homeParent: null,
-      homeNextSibling: null,
       mounted: false
-    };
-    const cameraGyroPreviewPortalState = {
-      homeParent: null,
-      homeNextSibling: null,
-      mounted: false
-    };
-    const statusMapViewportPortalState = {
-      homeParent: null,
-      homeNextSibling: null,
-      mountedToBody: false
-    };
-    const mobileMapPreviewPortalState = {
-      homeParent: null,
-      homeNextSibling: null,
-      mounted: false
-    };
-    const cameraMapPreviewPortalState = {
-      homeParent: null,
-      homeNextSibling: null,
-      mounted: false
-    };
-    const mobileControlsPanelPortalState = {
-      homeParent: null,
-      homeNextSibling: null,
-      mountedToBody: false
     };
     let gyroPathState = {
       originLat: null,
@@ -993,8 +894,6 @@ if (typeof window !== "undefined") {
       return true;
     }
     const DATA_SOURCE_LIVE = "live";
-    const DATA_SOURCE_REPLAY = "replay";
-    let activeDataSource = DATA_SOURCE_LIVE;
     let isReplayScreenActive = false;
     let isReplayDataSourceActive = false;
     const replayState = {
@@ -1025,105 +924,17 @@ if (typeof window !== "undefined") {
       linkSeries: {rssi:[], loss:[], hz:[]},
       linkDefinitions: null
     };
-    let replayLinkChartMetric = "rssi";
     let replayLinkStatusOpen = false;
-    let replayLinkChartRaf = 0;
-    let replayLinkChartResizeObserver = null;
     let replaySeekInteracting = false;
-    let replaySeekProcessing = false;
-    let replaySeekTaskToken = 0;
-    let replaySeekDisplayIndex = -1;
     let replayFileLoader = null;
-    let replayPickerRequestId = 0;
-    let replayPickerTab = "flight";
-    let replayPickerSessions = [];
     let replayRecentFileSelections = [];
-    let replayFileSelectionMode = "single";
-    const REPLAY_SEEK_REBUILD_CHUNK = 900;
-    const REPLAY_MIN_FRAME_DELAY_MS = 1;
-    const REPLAY_MAX_FRAME_DELAY_MS = 120;
-    const REPLAY_DEFAULT_FRAME_DELAY_MS = 10;
-    // BIN recordings can contain 200 Hz telemetry. Rendering every stored
-    // sample overloads the browser and makes media time fall behind wall time.
-    const REPLAY_MIN_RENDER_INTERVAL_MS = 16;
     let logDataRevision = 0;
-    let reportExportedRevision = 0;
-    let reportExportedOnce = false;
-    let pendingExportLeaveAction = null;
 
     // =====================
     // Alarm policy
     // =====================
-    const ALERT_LEVEL = Object.freeze({
-      INFO: "info",
-      NOTICE: "notice",
-      WARNING: "warning",
-      CRITICAL: "critical"
-    });
 
-    const ALARM_DEFS = Object.freeze({
-      WS_DISCONNECTED: {
-        level: ALERT_LEVEL.WARNING,
-        textKey: "alarmWsDisconnected",
-        clearKey: "alarmWsRecovered",
-        sticky: true,
-        rateLimitMs: 8000
-      },
-      DATA_TIMEOUT: {
-        level: ALERT_LEVEL.CRITICAL,
-        textKey: "alarmDataTimeout",
-        clearKey: "alarmDataTimeoutClear",
-        sticky: true,
-        rateLimitMs: 12000
-      },
-      RX_HZ_DROP: {
-        level: ALERT_LEVEL.WARNING,
-        textKey: "alarmRxHzDrop",
-        clearKey: "alarmRxHzRecovered",
-        sticky: true,
-        rateLimitMs: 10000
-      },
-      GPS_FIX_LOST: {
-        level: ALERT_LEVEL.WARNING,
-        textKey: "alarmGpsFixLost",
-        clearKey: "alarmGpsFixRecovered",
-        sticky: true,
-        rateLimitMs: 8000
-      },
-      GPS_FIX_RECOVERED: {
-        level: ALERT_LEVEL.INFO,
-        textKey: "alarmGpsFixRecovered",
-        rateLimitMs: 4000
-      },
-      RELAY_LOCKOUT: {
-        level: ALERT_LEVEL.CRITICAL,
-        textKey: "alarmRelayLockout",
-        sticky: true,
-        rateLimitMs: 15000
-      },
-      REPLAY_FORMAT: {
-        level: ALERT_LEVEL.WARNING,
-        textKey: "alarmReplayFormat",
-        rateLimitMs: 3000
-      },
-      REPLAY_AUTOSTOP: {
-        level: ALERT_LEVEL.NOTICE,
-        textKey: "alarmReplayAutoStop",
-        rateLimitMs: 1500
-      },
-      WS_BACKPRESSURE: {
-        level: ALERT_LEVEL.WARNING,
-        textKey: "alarmWsBackpressure",
-        rateLimitMs: 15000
-      },
-      INTERNAL_EXCEPTION: {
-        level: ALERT_LEVEL.WARNING,
-        textKey: "alarmInternalException",
-        rateLimitMs: 10000
-      }
-    });
     const alarmState = {};
-    const silentExceptionState = {};
 
     function mat4Identity(){
       return [1,0,0,0,
@@ -2127,29 +1938,11 @@ function requestMobileMockup3dMesh(){
     }
 
     function moveGyroViewportToBody(){
-      if(!el.gyro3dViewport || gyroViewportPortalState.mountedToBody) return;
-      const parent = el.gyro3dViewport.parentNode;
-      if(!parent) return;
-      gyroViewportPortalState.homeParent = parent;
-      gyroViewportPortalState.homeNextSibling = el.gyro3dViewport.nextSibling;
-      document.body.appendChild(el.gyro3dViewport);
-      gyroViewportPortalState.mountedToBody = true;
+      moveToPortal(gyroViewportPortalState, el.gyro3dViewport, document.body);
     }
 
     function restoreGyroViewportFromBody(){
-      if(!el.gyro3dViewport || !gyroViewportPortalState.mountedToBody) return;
-      const parent = gyroViewportPortalState.homeParent;
-      const nextSibling = gyroViewportPortalState.homeNextSibling;
-      if(parent){
-        if(nextSibling && nextSibling.parentNode === parent){
-          parent.insertBefore(el.gyro3dViewport, nextSibling);
-        }else{
-          parent.appendChild(el.gyro3dViewport);
-        }
-      }
-      gyroViewportPortalState.homeParent = null;
-      gyroViewportPortalState.homeNextSibling = null;
-      gyroViewportPortalState.mountedToBody = false;
+      restoreFromPortal(gyroViewportPortalState, el.gyro3dViewport);
     }
 
     function updateGyroExpandedViewportBounds(){
@@ -4998,7 +4791,7 @@ function requestMobileMockup3dMesh(){
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        updateLauncherPitchAngle(displayPitchDeg, liveGyroLastRateY, nowUi);
+        updateLauncherPitchAngle(displayPitchDeg);
         if(gyroLastUiMs === 0 || (nowUi - gyroLastUiMs) >= 80){
 
           gyroLastUiMs = nowUi;
@@ -5137,125 +4930,57 @@ function requestMobileMockup3dMesh(){
       ctx.restore();
     }
 
-    function updateLauncherPitchAngle(pitchDeg, gyroPitchRate, nowMs){
-      if(!el.launcherPitchAngle && !el.launcherPitchAngleTablet && !el.launcherPitchAngleMobile) return;
-      let value = isFinite(pitchDeg) ? -pitchDeg : null;
-      if(launcherAutoActive && value != null && isFinite(gyroPitchRate)){
-        if(launcherPitchEst == null){
-          launcherPitchEst = value;
-          launcherPitchEstMs = nowMs || Date.now();
-        }else{
-          const now = nowMs || Date.now();
-          let dt = (now - launcherPitchEstMs) / 1000;
-          if(dt < 0) dt = 0;
-          if(dt > 0.25) dt = 0.25;
-          launcherPitchEstMs = now;
-          launcherPitchEst += (gyroPitchRate) * dt;
-        }
-        value = launcherPitchEst;
-      }
+    function updateLauncherPitchAngle(pitchDeg){
+      const value = (launcherAutoActive && launcherPitchEst != null)
+        ? launcherPitchEst
+        : (isFinite(pitchDeg) ? -pitchDeg : null);
       const text = (value == null) ? "--°" : (value.toFixed(1) + "°");
       if(el.launcherPitchAngle) el.launcherPitchAngle.textContent = text;
       if(el.launcherPitchAngleTablet) el.launcherPitchAngleTablet.textContent = text;
       if(el.launcherPitchAngleMobile) el.launcherPitchAngleMobile.textContent = text;
-      if(launcherAutoActive && value != null && Math.abs(value) >= 115){
-        launcherAutoActive = false;
-        stopLauncherHold("up");
-        stopLauncherHold("down");
-        if(launcherOverlayEl) launcherOverlayEl.classList.remove("auto-active");
-        showToast(t("launcherAutoStopToast"), "info");
-        launcherPitchEst = null;
-        launcherPitchEstMs = 0;
-      }
     }
-    let wifiInfo = null;
-    let wifiInfoLastMs = 0;
 
-    let prevSwState = null;
-    let prevIcState = null;
-    let prevGsState = null;
-    let prevSmState = null;
-    let st2StartMs = null;
-    let localTplusStartMs = null;
     let localTplusActive = false;
     let tplusUiActive = false;
-    let igniterAbortSent = false;
     let lastAbortReason = null;
     let firstSampleMs = null;
     let sequenceActive = false;
-    const VIRTUAL_MISSION_CH1_MS = 2000;
-    const VIRTUAL_MISSION_CH2_MS = 3000;
-    const VIRTUAL_MISSION_COMPLETE_MS = 4500;
     let virtualMissionActive = false;
-    let virtualMissionStartMs = 0;
-    let virtualMissionTimer = null;
-    let virtualMissionCh1Logged = false;
-    let virtualMissionCh2Logged = false;
 
     // ✅ RelaySafe/LOCKOUT
     let relaySafeEnabled = true;
     let safetyModeEnabled = false;
-    const BOARD_CONTROL_CONFIRM_TIMEOUT_MS = 5000;
     const pendingBoardControls = {
       safety:null,
       armLock:null
     };
     let lockoutLatched = false;
     let lockoutRelayMask = 0; // bit0=rly1, bit1=rly2
-    let lastLockoutToastMs = 0;
     let devRelay1Locked = false;
     let devRelay2Locked = false;
     let devWsOff = false;
     let devLoadcellError = false;
     let devParachuteDrop = false;
     let parachuteDeployLatched = false;
-    let parachuteDeployAtMs = 0;
     let parachuteDeployChannel = 0;
-    let lastRelayMaskForParachute = 0;
     let loadcellErrorActive = false;
-    let lastLoadcellErrorActive = null;
 
-    // ✅ LOCKOUT modal
-    let lockoutModalShown = false;
 
     // ✅ WebSerial
     let serialEnabled = false;
     let serialRxEnabled = true;
     let serialTxEnabled = true;
-    let serialPort = null;
-    let serialPreferredPort = null;
-    let serialReader = null;
     let serialWriter = null;
-    let serialReadAbort = null;
     let serialSessionId = 0;
-    let serialPortEventsBound = false;
-    let serialLineBuf = "";
     let serialConnected = false;
     let serialConnectedRole = "";
     let lastSerialSampleAt = 0;
-    let lastSerialActivityAt = 0;
-    let pendingSerialTelemetrySample = null;
-    let serialTelemetryFrameHandle = 0;
-    let serialRxDisabledWarned = false;
     let wifiConnectStage = "idle";
-    let wifiConnectWaitTimer = null;
-    let wifiConnectWaitUntilMs = 0;
-    let wifiConnectLastProbeError = "";
-    let autoWifiConnectBusy = false;
     let welcomeDiscoveryEpoch = 0;
-    let autoWifiConnectTimer = null;
     let serialConnectStage = "idle";
-    let serialConnectRequireGround = false;
-    let serialGroundRequired = false;
-    let lastAutoSerialScanMs = 0;
-    let welcomeConnectCompleted = false;
-    let welcomeConnectionVerifiedAtMs = 0;
     let welcomeConnectAttempted = false;
     let welcomeDashboardEntered = false;
     let welcomeBoardSearchBusy = false;
-    let groundStationConnectionEstablished = false;
-    let groundStationWaitStartedAt = 0;
-    let groundStationWaitTimer = null;
     let connectionGuideTab = "wifi";
     let simEnabled = false;
     function createSimState(){
@@ -5308,19 +5033,14 @@ function requestMobileMockup3dMesh(){
       };
     }
     let simState = createSimState();
-    const WIFI_CONNECT_WAIT_TIMEOUT_MS = 20000;
-    const GROUND_STATION_WAIT_MIN_MS = 2000;
 
     // ✅ 설비 점검/제어 권한
     let controlAuthority = false;
     let inspectionState = "idle";
     let inspectionRunning = false;
     let inspectionLastFailedKeys = [];
-    let inspectionSyncPendingValue = null;
-    let inspectionSyncPendingUntilMs = 0;
     let latestTelemetry = {sw:null, ic:null, rly:null, mode:null, uw:null, al:null, gs:0};
     let latestTelemetryGeo = null;
-    const STAGE_TELEMETRY_HISTORY_MAX = 1100;
     function createStageTelemetryState(stageId){
       return {
         stageId,
@@ -5353,8 +5073,6 @@ function requestMobileMockup3dMesh(){
     let dashboardTelemetryStageId = 1;
     let cameraHudActiveStageId = 1;
     let cameraHudStageSwitchLatched = false;
-    let lastMissionStandbyAckKey = "";
-    let gpsFixAlarmState = null;
     const STATUS_MAP_DEFAULT = Object.freeze({lat:34.96601, lon:127.83238, zoom:12});
     const SIM_LAUNCH_SITES = Object.freeze({
       korea: Object.freeze({lat:STATUS_MAP_DEFAULT.lat, lon:STATUS_MAP_DEFAULT.lon, zoom:STATUS_MAP_DEFAULT.zoom, altM:55}),
@@ -5364,12 +5082,6 @@ function requestMobileMockup3dMesh(){
     });
     // Where the simulator launches: korea or irec.
     const SIM_LAUNCH_SITE = SIM_LAUNCH_SITES.korea;
-    const STATUS_MAP_KR_BOUNDS = Object.freeze({south:33.0, west:124.5, north:38.9, east:131.9});
-    // Places the map may show: Korea, and west Texas with southern New Mexico for IREC.
-    const STATUS_MAP_REGIONS = Object.freeze([
-      STATUS_MAP_KR_BOUNDS,
-      Object.freeze({south:29.0, west:-108.0, north:34.0, east:-100.5})
-    ]);
     const STATUS_MAP_TILE_SOURCES = Object.freeze([
       Object.freeze({
         id: "osm",
@@ -5420,29 +5132,14 @@ function requestMobileMockup3dMesh(){
     let lastBatteryPct = null;
     let lastChipTempC = null;
     let lastChipTempSampleMs = 0;
-    // PERF load is an instant ratio (ct/lt) sampled at high rate.
-    // Light smoothing avoids visually misleading 100%/40% flapping.
-    const PERF_LOAD_EMA_ALPHA = 0.18;
     let lastPerfLoadRawPct = null;
     let lastPerfLoadPct = null;
-    let lastPerfCpuUs = null;
-    let lastPerfLoopUs = null;
     let lastPerfSampleMs = 0;
     let spiFlashReadyState = null;
-    let spiFlashProbePending = false;
-    let spiFlashProbeLastMs = 0;
     let latestSpiFlashStorageInfo = null;
     let latestSpiFlashStorageOkMs = 0;
-    let storagePreviewLastText = "";
-    let storagePreviewLastUiMs = 0;
-    let lastSequenceStorageGuardLevel = "unknown";
     let lastThrustKgf = null;
-    const THRUST_GAUGE_MAX_KGF = 10;
-    const THRUST_GAUGE_MAX_LBF = 22;
     const PRESSURE_GAUGE_MAX_MPA = 10.0;
-    const PRESSURE_LEGACY_VOLT_FULL_SCALE = 3.3;
-    const FLIGHT_PHASE_GRAVITY_MPS2 = 9.80665;
-    const FLIGHT_PHASE_STABLE_SAMPLES = 3;
     const FLIGHT_PHASES = Object.freeze({
       PRE_FLIGHT: "PRE_FLIGHT",
       POWERED_FLIGHT: "POWERED_FLIGHT",
@@ -5450,34 +5147,12 @@ function requestMobileMockup3dMesh(){
       DESCENT: "DESCENT",
       LANDED: "LANDED"
     });
-    const FLIGHT_PHASE_LABELS = Object.freeze({
-      PRE_FLIGHT: "PRE_FLIGHT",
-      POWERED_FLIGHT: "POWERED_FLIGHT",
-      COASTING: "COASTING",
-      DESCENT: "DESCENT",
-      LANDED: "LANDED"
-    });
-    const FLIGHT_PHASE_STATUS = Object.freeze({
-      PRE_FLIGHT: "warn",
-      POWERED_FLIGHT: "bad",
-      COASTING: "ok",
-      DESCENT: "warn",
-      LANDED: "ok"
-    });
     const FLIGHT_PHASE_CODE_NAMES = Object.freeze([
       FLIGHT_PHASES.PRE_FLIGHT,
       FLIGHT_PHASES.POWERED_FLIGHT,
       FLIGHT_PHASES.COASTING,
       FLIGHT_PHASES.DESCENT,
       FLIGHT_PHASES.LANDED
-    ]);
-    const FLIGHT_TRANSITION_REASON_NAMES = Object.freeze([
-      "NONE",
-      "LAUNCH_ACCEL",
-      "LAUNCH_BARO",
-      "BURNOUT_ACCEL_FILTERED",
-      "APOGEE_FAST_BARO",
-      "LANDING_STABLE"
     ]);
     const quickFlightMetrics = {
       originGeoAlt: NaN,
@@ -5496,106 +5171,35 @@ function requestMobileMockup3dMesh(){
       lastMs: 0,
       verticalSpeedMps: NaN
     };
-    let pendingLoadcellWeight = null;
-    let pendingLoadcellZero = false;
     let lastLoadcellCalWeight = null;
     let lastLoadcellNoiseDeadband = null;
     let lastLoadcellScale = null;
     let lastLoadcellOffset = null;
     let lastLoadcellRaw = null;
     let lastLoadcellRawValid = false;
-    let lastLoadcellReadyFlag = null;
     let lastLoadcellSaturated = false;
     let lastLoadcellOffsetValid = null;
     let lastLoadcellHz = 0;
-    let lastLoadcellHzDisplay = 0;
-    let lastLoadcellHzDisplayMs = 0;
     let loadcellTelemetryHasRaw = false;
     const LOADCELL_MODAL_STAGE_STABILIZE = "stabilize";
     const LOADCELL_MODAL_STAGE_NOISE = "noise";
     const LOADCELL_MODAL_STAGE_WEIGHT = "weight";
     const LOADCELL_MODAL_STAGE_COMPLETE = "complete";
-    const LOADCELL_STABILIZE_MIN_MS = 5000;
-    const LOADCELL_STABILIZE_WINDOW_MS = 5000;
-    const LOADCELL_STABILIZE_MIN_SAMPLES = 8;
-    const LOADCELL_HZ_FAULT_MIN = 1;
     const LOADCELL_HZ_FAULT_GRACE_MS = 2500;
-    const LOADCELL_HZ_FAULT_HOLD_MS = 4000;
-    const LOADCELL_HZ_DISPLAY_HOLD_MS = 1500;
-    const LOADCELL_ERROR_TOAST_HOLD_MS = 2500;
-    const LOADCELL_ERROR_TOAST_DEBOUNCE_MS = 30000;
-    const REBOOT_WAIT_MIN_VISIBLE_MS = 1200;
-    const REBOOT_WAIT_AUTO_HIDE_MS = 5000;
-    const REBOOT_RECOVERY_POLL_MS = 650;
-    const REBOOT_RECOVERY_FIRST_PING_MS = 900;
-    const REBOOT_RECOVERY_PING_TIMEOUT_MS = 800;
-    const REBOOT_RECOVERY_HARD_RELOAD_MS = 10000;
     let loadcellModalStage = LOADCELL_MODAL_STAGE_STABILIZE;
     let loadcellWarningMode = "";
-    let loadcellStabilitySamples = [];
-    let loadcellStabilityStartedMs = 0;
-    let loadcellStabilizedAtMs = 0;
-    let loadcellStabilityFailed = false;
-    let loadcellRateLowSinceMs = 0;
-    let loadcellErrorSinceMs = 0;
-    let lastLoadcellErrorToastMs = 0;
     let lastBurnSeconds = null;
-    const SERVO_MIN_DEG = 0;
     const SERVO_MAX_DEG = 180;
     const SERVO_DEFAULT_DEG = 90;
-    const SERVO_AUTO_APPLY_DELAY_MS = 140;
-    const SERVO_SERIAL_REPLY_TIMEOUT_MS = 1200;
-    const LOADCELL_SERIAL_REPLY_TIMEOUT_MS = 3000;
-    const MISSION_SERIAL_REPLY_TIMEOUT_MS = 3200;
-    const GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS = 3200;
-    const MISSION_SERIAL_CHUNK_B64_SIZE = 128;
-    const MISSION_CANVAS_ZOOM_MIN = 0.5;
-    const MISSION_CANVAS_ZOOM_MAX = 2.0;
-    const MISSION_CANVAS_ZOOM_STEP = 0.1;
-    const MISSION_DRAG_AUTOSCROLL_ZONE_PX = 56;
-    const MISSION_DRAG_AUTOSCROLL_MAX_STEP = 26;
-    const MISSION_BLOCK_POS_LIMIT = 6000;
-    const MISSION_RUNTIME_MAX_BLOCKS = 64;
-    const LOADCELL_SCALE_FALLBACK = 6510.0;
     const LOADCELL_NOISE_DB_FALLBACK = 0.03;
-    const LOADCELL_CALIBRATION_SUPPORTED = true;
-    const SERIAL_BAUD_RATE = 921600;
-    const SERIAL_PARSE_ERROR_LOG_LIMIT = 3;
-    const SERIAL_LINK_STALE_MS = 6500;
     const SERVO_CHANNELS = [1, 2, 3, 4, 5];
     const PYRO_CHANNELS = [1, 2];
-    // UI channel label -> board servo channel remap.
-    const SERVO_UI_TO_HW_CHANNEL = [0, 1, 2, 3, 4, 5];
     const servoUiMap = {};
-    let servoInfo = null;
-    let servoInfoLastMs = 0;
-    let servoInfoWarned = false;
-    let serialCurrentBaud = SERIAL_BAUD_RATE;
-    let serialParseErrorCount = 0;
-    let serialAckWaiters = [];
     let serialConnectBusy = false;
-    let serialStaleRecoveryBusy = false;
-    let serialAutoReconnectTimer = null;
-    let serialAutoReconnectAttempts = 0;
-    let missionCanvasZoom = 1;
-    let missionCanvasPanState = null;
-    let missionDragAutoScrollRaf = 0;
-    let missionDragAutoScrollStep = 0;
     function isIgniterCheckEnabled(){
       if(latestTelemetry && latestTelemetry.gs != null) return !!latestTelemetry.gs;
       return !!(uiSettings && uiSettings.igs);
     }
-    const INSPECTION_STEPS = [
-      {key:"link",    check:()=>simEnabled || connOk},
-      {key:"serial",  check:()=>simEnabled || (!serialEnabled) || serialConnected},
-      {key:"relay",   check:()=>!lockoutLatched},
-    ];
-    const INSPECTION_STEP_INFO = {
-      link:{labelKey:"inspectionLabelLink", descKey:"inspectionDescLink"},
-      serial:{label:"WebSerial", descKey:"inspectionDescSerial"},
-      switch:{labelKey:"inspectionLabelSwitch", descKey:"inspectionDescSwitch"},
-      relay:{label:"RelaySafe/LOCKOUT", descKey:"inspectionDescRelay"}
-    };
 
     // ✅ DOM 캐시
     const el = {};
@@ -5610,80 +5214,27 @@ function requestMobileMockup3dMesh(){
       homeNextSibling: null
     };
     const CONTROLS_MOBILE_CLASS = "controls-mobile-hidden";
-    const MAX_VISIBLE_LOG = 500;
 
     let webcamStream = null;
-    let webcamRequestGeneration = 0;
-    let selectedWebcamDeviceId = "";
-    const CAMERA_SIM_SOURCE_ID = "__flash7_sim__";
     let cameraSimSourceActive = true;
 
     // ✅ 연결 상태 안정화(히스테리시스) - CONNECT/DISCONNECT 깜빡임 방지
     let connOk = false;
     let lastOkMs = Date.now();          // 마지막 정상 샘플 수신 시각
-    let failStreak = 0;                // 연속 실패 횟수
-    let unstableToastShown = false;
     let flashLinkUiRole = "avionics";
     let flashLinkUiLinked = false;
     let flashLinkUiRemoteValid = false;
-    let flashLinkUiRxHz = 0;
-    let flashLinkUiLossPermille = 0;
-    let flashLinkUiRssiDbm = NaN;
-    let flashLinkUiRssiValid = false;
-    let flashLinkUiPeer = "--";
-    let flashLinkUiHasStatus = false;
     let flashLinkUiNodeId = 1;
-    let flashLinkUiTargetNodeId = 1;
     let flashLinkUiStage2Mode = false;
-    let flashLinkStage1Connected = false;
-    let flashLinkStage2Connected = false;
-    let flashLinkStage1Route = "direct";
-    let flashLinkStage1DirectConnected = false;
-    let flashLinkStage1RelayConnected = false;
-    let flashLinkStage2Route = "relay";
-    let flashLinkStage2DirectConnected = false;
-    let flashLinkStage2RelayConnected = false;
-    let flashLinkDisplayDataMode = null;
-    let flashLinkGroundBlanked = false;
-    const FLASH_LINK_CHART_WINDOW_MS = 30000;
-    const FLASH_LINK_CHART_SAMPLE_MS = 200;
-    const FLASH_LINK_CHART_MAX_POINTS = Math.ceil(FLASH_LINK_CHART_WINDOW_MS / FLASH_LINK_CHART_SAMPLE_MS) + 12;
-    const FLASH_LINK_CHART_STORAGE_KEY = "flash7_flash_link_chart_metric";
-    let flashLinkChartSamples = [];
-    let flashLinkChartMetric = "rssi";
     const dashboardStageLinkChartSamples = {1:[], 2:[]};
-    const dashboardStageLinkChartMetrics = {1:"rssi", 2:"rssi"};
-    const dashboardStageLinkChartLastSampleMs = {1:0, 2:0};
-    let dashboardSectionView = "telemetry";
-    let flashLinkChartLastSampleMs = 0;
-    let flashLinkChartRaf = 0;
-    let flashLinkChartResizeObserver = null;
-    let pendingOperationModeConfirm = null;
     let operationModeChangeBusy = false;
-    let lastConfirmedOperationMode = null;
-    let flashLinkRoleUnlockLastSeq = 0;
-    let flashLinkRoleUnlockLatched = false;
     let flashLinkRolePendingHardwareDraft = null;
     let flashLinkRoleConfigDraft = null;
     let flashLinkRoleConfigBusy = false;
     let flashLinkIdentityResetBusy = false;
     let firmwareUpdateUiBusy = false;
-    let firmwareUpdateFile = null;
-    let firmwareUpdateBuffer = null;
-    let firmwareUpdateSha256 = "";
-    let firmwareUpdateValidationError = "";
-    let firmwareUpdateStartedAt = 0;
-    let firmwareUpdateLastProgressAt = 0;
-    let firmwareUpdateLastProgressBytes = 0;
-    let firmwareUpdateSmoothedBytesPerSec = 0;
-    let firmwareUpdateTarget = "local";
-    let flashLinkRoleConfigLastConfirmedKey = "";
-    let flashLinkStage2MismatchDetected = false;
     let flashLinkStage2MismatchDismissed = false;
     let flashLinkStage2MismatchSuppressUntil = 0;
-    const FLASH_LINK_REPORT_DURATION_MS = 60000;
-    const FLASH_LINK_REPORT_COUNTDOWN_SEC = 3;
-    const FLASH_LINK_REPORT_SAMPLE_MS = 200;
     const flashLinkReportState = {
       phase: "idle",
       introStep: 1,
@@ -5701,35 +5252,20 @@ function requestMobileMockup3dMesh(){
     let latestAvionicsStorageOkMs = 0;
 
     const DISCONNECT_GRACE_MS = 5000;  // 이 시간 동안 샘플이 없으면 끊김 후보
-    const FAIL_STREAK_LIMIT   = 20;    // 연속 실패가 이 이상이고, grace도 지났으면 DISCONNECTED
     function targetStreamHz(){ return flashLinkUiStage2Mode ? 50 : 100; }
     function rxHzWarnThreshold(){ return flashLinkUiStage2Mode ? 35 : 75; }
     function rxHzRecoverThreshold(){ return flashLinkUiStage2Mode ? 45 : 90; }
-    const DATA_TIMEOUT_ALARM_MS = 4500;
-    let lastWsQueueDropCount = 0;
 
-    // ✅ 엔드포인트 “기억” (매번 3개 다 두드리지 않게)
-    let preferredEndpoint = "/stream";
-    const ENDPOINTS = ["/stream", "/data"];
 
     // ✅ WebSocket 스트림
     let wsSocket = null;
     let wsConnected = false;
     let wsRetryTimer = null;
-    let wsRetryMs = 300;
     let wsLastMsgMs = 0;
-    let wsConnectStartedMs = 0;
-    let wsLastOpenAttemptMs = 0;
-    const WS_FRESH_MS = 1800;
-    const WS_RETRY_MAX_MS = 1600;
-    const WS_CONNECT_TIMEOUT_MS = 2800;
     const BOARD_FALLBACK_HTTP = "http://192.168.4.1";
     const API_BASE_STORAGE_KEY = "flash7_api_base";
     let wsEverConnected = false;
-    let wsBootOpenBeaconSent = false;
-    let wsBootErrorBeaconSent = false;
     let wsAlertDismissed = false;
-    let lastWsAlertActive = false;
     const wsLogSilent = (
       location.protocol === "file:" ||
       location.hostname === "localhost" ||

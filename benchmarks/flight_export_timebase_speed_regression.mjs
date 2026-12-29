@@ -82,7 +82,7 @@ const horizontalHelperStart = coreSource.indexOf(
   "function getModelRocketHorizontalRangeLimitM"
 );
 const horizontalHelperEnd = coreSource.indexOf(
-  "const POLL_INTERVAL",
+  "const SIM_SAMPLE_HZ",
   horizontalHelperStart
 );
 assert.ok(
@@ -633,7 +633,7 @@ assert.doesNotMatch(
 );
 assert.match(
   reportSource,
-  /launchElapsedSec,\s*reportFastAltitudeSpeedMps\s*\)/,
+  /launchElapsedSec,\s*altitudeSeries\.fastSpeedMps\s*\)/,
   "legacy trajectory speed must receive the fast barometric correction component"
 );
 assert.doesNotMatch(

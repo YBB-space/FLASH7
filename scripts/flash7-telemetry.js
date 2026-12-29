@@ -1,4 +1,57 @@
 /* FLASH7 runtime module: flash7-telemetry.js. Loaded in manifest order by flash7-loader.js. */
+    let quickAltitudeRateHistory = [];
+    let quickVelocityHistory = [];
+    let quickSpeedHistory = [];
+    let gyroSpeedHistory = [];
+    const SAMPLE_HISTORY_MAX = 10000;
+    const RAW_LOG_MAX   = 20000;
+    const HISTORY_TRIM_CHUNK = 256;
+    const IGN_PRESSURE_WINDOW_THRESHOLD_MPA = 0.3;
+    const IGN_PRE_WINDOW_MS    = 2000;
+    const IGN_POST_WINDOW_MS   = 1000;
+    let prevStForIgn = 0;
+    const missionAlarmEventKeys = new Set();
+    const MAX_POINTS         = 300;
+    // Keep the main console and OBS HUD on the same visible sample cadence.
+    // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
+    // settles near 30 Hz without running the full DOM path for every packet.
+    const UI_SAMPLE_SKIP     = 2;
+    const CHART_MIN_INTERVAL = 40;
+    let lastChartRedraw = 0;
+    let telemetryUiSampleCounter = 0;
+    let rxWindowStartMs = 0;
+    let rxWindowCount = 0;
+    let sampleRateWindowStartMs = 0;
+    let sampleRateWindowCount = 0;
+    let lastSampleTimelineMs = NaN;
+    let prevSwState = null;
+    let prevIcState = null;
+    let prevGsState = null;
+    let prevSmState = null;
+    let localTplusStartMs = null;
+    let igniterAbortSent = false;
+    let lastLockoutToastMs = 0;
+    let lastLoadcellErrorActive = null;
+    // PERF load is an instant ratio (ct/lt) sampled at high rate.
+    // Light smoothing avoids visually misleading 100%/40% flapping.
+    const PERF_LOAD_EMA_ALPHA = 0.18;
+    let lastPerfCpuUs = null;
+    let lastPerfLoopUs = null;
+    const THRUST_GAUGE_MAX_KGF = 10;
+    const THRUST_GAUGE_MAX_LBF = 22;
+    let lastLoadcellReadyFlag = null;
+    let lastLoadcellHzDisplay = 0;
+    let lastLoadcellHzDisplayMs = 0;
+    const LOADCELL_HZ_FAULT_MIN = 1;
+    const LOADCELL_HZ_FAULT_HOLD_MS = 4000;
+    const LOADCELL_HZ_DISPLAY_HOLD_MS = 1500;
+    const LOADCELL_ERROR_TOAST_HOLD_MS = 2500;
+    const LOADCELL_ERROR_TOAST_DEBOUNCE_MS = 30000;
+    const REBOOT_WAIT_MIN_VISIBLE_MS = 1200;
+    let loadcellRateLowSinceMs = 0;
+    let loadcellErrorSinceMs = 0;
+    let lastLoadcellErrorToastMs = 0;
+
     let stage2EarlyApogeeCommandBusy = false;
 
     function setStage2EarlyApogeeOverlayVisible(visible){
@@ -275,96 +328,64 @@
       if(refreshExportControls) updateExportGuardUi();
     }
 
-    function onIncomingSample(data, srcTag, opts){
-      const src = String(srcTag || "").toUpperCase();
-      const isReplaySample = (src === "REPLAY");
-      const sampleOptions = opts || {};
-      const isFastReplaySeek = isReplaySample && !!sampleOptions.fastSeek;
-      const forceReplayUi = isReplaySample && !!sampleOptions.forceUi;
-      let flashLinkWaitingForRemote = false;
-      if(isReplayDataSourceActive){
-        if(!isReplaySample) return;
-      }else if(isReplaySample){
-        return;
-      }
-      recordWelcomeBoardLink(data,src);
-      if(!isFastReplaySeek) telemetryUiSampleCounter++;
-      const shouldRefreshUi = !isFastReplaySeek && (
-        sampleOptions.forceUi ||
-        telemetryUiSampleCounter === 1 ||
-        (simEnabled
-          ? (telemetryUiSampleCounter % 2 === 0)
-          : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
+    // Follows the mode and role that the board reports. Returns true while a ground
+    // board has no data from the vehicle yet.
+    function syncIncomingLinkMode(data){
+      const incomingMode = normalizeOperationModeValue(data.op_mode ?? data.operation_mode ?? "");
+      const incomingLinkMode = normalizeOperationModeValue(
+        data.link_mode ?? data.transport_mode ?? data.communication_mode ?? data.op_mode ?? data.operation_mode ?? ""
       );
-      if(!isFastReplaySeek){
-        handleMissionAlarmTelemetry(data, src, isReplaySample, resolveTelemetryStageId(data));
-        ingestStageTelemetryBundle(data, src, isReplaySample, shouldRefreshUi);
-        if(!isReplaySample && data && Array.isArray(data.stage_telemetry)){
-          data.stage_telemetry.forEach((stageSample)=>maybeShowBrownoutWarning(stageSample));
+      const incomingRoleRaw = data.flash_link_role ?? data.fl_role ?? null;
+      const incomingRole = normalizeFlashLinkRole(incomingRoleRaw);
+      if(incomingRoleRaw != null && uiSettings && !flashLinkRoleConfigBusy && !isFlashLinkRoleConfigOpen()){
+        uiSettings.flashLinkRole = incomingRole;
+      }
+      syncGpsClockFromTelemetry(data);
+      const remoteValid = Number(data.fl_remote_valid ?? data.flash_link_remote_valid ?? 0) !== 0;
+      const linkActive = incomingLinkMode === "flash_link" ||
+        Number(data.fl_link ?? data.flash_link_connected ?? 0) !== 0;
+      const incomingDataMode = normalizeDataModeValue(
+        data.data_mode ?? data.remote_op_mode ?? data.flash_link_data_mode ??
+          (incomingMode === "flash_link" ? null : incomingMode),
+        null
+      );
+      const canDisplayDataMode = linkActive && (incomingRole !== "ground" || remoteValid);
+      if(canDisplayDataMode && incomingDataMode){
+        setFlashLinkDisplayDataMode(incomingDataMode);
+      }else{
+        setFlashLinkDisplayDataMode(null);
+      }
+      const pendingModeChange = isOperationModeConfirmPending();
+      if(incomingLinkMode === "flash_link" && uiSettings && document.activeElement !== null && !pendingModeChange){
+        if(uiSettings.opMode !== "flash_link"){
+          uiSettings.opMode = "flash_link";
+          saveSettings();
+          applySettingsToUI();
         }
       }
-      if(!isFastReplaySeek && typeof window !== "undefined"){
-        window.__flashLastSample = data;
-        window.__flashLastSampleSrc = src;
-        window.__flashLastSampleAt = Date.now();
+      if(incomingLinkMode === "flash_link" && incomingRole === "ground" && !remoteValid){
+        if(uiSettings && uiSettings.opMode !== "flash_link" && !pendingModeChange){
+          uiSettings.opMode = "flash_link";
+          saveSettings();
+          applySettingsToUI();
+        }
+        return true;
       }
-      if(!isFastReplaySeek){
-        handleFlashLinkRoleHardwareUnlock(data, isReplaySample);
-      }
-      if(!isReplaySample && data){
-        const incomingMode = normalizeOperationModeValue(data.op_mode ?? data.operation_mode ?? "");
-        const incomingLinkMode = normalizeOperationModeValue(
-          data.link_mode ?? data.transport_mode ?? data.communication_mode ?? data.op_mode ?? data.operation_mode ?? ""
-        );
-        const incomingRoleRaw = data.flash_link_role ?? data.fl_role ?? null;
-        const incomingRole = normalizeFlashLinkRole(incomingRoleRaw);
-        if(incomingRoleRaw != null && uiSettings && !flashLinkRoleConfigBusy && !isFlashLinkRoleConfigOpen()){
-          uiSettings.flashLinkRole = incomingRole;
-        }
-        syncGpsClockFromTelemetry(data);
-        const remoteValid = Number(data.fl_remote_valid ?? data.flash_link_remote_valid ?? 0) !== 0;
-        const linkActive = incomingLinkMode === "flash_link" ||
-          Number(data.fl_link ?? data.flash_link_connected ?? 0) !== 0;
-        const incomingDataMode = normalizeDataModeValue(
-          data.data_mode ?? data.remote_op_mode ?? data.flash_link_data_mode ??
-            (incomingMode === "flash_link" ? null : incomingMode),
-          null
-        );
-        const canDisplayDataMode = linkActive && (incomingRole !== "ground" || remoteValid);
-        if(canDisplayDataMode && incomingDataMode){
-          setFlashLinkDisplayDataMode(incomingDataMode);
-        }else{
-          setFlashLinkDisplayDataMode(null);
-        }
-        const pendingModeChange = isOperationModeConfirmPending();
-        if(incomingLinkMode === "flash_link" && uiSettings && document.activeElement !== null && !pendingModeChange){
-          if(uiSettings.opMode !== "flash_link"){
-            uiSettings.opMode = "flash_link";
-            saveSettings();
-            applySettingsToUI();
-          }
-        }
-        if(incomingLinkMode === "flash_link" && incomingRole === "ground" && !remoteValid){
-          if(uiSettings && uiSettings.opMode !== "flash_link" && !pendingModeChange){
-            uiSettings.opMode = "flash_link";
-            saveSettings();
-            applySettingsToUI();
-          }
-          flashLinkWaitingForRemote = true;
-        }
-      }
-      const nowOk = Date.now();
-      if(src === "SER") lastSerialSampleAt = nowOk;
-      if(rxWindowStartMs === 0) rxWindowStartMs = nowOk;
+      return false;
+    }
+
+    function countReceivedSample(nowMs){
+      if(rxWindowStartMs === 0) rxWindowStartMs = nowMs;
       rxWindowCount++;
-      const winMs = nowOk - rxWindowStartMs;
+      const winMs = nowMs - rxWindowStartMs;
       if(winMs >= 1000){
         rxHzWindow = Math.round((rxWindowCount * 1000) / winMs);
-        rxWindowStartMs = nowOk;
+        rxWindowStartMs = nowMs;
         rxWindowCount = 0;
       }
-      lastOkMs = nowOk;
-      failStreak = 0;
+    }
+
+    function finishRebootConfirmOnSample(data, isReplaySample, nowMs){
       const rebootRemoteValid = Number(
         data && (data.fl_remote_valid ?? data.flash_link_remote_valid ?? 0)
       ) !== 0;
@@ -376,144 +397,105 @@
         !isReplaySample &&
         rebootConfirmStartedMs > 0 &&
         (!rebootWaitForRemoteLink || (rebootRemoteLinkDropped && rebootRemoteValid)) &&
-        (nowOk - rebootConfirmStartedMs) >= REBOOT_WAIT_MIN_VISIBLE_MS
+        (nowMs - rebootConfirmStartedMs) >= REBOOT_WAIT_MIN_VISIBLE_MS
       ){
         hideRebootConfirm();
       }
+    }
 
-      if(!connOk){
-        connOk = true;
-        unstableToastShown = false;
-        disconnectedLogged = false;
-        if(!isFastReplaySeek){
-          updateConnectionUI(true);
-          addLogLine(t("linkEstablished", {src:srcTag}), "NET");
-          // A simulation announces itself; it must not claim that a board is connected.
-          if(!simEnabled) showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
+    function showFlashLinkWaitingForRemote(data, nowMs, shouldRefreshUi){
+      updateFlashLinkStatusUi(data, shouldRefreshUi);
+      if(shouldRefreshUi){
+        const offlineText = getFlashLinkGroundStatusText() || "ALTIS INTELLIGENT LINK1";
+        if(el.connStatusText) el.connStatusText.textContent = offlineText;
+        if(el.statusBar){
+          el.statusBar.classList.remove("is-online");
+          el.statusBar.classList.add("is-offline");
         }
+        applyFlashLinkGroundWaitingUi(false);
+        syncMobileBoardHeader();
       }
-      if(!isReplaySample){
-        maybeShowBrownoutWarning(data);
+      if(stageTelemetryModeActive){
+        applyActiveStageGyroAttitude(nowMs);
+        if(shouldRefreshUi) syncCameraHud(buildCameraHudStageValues({}));
       }
-      if(flashLinkWaitingForRemote){
-        updateFlashLinkStatusUi(data, shouldRefreshUi);
-        if(shouldRefreshUi){
-          const offlineText = getFlashLinkGroundStatusText() || "ALTIS INTELLIGENT LINK1";
-          if(el.connStatusText) el.connStatusText.textContent = offlineText;
-          
-          if(el.statusBar){
-            el.statusBar.classList.remove("is-online");
-            el.statusBar.classList.add("is-offline");
-          }
-          applyFlashLinkGroundWaitingUi(false);
-          syncMobileBoardHeader();
-        }
-        if(stageTelemetryModeActive){
-          applyActiveStageGyroAttitude(nowOk);
-          if(shouldRefreshUi) syncCameraHud(buildCameraHudStageValues({}));
-        }
-        return;
-      }
-      clearFlashLinkGroundWaitingUi();
-      const dataOrigin = normalizeDataOrigin(data);
-      data.data_origin = dataOrigin;
-      currentDataOrigin = dataOrigin;
-      if(!isReplaySample) applyFlightDataLoggingTelemetry(data);
-      {
-        const applyTelemetryStorageInfo = (origin, usedRaw, capacityRaw, recordsRaw, stageNodeRaw)=>{
-          const telemetryCapacity = Number(capacityRaw);
-          if(!isFinite(telemetryCapacity) || telemetryCapacity <= 0) return false;
-          const telemetryUsed = Math.max(0, Number(usedRaw) || 0);
-          const telemetryRecordCount = Math.max(0, Number(recordsRaw) || 0);
-          const stageNode = normalizeStorageStageNode(stageNodeRaw);
-          const telemetryStorageInfo = {
-            ready:true,
-            used_bytes:telemetryUsed,
-            capacity_bytes:telemetryCapacity,
-            chip_capacity_bytes:telemetryCapacity,
-            record_count:telemetryRecordCount,
-            used_percent:Math.max(0, Math.min(100, (telemetryUsed / telemetryCapacity) * 100)),
-            record_hz:200,
-            selected_spi_hz:4000000,
-            updated_at:Date.now()
-          };
-          if(origin === "avionics"){
-            if(stageNode){
-              telemetryStorageInfo.stage_node = stageNode;
-              latestAvionicsStorageByStage[stageNode] = Object.assign(
-                {},
-                latestAvionicsStorageByStage[stageNode] || {},
-                telemetryStorageInfo
-              );
-            }
-            const primaryStorageUpdate = stageNode === 1 || !stageNode;
-            if(primaryStorageUpdate){
-              latestAvionicsStorageInfo = stageNode
-                ? latestAvionicsStorageByStage[stageNode]
-                : telemetryStorageInfo;
-              latestAvionicsStorageOkMs = Date.now();
-            }
-          }else{
-            latestSpiFlashStorageInfo = telemetryStorageInfo;
-            latestSpiFlashStorageOkMs = Date.now();
-            spiFlashReadyState = true;
-          }
-          return true;
-        };
-        let storageChanged = false;
-        if(
-          data.storage_capacity_bytes != null ||
-          data.storage_used_bytes != null ||
-          data.storage_records != null
-        ){
-          storageChanged = applyTelemetryStorageInfo(
-            "local",
-            data.storage_used_bytes,
-            data.storage_capacity_bytes,
-            data.storage_records
-          ) || storageChanged;
-        }
-        if(
-          data.remote_storage_capacity_bytes != null ||
-          data.remote_storage_used_bytes != null ||
-          data.remote_storage_records != null
-        ){
-          storageChanged = applyTelemetryStorageInfo(
-            dataOrigin === "avionics" ? "avionics" : "local",
-            data.remote_storage_used_bytes,
-            data.remote_storage_capacity_bytes,
-            data.remote_storage_records,
-            data.fl_target ?? data.flash_link_target_node_id
-          ) || storageChanged;
-        }
-        if(storageChanged){
-          if(shouldRefreshUi) syncStoragePreview();
-          processSequenceStorageGuardUpdate({notifyCritical:!isReplaySample});
-        }
-      }
-      // HTTP fallback로만 살아난 상황에서는 WS를 다시 붙여준다.
-      if(src === "WIFI" && !wsConnected && !wsRetryTimer){
-        const socketState = wsSocket ? wsSocket.readyState : WebSocket.CLOSED;
-        if(socketState !== WebSocket.CONNECTING && socketState !== WebSocket.OPEN){
-          scheduleWsReconnect("http alive");
-        }
-      }
+    }
 
-      sampleCounter++;
+    function applyTelemetryStorageInfo(origin, usedRaw, capacityRaw, recordsRaw, stageNodeRaw){
+      const telemetryCapacity = Number(capacityRaw);
+      if(!isFinite(telemetryCapacity) || telemetryCapacity <= 0) return false;
+      const telemetryUsed = Math.max(0, Number(usedRaw) || 0);
+      const telemetryRecordCount = Math.max(0, Number(recordsRaw) || 0);
+      const stageNode = normalizeStorageStageNode(stageNodeRaw);
+      const telemetryStorageInfo = {
+        ready:true,
+        used_bytes:telemetryUsed,
+        capacity_bytes:telemetryCapacity,
+        chip_capacity_bytes:telemetryCapacity,
+        record_count:telemetryRecordCount,
+        used_percent:Math.max(0, Math.min(100, (telemetryUsed / telemetryCapacity) * 100)),
+        record_hz:200,
+        selected_spi_hz:4000000,
+        updated_at:Date.now()
+      };
+      if(origin === "avionics"){
+        if(stageNode){
+          telemetryStorageInfo.stage_node = stageNode;
+          latestAvionicsStorageByStage[stageNode] = Object.assign(
+            {},
+            latestAvionicsStorageByStage[stageNode] || {},
+            telemetryStorageInfo
+          );
+        }
+        const primaryStorageUpdate = stageNode === 1 || !stageNode;
+        if(primaryStorageUpdate){
+          latestAvionicsStorageInfo = stageNode
+            ? latestAvionicsStorageByStage[stageNode]
+            : telemetryStorageInfo;
+          latestAvionicsStorageOkMs = Date.now();
+        }
+      }else{
+        latestSpiFlashStorageInfo = telemetryStorageInfo;
+        latestSpiFlashStorageOkMs = Date.now();
+        spiFlashReadyState = true;
+      }
+      return true;
+    }
 
-      const nowDate=new Date();
-      const hostTimeMs=nowDate.getTime();
-      const timeIso=nowDate.toISOString();
-      const rawReplayTsMs = Number(data && data._replayTsMs);
-      const rawUptimeMs = Number(data && (data.ut != null ? data.ut : data.uptime_ms));
-      const replayTimelineMs = isFinite(rawReplayTsMs) ? rawReplayTsMs : NaN;
-      const uptimeTimelineMs = isFinite(rawUptimeMs) ? rawUptimeMs : NaN;
-      const timelineMs = isReplaySample
-        ? (isFinite(replayTimelineMs) ? replayTimelineMs : hostTimeMs)
-        : (isFinite(uptimeTimelineMs) ? uptimeTimelineMs : hostTimeMs);
-      const timeMs = timelineMs;
-      if(firstSampleMs === null || !isFinite(firstSampleMs)) firstSampleMs = timelineMs;
-      const elapsedMs = Math.max(0, timelineMs - firstSampleMs);
+    function applyTelemetryStorageFields(data, dataOrigin, isReplaySample, shouldRefreshUi){
+      let storageChanged = false;
+      if(
+        data.storage_capacity_bytes != null ||
+        data.storage_used_bytes != null ||
+        data.storage_records != null
+      ){
+        storageChanged = applyTelemetryStorageInfo(
+          "local",
+          data.storage_used_bytes,
+          data.storage_capacity_bytes,
+          data.storage_records
+        ) || storageChanged;
+      }
+      if(
+        data.remote_storage_capacity_bytes != null ||
+        data.remote_storage_used_bytes != null ||
+        data.remote_storage_records != null
+      ){
+        storageChanged = applyTelemetryStorageInfo(
+          dataOrigin === "avionics" ? "avionics" : "local",
+          data.remote_storage_used_bytes,
+          data.remote_storage_capacity_bytes,
+          data.remote_storage_records,
+          data.fl_target ?? data.flash_link_target_node_id
+        ) || storageChanged;
+      }
+      if(storageChanged){
+        if(shouldRefreshUi) syncStoragePreview();
+        processSequenceStorageGuardUpdate({notifyCritical:!isReplaySample});
+      }
+    }
+
+    function updateSampleRateWindow(timelineMs){
       if(isFinite(timelineMs)){
         if(sampleRateWindowStartMs === 0){
           sampleRateWindowStartMs = timelineMs;
@@ -529,7 +511,9 @@
         }
         lastSampleTimelineMs = timelineMs;
       }
+    }
 
+    function updateLoadcellFromTelemetry(data, {hostTimeMs, elapsedMs, isReplaySample, isFastReplaySeek, shouldRefreshUi}){
       const thrustVal = Number(data.t  != null ? data.t  : (data.thrust   ?? 0));
       const thrustHasData = (data.t != null || data.thrust != null);
       const hxHz = Number(data.hz != null ? data.hz : (data.hx_hz ?? 0));
@@ -603,6 +587,519 @@
       if(!isFastReplaySeek){
         updateLoadcellLiveValue(loadcellErrorActive ? null : thrustVal, shouldRefreshUi);
       }
+      return {thrustVal, hxHz, hxHzDisplay, thrustMissing};
+    }
+
+    function updatePerfLoad(perfLoadPct, ctUs, ltUs, nowMs){
+      if(isFinite(perfLoadPct)){
+        lastPerfLoadRawPct = Number(perfLoadPct);
+        if(lastPerfLoadPct == null || !isFinite(Number(lastPerfLoadPct))){
+          lastPerfLoadPct = Number(perfLoadPct);
+        }else{
+          const prev = Number(lastPerfLoadPct);
+          const smoothed = prev + ((Number(perfLoadPct) - prev) * PERF_LOAD_EMA_ALPHA);
+          lastPerfLoadPct = Math.max(0, Math.min(100, smoothed));
+        }
+        lastPerfCpuUs = isFinite(ctUs) ? ctUs : null;
+        lastPerfLoopUs = isFinite(ltUs) ? ltUs : null;
+        lastPerfSampleMs = nowMs;
+      }
+    }
+
+    function updateBatteryAndChipTemp(data){
+      const battRaw = data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv ?? null;
+      if(battRaw != null && isFinite(Number(battRaw))){
+        lastBatteryV = Number(battRaw);
+      }
+      const battPctRaw = data.bp ?? data.batt_pct ?? data.battery_pct ?? null;
+      if(battPctRaw != null && isFinite(Number(battPctRaw))){
+        const pct = Math.max(0, Math.min(100, Number(battPctRaw)));
+        lastBatteryPct = pct;
+      }
+      const chipTempOkRaw = data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk ?? null;
+      const chipTempRaw = data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp ?? null;
+      const chipTempOk = (chipTempOkRaw == null) ? true : (Number(chipTempOkRaw) !== 0);
+      if(chipTempRaw != null && chipTempOk && isFinite(Number(chipTempRaw))){
+        const parsedChipTemp = Number(chipTempRaw);
+        if(lastChipTempSampleMs === 0 && chipTempHistory.length){
+          for(let i=0;i<chipTempHistory.length;i++) chipTempHistory[i] = parsedChipTemp;
+        }
+        lastChipTempC = parsedChipTemp;
+        lastChipTempSampleMs = Date.now();
+      }
+    }
+
+    // Copies settings that the board reports into the app. A field that the user is editing
+    // right now keeps the value on screen.
+    function applyBoardSettingsTelemetry(data){
+      const activeEl = document.activeElement;
+      const settingRoles = !flashLinkRoleConfigBusy && !isFlashLinkRoleConfigOpen();
+      let changed = false;
+      const apply = (key, value)=>{
+        if(value === uiSettings[key]) return;
+        uiSettings[key] = value;
+        changed = true;
+      };
+      const applyNumber = (key, raw, min, max, scale)=>{
+        if(raw == null || !isFinite(Number(raw))) return;
+        apply(key, Math.max(min, Math.min(max, Math.round(Number(raw) / (scale || 1)))));
+      };
+      const opMode = data.link_mode ?? data.transport_mode ?? data.op_mode ?? data.operation_mode ?? null;
+      if(opMode != null){
+        confirmOperationModeFromBoard(normalizeOperationModeValue(opMode));
+        if(activeEl !== null && !isOperationModeConfirmPending()) apply("opMode", normalizeOperationModeValue(opMode));
+      }
+      const role = data.flash_link_role ?? data.fl_role ?? null;
+      if(role != null && settingRoles) apply("flashLinkRole", normalizeFlashLinkRole(role));
+      const dataMode = data.flash_link_data_mode ?? data.fl_data_mode ?? null;
+      if(dataMode != null && activeEl !== el.flashLinkDataModeSelect){
+        apply("flashLinkDataMode", normalizeDataModeValue(dataMode, uiSettings.flashLinkDataMode || "flight"));
+      }
+      const nodeId = data.flash_link_node_id ?? data.fl_node ?? null;
+      if(nodeId != null && settingRoles) apply("flashLinkNodeId", normalizeFlashLinkNodeId(nodeId));
+      const targetNodeId = data.flash_link_target_node_id ?? data.fl_target ?? null;
+      if(targetNodeId != null) apply("flashLinkTargetNodeId", normalizeFlashLinkNodeId(targetNodeId));
+      const stage2Mode = data.flash_link_stage2_mode ?? data.fl_stage2_mode ?? null;
+      if(stage2Mode != null && settingRoles) apply("flashLinkStage2Mode", Number(stage2Mode) !== 0);
+      if(activeEl !== el.ignTimeInput){
+        applyNumber("ignDurationMs", data.ign_ms ?? data.ignition_ms ?? data.ignDurationMs, 100, 3000);
+      }
+      if(activeEl !== el.countdownSecInput){
+        applyNumber("countdownSec", data.cd_ms ?? data.countdown_ms ?? data.countdownDurationMs, 3, 60, 1000);
+      }
+      const pyroChannel = data.daq_seq_pyro ?? data.daq_pyro ?? data.pyro_ch ?? null;
+      if(pyroChannel != null && activeEl !== el.daqSequencePyroSelect){
+        apply("daqSequencePyroChannel", normalizePyroChannel(pyroChannel, uiSettings.daqSequencePyroChannel || 1));
+      }
+      applyNumber("missionStage1SeparationBackupMs", data.mission_s1_sep_backup_ms, 500, 15000);
+      applyNumber("missionStage1EjectionDelayMs", data.mission_s1_eject_delay_ms, 100, 10000);
+      applyNumber("missionStage2EjectionDelayMs", data.mission_s2_eject_delay_ms, 8000, 30000);
+      applyNumber("missionLaunchGraceMs", data.mission_launch_grace_ms, 1000, 30000);
+      applyNumber("missionLinkLossMs", data.mission_link_loss_ms, 200, 5000);
+      applyNumber("missionStage1SeparationAngleDeg", data.mission_s1_sep_angle_deg, 0, 180);
+      applyNumber("missionStage1EjectionAngleDeg", data.mission_s1_eject_angle_deg, 0, 180);
+      applyNumber("missionStage2EjectionAngleDeg", data.mission_s2_eject_angle_deg, 0, 180);
+      if(changed){
+        saveSettings();
+        applySettingsToUI();
+      }
+    }
+
+    function resetSequenceState(){
+      currentSt = 0;
+      sequenceActive = false;
+      localTplusActive = false;
+      localTplusStartMs = null;
+    }
+    function clearPerformanceReadings(){
+      lastChipTempC = null;
+      lastPerfLoadPct = null;
+      lastPerfCpuUs = null;
+      lastPerfLoopUs = null;
+    }
+    // Values shown for the connected board. The recorded history stays.
+    function clearBoardReadings(){
+      clearPerformanceReadings();
+      lastThrustKgf = null;
+      lastBatteryV = null;
+      lastBatteryPct = null;
+      lastLoadcellRaw = null;
+      lastLoadcellRawValid = false;
+      lastLoadcellReadyFlag = null;
+      lastLoadcellSaturated = false;
+      loadcellErrorActive = false;
+      latestTelemetry = {sw:null, ic:null, rly:null, mode:null, uw:null, al:null, gs:0};
+      latestTelemetryGeo = null;
+    }
+    function resetReceivedSamples(){
+      thrustBaseHistory = [];
+      pressureBaseHistory = [];
+      quickAltitudeHistory = [];
+      quickAltitudeRateHistory = [];
+      quickVelocityHistory = [];
+      quickSpeedHistory = [];
+      gyroSpeedHistory = [];
+      chipTempHistory = [];
+      perfLoadHistory = [];
+      batteryPctHistory = [];
+      accelMagHistory = [];
+      ascentAccelHistory = [];
+      accelXHistory = [];
+      accelYHistory = [];
+      accelZHistory = [];
+      gyroXHistory = [];
+      gyroYHistory = [];
+      gyroZHistory = [];
+      chartTimeHistory = [];
+      sampleHistory = [];
+      logData = [];
+      logDataRevision = 0;
+      resetReportExported();
+      firstSampleMs = null;
+      sampleCounter = 0;
+      rxWindowStartMs = 0;
+      rxWindowCount = 0;
+      rxHzWindow = 0;
+      sampleRateWindowStartMs = 0;
+      sampleRateWindowCount = 0;
+      sampleRateHzWindow = 0;
+      lastSampleTimelineMs = NaN;
+      prevSwState = null;
+      prevIcState = null;
+      prevGsState = null;
+      prevSmState = null;
+      prevStForIgn = 0;
+      clearPerformanceReadings();
+      lastChipTempSampleMs = 0;
+      lastPerfLoadRawPct = null;
+      lastPerfSampleMs = 0;
+      ignitionAnalysis = createIgnitionAnalysis(null);
+      lastBurnSeconds = null;
+      lastStatusCode = -1;
+      resetQuickFlightMetricsState();
+    }
+
+    function updateSequenceStateFromTelemetry({sequenceStateCode, sequenceTimeMs, uw, ab, ar, allowClientTplusFallback}){
+      currentSt=sequenceStateCode;
+      if(isFirmwareSequenceRunningState(sequenceStateCode)){
+        clearSequenceWaiting();
+      }else if(sequenceStateCode === 0 && uw && sequenceTimeMs != null && Number(sequenceTimeMs) === 0){
+        missionStandbyUiActive = true;
+      }else if(sequenceStateCode === 0 && !uw){
+        missionStandbyUiActive = false;
+      }
+      sequenceActive = (
+        sequenceStateCode === 0 &&
+        (
+          !!uw ||
+          (sequenceTimeMs != null && isFinite(sequenceTimeMs) && Number(sequenceTimeMs) !== 0)
+        )
+      );
+      if(ar != null){
+        const mapped = mapAbortReasonCode(ar);
+        if(mapped){
+          lastAbortReason = mapped;
+        }else if(!ab){
+          lastAbortReason = null;
+        }
+      }
+      if(sequenceStateCode===3){
+        localTplusActive = false;
+        localTplusStartMs = null;
+      }else if(allowClientTplusFallback && sequenceStateCode===2){
+        if(localTplusStartMs===null) localTplusStartMs=Date.now();
+        localTplusActive = true;
+      }else if(sequenceStateCode===1 || !allowClientTplusFallback){
+        localTplusActive = false;
+        localTplusStartMs = null;
+      }else if(sequenceStateCode===0 && localTplusStartMs!=null){
+        localTplusActive = true;
+      }
+    }
+
+    function updateFirmwareIdentityFromTelemetry(data, shouldRefreshUi){
+      const firmwareMissionLocked =
+        data.mission_locked ?? data.missionLocked ?? null;
+      if(firmwareMissionLocked != null){
+        setMissionFirmwareCapability(
+          Number(firmwareMissionLocked) !== 0,
+          data.mission_source ?? data.missionSource ?? "",
+          Number(firmwareMissionLocked) !== 0 ? "BUILTIN_MISSION" : ""
+        );
+      }
+      const protocol = data.fw_protocol ?? data.fwProtocol ?? null;
+      const revision = String(protocol ?? "").match(/-b(\d+)/i);
+      let changed = false;
+      [
+        [el.hwBoardName, data.fw_board ?? data.fwBoard],
+        [el.hwFirmwareName, data.fw_program ?? data.fwProgram],
+        [el.hwProtocolName, revision ? ("ALTIS Intelligent b" + revision[1]) : protocol]
+      ].forEach(([node, value])=>{
+        if(!value || !node || node.textContent === String(value)) return;
+        node.textContent = String(value);
+        changed = true;
+      });
+      if(changed && shouldRefreshUi){
+        syncMobileSequenceStatus();
+        syncMobileBoardHeader();
+      }
+    }
+
+    function applyLockoutTelemetry(relayMask, isFastReplaySeek){
+      if(!lockoutLatched){
+        lockoutLatched = true;
+        lockoutRelayMask = relayMask || 0;
+        controlAuthority = false;
+        inspectionState = "failed";
+        const name = relayMaskName(lockoutRelayMask);
+        if(!isFastReplaySeek){
+          setLockoutVisual(true);
+          addLogLine(t("lockoutDetectedLog", {name}), "SAFE");
+          notifyAlarm("RELAY_LOCKOUT", {name}, {force:true});
+          showLockoutModal();
+        }
+      }else{
+        if(relayMask){
+          const nextMask = (lockoutRelayMask || 0) | relayMask;
+          if(nextMask !== lockoutRelayMask){
+            lockoutRelayMask = nextMask;
+            if(!isFastReplaySeek) setLockoutVisual(true);
+          }
+        }
+      }
+      if(!isFastReplaySeek) updateControlAccessUI(currentSt);
+    }
+
+    function updateIgnitionAnalysisFromTelemetry(data, {timeMs, sequenceStateCode, p, thrustVal, isFastReplaySeek}){
+      if(sequenceStateCode===2 && prevStForIgn!==2){
+        ignitionAnalysis=createIgnitionAnalysis(timeMs);
+        lastBurnSeconds = null;
+        if(!isFastReplaySeek){
+          addLogLine(t("ignitionSignal", {
+            window:IGN_PRESSURE_WINDOW_THRESHOLD_MPA.toFixed(1),
+            burn:IGN_PRESSURE_BURN_THRESHOLD_MPA.toFixed(1)
+          }),"IGN");
+        }
+      }
+
+      const pressureForIgn = Number(p);
+      const thrustForIgn = Number(thrustVal);
+      const firmwareIgnitionDelayMs = Number(data.ignition_delay_ms);
+      const firmwareIgnitionDelayValid = Number(data.ignition_delay_valid) !== 0 &&
+        isFinite(firmwareIgnitionDelayMs) && firmwareIgnitionDelayMs >= 0;
+      const pressureWindowReached = isFinite(pressureForIgn) && pressureForIgn >= IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
+      const pressureWindowAbove = isFinite(pressureForIgn) && pressureForIgn > IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
+      const thrustBurnActive = isFinite(thrustForIgn) && thrustForIgn >= IGN_THRUST_THRESHOLD;
+      if(
+        pressureWindowReached &&
+        ignitionAnalysis.windowCloseMs!=null &&
+        ignitionAnalysis.windowEndMs!=null &&
+        timeMs > ignitionAnalysis.windowEndMs
+      ){
+        ignitionAnalysis=createIgnitionAnalysis(sequenceStateCode===2 ? timeMs : null);
+        lastBurnSeconds = null;
+      }
+      if(ignitionAnalysis.ignStartMs==null && thrustBurnActive){
+        ignitionAnalysis.ignStartMs=timeMs;
+      }
+      let startedPressureWindow = false;
+      if(pressureWindowReached){
+        if(ignitionAnalysis.windowTriggerMs==null){
+          ignitionAnalysis.windowTriggerMs=timeMs;
+          ignitionAnalysis.windowStartMs=Math.max(0, timeMs-IGN_PRE_WINDOW_MS);
+          if(!isFastReplaySeek){
+            addLogLine(t("ignitionWindowLog", {thr:IGN_PRESSURE_WINDOW_THRESHOLD_MPA.toFixed(1)}),"IGN");
+          }
+          startedPressureWindow = true;
+        }else if(ignitionAnalysis.windowCloseMs!=null){
+          ignitionAnalysis.windowCloseMs=null;
+        }
+      }
+      if(ignitionAnalysis.windowTriggerMs!=null && ignitionAnalysis.windowCloseMs==null){
+        if(pressureWindowAbove || startedPressureWindow){
+          ignitionAnalysis.windowEndMs=timeMs+IGN_POST_WINDOW_MS;
+          if(!isFastReplaySeek) applyIgnitionChartWindow();
+        }else if(isFinite(pressureForIgn) && pressureForIgn <= IGN_PRESSURE_WINDOW_THRESHOLD_MPA){
+          ignitionAnalysis.windowCloseMs=timeMs;
+          ignitionAnalysis.windowEndMs=timeMs+IGN_POST_WINDOW_MS;
+          if(!isFastReplaySeek){
+            addLogLine(t("ignitionWindowClosedLog", {thr:IGN_PRESSURE_WINDOW_THRESHOLD_MPA.toFixed(1)}),"IGN");
+            applyIgnitionChartWindow();
+          }
+        }
+      }
+
+      if(firmwareIgnitionDelayValid){
+        ignitionAnalysis.delaySec = firmwareIgnitionDelayMs / 1000;
+      }
+
+      if(thrustBurnActive){
+        if(ignitionAnalysis.thresholdMs==null){
+          ignitionAnalysis.thresholdMs=timeMs;
+          if(!firmwareIgnitionDelayValid){
+            ignitionAnalysis.delaySec=(ignitionAnalysis.thresholdMs-ignitionAnalysis.ignStartMs)/1000.0;
+          }
+          if(!isFastReplaySeek){
+            addLogLine(t("ignitionThresholdLog", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3)}),"IGN");
+            showToast(t("ignitionThresholdToast", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3), safety:safetyLineSuffix()}),"ignite");
+          }
+        }
+        ignitionAnalysis.lastAboveMs=timeMs;
+        ignitionAnalysis.durationSec=Math.max(0,(ignitionAnalysis.lastAboveMs-ignitionAnalysis.thresholdMs)/1000.0);
+        ignitionAnalysis.hasData=true;
+      }else if(ignitionAnalysis.thresholdMs!=null && ignitionAnalysis.lastAboveMs!=null){
+        ignitionAnalysis.durationSec=Math.max(0,(ignitionAnalysis.lastAboveMs-ignitionAnalysis.thresholdMs)/1000.0);
+      }
+
+      if(prevStForIgn===2 && sequenceStateCode!==2 && ignitionAnalysis.ignStartMs!=null && !ignitionAnalysis.endNotified){
+        ignitionAnalysis.endNotified=true;
+        if(ignitionAnalysis.durationSec!=null){
+          if(!isFastReplaySeek){
+            addLogLine(t("ignitionEndLog", {dur:ignitionAnalysis.durationSec.toFixed(3)}),"IGN");
+            showToast(t("ignitionEndToast"),"info");
+          }
+        }else{
+          if(!isFastReplaySeek){
+            addLogLine(t("ignitionNoThrustLog"),"IGN");
+            showToast(t("ignitionNoThrustToast", {safety:safetyLineSuffix()}),"warn");
+          }
+        }
+      }
+      prevStForIgn=sequenceStateCode;
+    }
+
+    function buildOverlaySample(data, {isReplaySample, sequenceStateCode, sequenceTimeMs, flightPhaseInfo, quickAltitudeM, quickAltitudeRateMps, quickSpeedMps, quickTotalAccelG, swOn, icOn, thrustVal, p, ab}){
+      const fallbackStateText = String(
+        (flightPhaseInfo && flightPhaseInfo.label) ||
+        lastOverlayStateText ||
+        "--"
+      ).replace(/\s+/g, " ").trim() || "--";
+      const fallbackStateStatus =
+        (flightPhaseInfo && flightPhaseInfo.status) ||
+        lastOverlayStateStatus;
+      const liveHudValues = buildCameraHudStageValues({
+        stateText:fallbackStateText,
+        stateStatus:fallbackStateStatus,
+        st:sequenceStateCode,
+        td:sequenceTimeMs,
+        countdownTotalMs:Math.max(
+          3000,
+          Math.min(
+            60000,
+            Number(data.virtual_countdown_total_ms) ||
+              Number((uiSettings && uiSettings.countdownSec) || 10) * 1000
+          )
+        ),
+        altitudeM:quickAltitudeM,
+        altitudeRateMps:quickAltitudeRateMps,
+        speedMps:quickSpeedMps,
+        gforceG:quickTotalAccelG,
+        swOn,
+        icOn,
+        ignitionDelayMs:data.ignition_delay_ms,
+        ignitionDelayValid:data.ignition_delay_valid,
+        deploymentState:data.deployment_state,
+        deploymentFlags:data.deployment_flags,
+        flightPhaseCode:data.flight_phase_code,
+        missionAlarmEvents:data.mission_alarm_events,
+        missionAlarmTitle:data.mission_alarm_title,
+        missionAlarmMessage:data.mission_alarm_message
+      });
+      let storagePercent = NaN;
+      try{
+        storagePercent = getSpiFlashUsedPercent(getActiveStoragePreviewInfo());
+      }catch(_error){}
+      return Object.assign({}, liveHudValues, {
+        t:thrustVal,
+        p,
+        ab,
+        ts:Date.now(),
+        mission:String(
+          (el.missionName && el.missionName.value) ||
+          selectedMotorName ||
+          DEFAULT_MISSION_NAME ||
+          "FLASH7 MISSION"
+        ).trim(),
+        connected:liveHudValues.connected == null
+          ? !!(connOk || wsConnected || serialConnected || simEnabled || isReplaySample)
+          : !!liveHudValues.connected,
+        pyroChannel:normalizePyroChannel(
+          uiSettings && uiSettings.daqSequencePyroChannel,
+          1
+        ),
+        storagePercent:isFinite(storagePercent) ? storagePercent : null
+      });
+    }
+
+    function onIncomingSample(data, srcTag, opts){
+      const src = String(srcTag || "").toUpperCase();
+      const isReplaySample = (src === "REPLAY");
+      const sampleOptions = opts || {};
+      const isFastReplaySeek = isReplaySample && !!sampleOptions.fastSeek;
+      const forceReplayUi = isReplaySample && !!sampleOptions.forceUi;
+      if(isReplayDataSourceActive){
+        if(!isReplaySample) return;
+      }else if(isReplaySample){
+        return;
+      }
+      recordWelcomeBoardLink(data,src);
+      if(!isFastReplaySeek) telemetryUiSampleCounter++;
+      const shouldRefreshUi = !isFastReplaySeek && (
+        sampleOptions.forceUi ||
+        telemetryUiSampleCounter === 1 ||
+        (simEnabled
+          ? (telemetryUiSampleCounter % 2 === 0)
+          : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
+      );
+      if(!isFastReplaySeek){
+        handleMissionAlarmTelemetry(data, src, isReplaySample, resolveTelemetryStageId(data));
+        ingestStageTelemetryBundle(data, src, isReplaySample, shouldRefreshUi);
+        if(!isReplaySample && data && Array.isArray(data.stage_telemetry)){
+          data.stage_telemetry.forEach((stageSample)=>maybeShowBrownoutWarning(stageSample));
+        }
+      }
+      if(!isFastReplaySeek && typeof window !== "undefined"){
+        window.__flashLastSample = data;
+        window.__flashLastSampleSrc = src;
+        window.__flashLastSampleAt = Date.now();
+      }
+      if(!isFastReplaySeek){
+        handleFlashLinkRoleHardwareUnlock(data, isReplaySample);
+      }
+      const flashLinkWaitingForRemote = !isReplaySample && !!data && syncIncomingLinkMode(data);
+      const nowOk = Date.now();
+      if(src === "SER") lastSerialSampleAt = nowOk;
+      countReceivedSample(nowOk);
+      const linkEstablished = markBoardLinkUp(nowOk);
+      finishRebootConfirmOnSample(data, isReplaySample, nowOk);
+
+      if(linkEstablished && !isFastReplaySeek){
+        updateConnectionUI(true);
+        addLogLine(t("linkEstablished", {src:srcTag}), "NET");
+        // A simulation announces itself; it must not claim that a board is connected.
+        if(!simEnabled) showToast(t("linkEstablishedToast", {src:srcTag}), "success", {duration:2600});
+      }
+      if(!isReplaySample){
+        maybeShowBrownoutWarning(data);
+      }
+      if(flashLinkWaitingForRemote){
+        showFlashLinkWaitingForRemote(data, nowOk, shouldRefreshUi);
+        return;
+      }
+      clearFlashLinkGroundWaitingUi();
+      const dataOrigin = normalizeDataOrigin(data);
+      data.data_origin = dataOrigin;
+      currentDataOrigin = dataOrigin;
+      if(!isReplaySample) applyFlightDataLoggingTelemetry(data);
+      applyTelemetryStorageFields(data, dataOrigin, isReplaySample, shouldRefreshUi);
+      // HTTP fallback로만 살아난 상황에서는 WS를 다시 붙여준다.
+      if(src === "WIFI" && !wsConnected && !wsRetryTimer){
+        const socketState = wsSocket ? wsSocket.readyState : WebSocket.CLOSED;
+        if(socketState !== WebSocket.CONNECTING && socketState !== WebSocket.OPEN){
+          scheduleWsReconnect("http alive");
+        }
+      }
+
+      sampleCounter++;
+
+      const nowDate=new Date();
+      const hostTimeMs=nowDate.getTime();
+      const timeIso=nowDate.toISOString();
+      const rawReplayTsMs = Number(data && data._replayTsMs);
+      const rawUptimeMs = Number(data && (data.ut != null ? data.ut : data.uptime_ms));
+      const replayTimelineMs = isFinite(rawReplayTsMs) ? rawReplayTsMs : NaN;
+      const uptimeTimelineMs = isFinite(rawUptimeMs) ? rawUptimeMs : NaN;
+      const timelineMs = isReplaySample
+        ? (isFinite(replayTimelineMs) ? replayTimelineMs : hostTimeMs)
+        : (isFinite(uptimeTimelineMs) ? uptimeTimelineMs : hostTimeMs);
+      const timeMs = timelineMs;
+      if(firstSampleMs === null || !isFinite(firstSampleMs)) firstSampleMs = timelineMs;
+      const elapsedMs = Math.max(0, timelineMs - firstSampleMs);
+      updateSampleRateWindow(timelineMs);
+
+      const {thrustVal, hxHz, hxHzDisplay, thrustMissing} = updateLoadcellFromTelemetry(data, {
+        hostTimeMs, elapsedMs, isReplaySample, isFastReplaySeek, shouldRefreshUi
+      });
       const p   = parsePressureMpa(data);
       const ax  = Number(data.ax != null ? data.ax : (data.accel_x ?? data.ax_g ?? 0));
       const ay  = Number(data.ay != null ? data.ay : (data.accel_y ?? data.ay_g ?? 0));
@@ -621,19 +1118,7 @@
       const perfLoadPct = (isFinite(ctUs) && ctUs > 0 && isFinite(ltUs) && ltUs > 0)
         ? Math.max(0, Math.min(100, (ctUs / ltUs) * 100))
         : NaN;
-      if(isFinite(perfLoadPct)){
-        lastPerfLoadRawPct = Number(perfLoadPct);
-        if(lastPerfLoadPct == null || !isFinite(Number(lastPerfLoadPct))){
-          lastPerfLoadPct = Number(perfLoadPct);
-        }else{
-          const prev = Number(lastPerfLoadPct);
-          const smoothed = prev + ((Number(perfLoadPct) - prev) * PERF_LOAD_EMA_ALPHA);
-          lastPerfLoadPct = Math.max(0, Math.min(100, smoothed));
-        }
-        lastPerfCpuUs = isFinite(ctUs) ? ctUs : null;
-        lastPerfLoopUs = isFinite(ltUs) ? ltUs : null;
-        lastPerfSampleMs = hostTimeMs;
-      }
+      updatePerfLoad(perfLoadPct, ctUs, ltUs, hostTimeMs);
 
       const swRaw  = (data.s  != null ? data.s  : (data.sw  != null ? data.sw  : null));
       const icRaw  = (data.ic != null ? data.ic : (data.ign != null ? data.ign : null));
@@ -700,129 +1185,9 @@
       // ✅ LOCKOUT 필드 매칭(펌웨어: rf/rm 우선)
       const lko = Number(data.lko ?? data.lockout ?? data.rf ?? 0);
       const rm  = Number(data.rm  ?? data.rmask   ?? data.rm ?? 0);
-      const battRaw = data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv ?? null;
-      if(battRaw != null && isFinite(Number(battRaw))){
-        lastBatteryV = Number(battRaw);
-      }
-      const battPctRaw = data.bp ?? data.batt_pct ?? data.battery_pct ?? null;
-      if(battPctRaw != null && isFinite(Number(battPctRaw))){
-        const pct = Math.max(0, Math.min(100, Number(battPctRaw)));
-        lastBatteryPct = pct;
-      }
-      const chipTempOkRaw = data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk ?? null;
-      const chipTempRaw = data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp ?? null;
-      const chipTempOk = (chipTempOkRaw == null) ? true : (Number(chipTempOkRaw) !== 0);
-      if(chipTempRaw != null && chipTempOk && isFinite(Number(chipTempRaw))){
-        const parsedChipTemp = Number(chipTempRaw);
-        if(lastChipTempSampleMs === 0 && chipTempHistory.length){
-          for(let i=0;i<chipTempHistory.length;i++) chipTempHistory[i] = parsedChipTemp;
-        }
-        lastChipTempC = parsedChipTemp;
-        lastChipTempSampleMs = Date.now();
-      }
+      updateBatteryAndChipTemp(data);
 
-      if(uiSettings && !isReplaySample && !simEnabled){
-        const activeEl = document.activeElement;
-        const boardIgnRaw = data.ign_ms ?? data.ignition_ms ?? data.ignDurationMs ?? null;
-        const boardCdRaw = data.cd_ms ?? data.countdown_ms ?? data.countdownDurationMs ?? null;
-        const boardPyroRaw = data.daq_seq_pyro ?? data.daq_pyro ?? data.pyro_ch ?? null;
-        const missionTimingFields = [
-          ["missionStage1SeparationBackupMs", data.mission_s1_sep_backup_ms, 500, 15000],
-          ["missionStage1EjectionDelayMs", data.mission_s1_eject_delay_ms, 100, 10000],
-          ["missionStage2EjectionDelayMs", data.mission_s2_eject_delay_ms, 8000, 30000],
-          ["missionLaunchGraceMs", data.mission_launch_grace_ms, 1000, 30000],
-          ["missionLinkLossMs", data.mission_link_loss_ms, 200, 5000],
-          ["missionStage1SeparationAngleDeg", data.mission_s1_sep_angle_deg, 0, 180],
-          ["missionStage1EjectionAngleDeg", data.mission_s1_eject_angle_deg, 0, 180],
-          ["missionStage2EjectionAngleDeg", data.mission_s2_eject_angle_deg, 0, 180]
-        ];
-        const boardLinkModeRaw = data.link_mode ?? data.transport_mode ?? null;
-        const boardOpModeRaw = boardLinkModeRaw ?? data.op_mode ?? data.operation_mode ?? null;
-        const boardFlashLinkRoleRaw = data.flash_link_role ?? data.fl_role ?? null;
-        const boardFlashLinkDataModeRaw = data.flash_link_data_mode ?? data.fl_data_mode ?? null;
-        const boardFlashLinkNodeRaw = data.flash_link_node_id ?? data.fl_node ?? null;
-        const boardFlashLinkTargetRaw = data.flash_link_target_node_id ?? data.fl_target ?? null;
-        const boardFlashLinkStage2ModeRaw = data.flash_link_stage2_mode ?? data.fl_stage2_mode ?? null;
-        let boardSettingsChanged = false;
-        if(boardOpModeRaw != null && activeEl !== null){
-          const nextMode = normalizeOperationModeValue(boardOpModeRaw);
-          confirmOperationModeFromBoard(nextMode);
-          if(!isOperationModeConfirmPending() && nextMode !== uiSettings.opMode){
-            uiSettings.opMode = nextMode;
-            boardSettingsChanged = true;
-          }
-        }else if(boardOpModeRaw != null){
-          confirmOperationModeFromBoard(boardOpModeRaw);
-        }
-        if(boardFlashLinkRoleRaw != null && !flashLinkRoleConfigBusy && !isFlashLinkRoleConfigOpen()){
-          const nextFlashLinkRole = normalizeFlashLinkRole(boardFlashLinkRoleRaw);
-          if(nextFlashLinkRole !== uiSettings.flashLinkRole){
-            uiSettings.flashLinkRole = nextFlashLinkRole;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardFlashLinkDataModeRaw != null && activeEl !== el.flashLinkDataModeSelect){
-          const nextFlashLinkDataMode = normalizeDataModeValue(boardFlashLinkDataModeRaw, uiSettings.flashLinkDataMode || "flight");
-          if(nextFlashLinkDataMode !== uiSettings.flashLinkDataMode){
-            uiSettings.flashLinkDataMode = nextFlashLinkDataMode;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardFlashLinkNodeRaw != null && !flashLinkRoleConfigBusy && !isFlashLinkRoleConfigOpen()){
-          const nextNodeId = normalizeFlashLinkNodeId(boardFlashLinkNodeRaw);
-          if(nextNodeId !== uiSettings.flashLinkNodeId){
-            uiSettings.flashLinkNodeId = nextNodeId;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardFlashLinkTargetRaw != null){
-          const nextTargetNodeId = normalizeFlashLinkNodeId(boardFlashLinkTargetRaw);
-          if(nextTargetNodeId !== uiSettings.flashLinkTargetNodeId){
-            uiSettings.flashLinkTargetNodeId = nextTargetNodeId;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardFlashLinkStage2ModeRaw != null && !flashLinkRoleConfigBusy && !isFlashLinkRoleConfigOpen()){
-          const nextStage2Mode = Number(boardFlashLinkStage2ModeRaw) !== 0;
-          if(nextStage2Mode !== uiSettings.flashLinkStage2Mode){
-            uiSettings.flashLinkStage2Mode = nextStage2Mode;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardIgnRaw != null && activeEl !== el.ignTimeInput && isFinite(Number(boardIgnRaw))){
-          const nextIgn = Math.max(100, Math.min(3000, Math.round(Number(boardIgnRaw))));
-          if(nextIgn !== uiSettings.ignDurationMs){
-            uiSettings.ignDurationMs = nextIgn;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardCdRaw != null && activeEl !== el.countdownSecInput && isFinite(Number(boardCdRaw))){
-          const nextCd = Math.max(3, Math.min(60, Math.round(Number(boardCdRaw) / 1000)));
-          if(nextCd !== uiSettings.countdownSec){
-            uiSettings.countdownSec = nextCd;
-            boardSettingsChanged = true;
-          }
-        }
-        if(boardPyroRaw != null && activeEl !== el.daqSequencePyroSelect){
-          const nextPyro = normalizePyroChannel(boardPyroRaw, uiSettings.daqSequencePyroChannel || 1);
-          if(nextPyro !== uiSettings.daqSequencePyroChannel){
-            uiSettings.daqSequencePyroChannel = nextPyro;
-            boardSettingsChanged = true;
-          }
-        }
-        missionTimingFields.forEach(([key, raw, min, max])=>{
-          if(raw == null || !isFinite(Number(raw))) return;
-          const next = Math.max(min, Math.min(max, Math.round(Number(raw))));
-          if(uiSettings[key] !== next){
-            uiSettings[key] = next;
-            boardSettingsChanged = true;
-          }
-        });
-        if(boardSettingsChanged){
-          saveSettings();
-          applySettingsToUI();
-        }
-      }
+      if(uiSettings && !isReplaySample && !simEnabled) applyBoardSettingsTelemetry(data);
       if(!isReplaySample) updateFlashLinkStatusUi(data, shouldRefreshUi);
 
       if(!isFastReplaySeek && isFirmwareSequenceRunningState(sequenceStateCode) &&
@@ -833,45 +1198,8 @@
       if(shouldRefreshUi){
         syncSequenceInteractionState(sequenceStateCode);
       }
-      currentSt=sequenceStateCode;
-      if(isFirmwareSequenceRunningState(sequenceStateCode)){
-        userWaitingLocal = false;
-        missionStandbyUiActive = false;
-      }else if(sequenceStateCode === 0 && uw && sequenceTimeMs != null && Number(sequenceTimeMs) === 0){
-        missionStandbyUiActive = true;
-      }else if(sequenceStateCode === 0 && !uw){
-        missionStandbyUiActive = false;
-      }
-      sequenceActive = (
-        sequenceStateCode === 0 &&
-        (
-          !!uw ||
-          (sequenceTimeMs != null && isFinite(sequenceTimeMs) && Number(sequenceTimeMs) !== 0)
-        )
-      );
-      if(ar != null){
-        const mapped = mapAbortReasonCode(ar);
-        if(mapped){
-          lastAbortReason = mapped;
-        }else if(!ab){
-          lastAbortReason = null;
-        }
-      }
-      if(sequenceStateCode===2 && st2StartMs===null) st2StartMs=Date.now();
-      if(sequenceStateCode!==2) st2StartMs=null;
       const allowClientTplusFallback = isReplaySample || simEnabled;
-      if(sequenceStateCode===3){
-        localTplusActive = false;
-        localTplusStartMs = null;
-      }else if(allowClientTplusFallback && sequenceStateCode===2){
-        if(localTplusStartMs===null) localTplusStartMs=Date.now();
-        localTplusActive = true;
-      }else if(sequenceStateCode===1 || !allowClientTplusFallback){
-        localTplusActive = false;
-        localTplusStartMs = null;
-      }else if(sequenceStateCode===0 && localTplusStartMs!=null){
-        localTplusActive = true;
-      }
+      updateSequenceStateFromTelemetry({sequenceStateCode, sequenceTimeMs, uw, ab, ar, allowClientTplusFallback});
       updateParachuteDeployState(sequenceStateCode, relayMask, !!ab, timeMs);
       updateGyroRecoverySignals(data);
       latestTelemetry = {
@@ -997,6 +1325,7 @@
       }
       if(!isFastReplaySeek && !stageTelemetryModeActive){
         scheduleLiveGyroRender(gy);
+        updateLauncherAutoTilt();
       }
       // Only the 3D gyro rocket is pinned to the pad before launch. Charts and
       // telemetry HUDs must continue to show the actual barometric altitude.
@@ -1020,45 +1349,7 @@
           gyroZDeg: gyroYawDeg
         }, isReplaySample);
       }
-      const firmwareMissionLocked =
-        data.mission_locked ?? data.missionLocked ?? null;
-      if(firmwareMissionLocked != null){
-        setMissionFirmwareCapability(
-          Number(firmwareMissionLocked) !== 0,
-          data.mission_source ?? data.missionSource ?? "",
-          Number(firmwareMissionLocked) !== 0 ? "BUILTIN_MISSION" : ""
-        );
-      }
-      const fwBoard = data.fw_board ?? data.fwBoard ?? null;
-      const fwProgram = data.fw_program ?? data.fwProgram ?? null;
-      const fwProtocol = data.fw_protocol ?? data.fwProtocol ?? null;
-      let firmwareIdentityChanged = false;
-      if(fwBoard && el.hwBoardName){
-        const value = String(fwBoard);
-        if(el.hwBoardName.textContent !== value){
-          el.hwBoardName.textContent = value;
-          firmwareIdentityChanged = true;
-        }
-      }
-      if(fwProgram && el.hwFirmwareName){
-        const value = String(fwProgram);
-        if(el.hwFirmwareName.textContent !== value){
-          el.hwFirmwareName.textContent = value;
-          firmwareIdentityChanged = true;
-        }
-      }
-      if(fwProtocol && el.hwProtocolName){
-        const revision = String(fwProtocol).match(/-b(\d+)/i);
-        const value = revision ? ("ALTIS Intelligent b" + revision[1]) : String(fwProtocol);
-        if(el.hwProtocolName.textContent !== value){
-          el.hwProtocolName.textContent = value;
-          firmwareIdentityChanged = true;
-        }
-      }
-      if(firmwareIdentityChanged && shouldRefreshUi){
-          syncMobileSequenceStatus();
-          syncMobileBoardHeader();
-      }
+      updateFirmwareIdentityFromTelemetry(data, shouldRefreshUi);
 
       if(sequenceStateCode===0){
         igniterAbortSent = false;
@@ -1112,130 +1403,10 @@
       }, shouldRefreshUi);
 
       // ✅ LOCKOUT 반영(보드가 내보내면)
-      if(lko === 1){
-        if(!lockoutLatched){
-          lockoutLatched = true;
-          lockoutRelayMask = rm || 0;
-          controlAuthority = false;
-          inspectionState = "failed";
-
-          const name = relayMaskName(lockoutRelayMask);
-          if(!isFastReplaySeek){
-            setLockoutVisual(true);
-
-            addLogLine(t("lockoutDetectedLog", {name}), "SAFE");
-            notifyAlarm("RELAY_LOCKOUT", {name}, {force:true});
-
-            showLockoutModal();
-          }
-        }else{
-          if(rm){
-            const nextMask = (lockoutRelayMask || 0) | rm;
-            if(nextMask !== lockoutRelayMask){
-              lockoutRelayMask = nextMask;
-              if(!isFastReplaySeek) setLockoutVisual(true);
-            }
-          }
-        }
-        if(!isFastReplaySeek) updateControlAccessUI(currentSt);
-      }
+      if(lko === 1) applyLockoutTelemetry(rm, isFastReplaySeek);
 
       // 점화 분석
-      if(sequenceStateCode===2 && prevStForIgn!==2){
-        ignitionAnalysis=createIgnitionAnalysis(timeMs);
-        lastBurnSeconds = null;
-        if(!isFastReplaySeek){
-          addLogLine(t("ignitionSignal", {
-            window:IGN_PRESSURE_WINDOW_THRESHOLD_MPA.toFixed(1),
-            burn:IGN_PRESSURE_BURN_THRESHOLD_MPA.toFixed(1)
-          }),"IGN");
-        }
-      }
-
-      const pressureForIgn = Number(p);
-      const thrustForIgn = Number(thrustVal);
-      const firmwareIgnitionDelayMs = Number(data.ignition_delay_ms);
-      const firmwareIgnitionDelayValid = Number(data.ignition_delay_valid) !== 0 &&
-        isFinite(firmwareIgnitionDelayMs) && firmwareIgnitionDelayMs >= 0;
-      const pressureWindowReached = isFinite(pressureForIgn) && pressureForIgn >= IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
-      const pressureWindowAbove = isFinite(pressureForIgn) && pressureForIgn > IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
-      const thrustBurnActive = isFinite(thrustForIgn) && thrustForIgn >= IGN_THRUST_THRESHOLD;
-      if(
-        pressureWindowReached &&
-        ignitionAnalysis.windowCloseMs!=null &&
-        ignitionAnalysis.windowEndMs!=null &&
-        timeMs > ignitionAnalysis.windowEndMs
-      ){
-        ignitionAnalysis=createIgnitionAnalysis(sequenceStateCode===2 ? timeMs : null);
-        lastBurnSeconds = null;
-      }
-      if(ignitionAnalysis.ignStartMs==null && thrustBurnActive){
-        ignitionAnalysis.ignStartMs=timeMs;
-      }
-      let startedPressureWindow = false;
-      if(pressureWindowReached){
-        if(ignitionAnalysis.windowTriggerMs==null){
-          ignitionAnalysis.windowTriggerMs=timeMs;
-          ignitionAnalysis.windowStartMs=Math.max(0, timeMs-IGN_PRE_WINDOW_MS);
-          if(!isFastReplaySeek){
-            addLogLine(t("ignitionWindowLog", {thr:IGN_PRESSURE_WINDOW_THRESHOLD_MPA.toFixed(1)}),"IGN");
-          }
-          startedPressureWindow = true;
-        }else if(ignitionAnalysis.windowCloseMs!=null){
-          ignitionAnalysis.windowCloseMs=null;
-        }
-      }
-      if(ignitionAnalysis.windowTriggerMs!=null && ignitionAnalysis.windowCloseMs==null){
-        if(pressureWindowAbove || startedPressureWindow){
-          ignitionAnalysis.windowEndMs=timeMs+IGN_POST_WINDOW_MS;
-          if(!isFastReplaySeek) applyIgnitionChartWindow();
-        }else if(isFinite(pressureForIgn) && pressureForIgn <= IGN_PRESSURE_WINDOW_THRESHOLD_MPA){
-          ignitionAnalysis.windowCloseMs=timeMs;
-          ignitionAnalysis.windowEndMs=timeMs+IGN_POST_WINDOW_MS;
-          if(!isFastReplaySeek){
-            addLogLine(t("ignitionWindowClosedLog", {thr:IGN_PRESSURE_WINDOW_THRESHOLD_MPA.toFixed(1)}),"IGN");
-            applyIgnitionChartWindow();
-          }
-        }
-      }
-
-      if(firmwareIgnitionDelayValid){
-        ignitionAnalysis.delaySec = firmwareIgnitionDelayMs / 1000;
-      }
-
-      if(thrustBurnActive){
-        if(ignitionAnalysis.thresholdMs==null){
-          ignitionAnalysis.thresholdMs=timeMs;
-          if(!firmwareIgnitionDelayValid){
-            ignitionAnalysis.delaySec=(ignitionAnalysis.thresholdMs-ignitionAnalysis.ignStartMs)/1000.0;
-          }
-          if(!isFastReplaySeek){
-            addLogLine(t("ignitionThresholdLog", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3)}),"IGN");
-            showToast(t("ignitionThresholdToast", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3), safety:safetyLineSuffix()}),"ignite");
-          }
-        }
-        ignitionAnalysis.lastAboveMs=timeMs;
-        ignitionAnalysis.durationSec=Math.max(0,(ignitionAnalysis.lastAboveMs-ignitionAnalysis.thresholdMs)/1000.0);
-        ignitionAnalysis.hasData=true;
-      }else if(ignitionAnalysis.thresholdMs!=null && ignitionAnalysis.lastAboveMs!=null){
-        ignitionAnalysis.durationSec=Math.max(0,(ignitionAnalysis.lastAboveMs-ignitionAnalysis.thresholdMs)/1000.0);
-      }
-
-      if(prevStForIgn===2 && sequenceStateCode!==2 && ignitionAnalysis.ignStartMs!=null && !ignitionAnalysis.endNotified){
-        ignitionAnalysis.endNotified=true;
-        if(ignitionAnalysis.durationSec!=null){
-          if(!isFastReplaySeek){
-            addLogLine(t("ignitionEndLog", {dur:ignitionAnalysis.durationSec.toFixed(3)}),"IGN");
-            showToast(t("ignitionEndToast"),"info");
-          }
-        }else{
-          if(!isFastReplaySeek){
-            addLogLine(t("ignitionNoThrustLog"),"IGN");
-            showToast(t("ignitionNoThrustToast", {safety:safetyLineSuffix()}),"warn");
-          }
-        }
-      }
-      prevStForIgn=sequenceStateCode;
+      updateIgnitionAnalysisFromTelemetry(data, {timeMs, sequenceStateCode, p, thrustVal, isFastReplaySeek});
       if(shouldRefreshUi){
         updateMotorInfoPanel();
         renderChipTempModal();
@@ -1265,68 +1436,11 @@
       // Publish it from the sample pipeline so ordinary sensor frames keep
       // moving even when no event/state transition causes a DOM refresh.
       if(!isFastReplaySeek && shouldRefreshUi){
-        publishOverlaySample(()=>{
-          const fallbackStateText = String(
-            (flightPhaseInfo && flightPhaseInfo.label) ||
-            lastOverlayStateText ||
-            "--"
-          ).replace(/\s+/g, " ").trim() || "--";
-          const fallbackStateStatus =
-            (flightPhaseInfo && flightPhaseInfo.status) ||
-            lastOverlayStateStatus;
-          const liveHudValues = buildCameraHudStageValues({
-            stateText:fallbackStateText,
-            stateStatus:fallbackStateStatus,
-            st:sequenceStateCode,
-            td:sequenceTimeMs,
-            countdownTotalMs:Math.max(
-              3000,
-              Math.min(
-                60000,
-                Number(data.virtual_countdown_total_ms) ||
-                  Number((uiSettings && uiSettings.countdownSec) || 10) * 1000
-              )
-            ),
-            altitudeM:quickAltitudeM,
-            altitudeRateMps:quickAltitudeRateMps,
-            speedMps:quickSpeedMps,
-            gforceG:quickTotalAccelG,
-            swOn,
-            icOn,
-            ignitionDelayMs:data.ignition_delay_ms,
-            ignitionDelayValid:data.ignition_delay_valid,
-            deploymentState:data.deployment_state,
-            deploymentFlags:data.deployment_flags,
-            flightPhaseCode:data.flight_phase_code,
-            missionAlarmEvents:data.mission_alarm_events,
-            missionAlarmTitle:data.mission_alarm_title,
-            missionAlarmMessage:data.mission_alarm_message
-          });
-          let storagePercent = NaN;
-          try{
-            storagePercent = getSpiFlashUsedPercent(getActiveStoragePreviewInfo());
-          }catch(_error){}
-          return Object.assign({}, liveHudValues, {
-            t:thrustVal,
-            p,
-            ab,
-            ts:Date.now(),
-            mission:String(
-              (el.missionName && el.missionName.value) ||
-              selectedMotorName ||
-              DEFAULT_MISSION_NAME ||
-              "FLASH7 MISSION"
-            ).trim(),
-            connected:liveHudValues.connected == null
-              ? !!(connOk || wsConnected || serialConnected || simEnabled || isReplaySample)
-              : !!liveHudValues.connected,
-            pyroChannel:normalizePyroChannel(
-              uiSettings && uiSettings.daqSequencePyroChannel,
-              1
-            ),
-            storagePercent:isFinite(storagePercent) ? storagePercent : null
-          });
-        });
+        publishOverlaySample(()=>buildOverlaySample(data, {
+          isReplaySample, sequenceStateCode, sequenceTimeMs, flightPhaseInfo,
+          quickAltitudeM, quickAltitudeRateMps, quickSpeedMps, quickTotalAccelG,
+          swOn, icOn, thrustVal, p, ab
+        }));
       }
 
       if(!isFastReplaySeek && typeof window !== "undefined" && window.Flash7?.telemetryStore){
@@ -1422,7 +1536,6 @@
       sm, icKnown, swOn, icOn, gs
     }){
       updateConnectionUI(true);
-      disconnectedLogged=false;
 
       if(prevSwState===null) prevSwState=swOn;
       else if(prevSwState!==swOn){

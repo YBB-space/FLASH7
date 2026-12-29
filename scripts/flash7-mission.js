@@ -1,3 +1,23 @@
+    let missionFirmwareLocked = false;
+    let missionFirmwareSource = "";
+    let missionFirmwareLockReason = "";
+    const MISSION_BLOCK_POS_LIMIT = 6000;
+    const MISSION_RUNTIME_MAX_BLOCKS = 64;
+
+    let missionProfileDoc = null;
+    let missionBoardSavePending = false;
+    const MISSION_SERIAL_REPLY_TIMEOUT_MS = 3200;
+    const MISSION_SERIAL_CHUNK_B64_SIZE = 128;
+    const MISSION_CANVAS_ZOOM_MIN = 0.5;
+    const MISSION_CANVAS_ZOOM_MAX = 2.0;
+    const MISSION_CANVAS_ZOOM_STEP = 0.1;
+    const MISSION_DRAG_AUTOSCROLL_ZONE_PX = 56;
+    const MISSION_DRAG_AUTOSCROLL_MAX_STEP = 26;
+    let missionCanvasZoom = 1;
+    let missionCanvasPanState = null;
+    let missionDragAutoScrollRaf = 0;
+    let missionDragAutoScrollStep = 0;
+
     function insertMissionPaletteBlock(current, paletteKind, targetIndex, level){
       const inserted = missionBlockTemplate(paletteKind);
       if(level !== undefined) inserted.level = level;
@@ -383,9 +403,13 @@
       }
       return "altitude_m";
     }
+    function missionOptionsHtml(options, selected){
+      return options.map(([value, label])=>
+        "<option value=\"" + value + "\"" + (selected === value ? " selected" : "") + ">" + label + "</option>"
+      ).join("");
+    }
     function missionExprSensorOptionsHtml(selected){
-      const pick = normalizeMissionExprSensorType(selected);
-      const options = [
+      return missionOptionsHtml([
         ["altitude_m", "고도(m)"],
         ["time_after_firing_ms", "점화후시간(ms)"],
         ["gyro_x_deg", "자이로X각도(deg)"],
@@ -400,10 +424,7 @@
         ["gyro_y_dps", "자이로Y속도(dps)"],
         ["gyro_z_dps", "자이로Z속도(dps)"],
         ["switch_state", "스위치(0/1)"]
-      ];
-      return options.map(([value, label])=>
-        "<option value=\"" + value + "\"" + (pick === value ? " selected" : "") + ">" + label + "</option>"
-      ).join("");
+      ], normalizeMissionExprSensorType(selected));
     }
     function normalizeMissionExprOperator(raw){
       const op = String(raw || "").trim().toLowerCase();
@@ -595,6 +616,35 @@
         rhsVarName
       };
     }
+    // Keeps only the fields that the action type uses and resets the others.
+    function normalizeMissionAction(action, rawExpr, conditionVarName){
+      const type = action.type;
+      const isVarSet = (type === "var_set" || type === "var_add");
+      const isVarAverage = (type === "var_avg");
+      if(isVarSet || isVarAverage){
+        action.channel = Math.max(1, Math.min(8, action.channel));
+        action.angle = 0;
+        action.durationMs = 0;
+        if(isVarAverage) action.value = action.avgCount;
+      }else if(type === "pyro"){
+        action.channel = normalizePyroChannel(action.channel, 1);
+      }else if(type === "alarm" || type === "buzzer" || type === "find_buzzer" || type === "notone" || type === "wait"){
+        action.channel = 0;
+        action.angle = 0;
+        action.durationMs = 0;
+        action.value = (type === "buzzer") ? Math.max(1, Math.min(10000, action.value)) : 0;
+      }else{
+        action.type = "servo";
+        action.channel = Math.max(1, Math.min(SERVO_CHANNELS.length, action.channel));
+        action.value = action.angle;
+      }
+      action.varName = (isVarSet || isVarAverage) ? (action.varName || conditionVarName || "") : "";
+      action.title = (type === "alarm") ? normalizeMissionAlarmTitle(action.title) : "";
+      action.message = (type === "alarm") ? normalizeMissionAlarmMessage(action.message) : "";
+      action.expr = isVarSet
+        ? normalizeMissionExprObject(rawExpr, action.value, action.channel)
+        : normalizeMissionExprObject(null, 0, 1);
+    }
     function normalizeMissionBlock(raw){
       const src = (raw && typeof raw === "object") ? raw : {};
       const when = (src.when && typeof src.when === "object") ? src.when : {};
@@ -641,101 +691,8 @@
       if(out.rowType === "loop"){
         out.when = normalizeMissionWhenObject({type:"time_after_firing_ms", cmp:"gt", value:0, pin:1}, "time_after_firing_ms");
         out.then.type = "wait";
-        out.then.channel = 0;
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = 0;
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "pyro"){
-        out.then.channel = normalizePyroChannel(out.then.channel, 1);
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "var_set" || out.then.type === "var_add"){
-        out.then.channel = Math.max(1, Math.min(8, out.then.channel));
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        if(!out.then.varName){
-          out.then.varName = out.when.varName || "";
-        }
-        out.then.expr = normalizeMissionExprObject(then.expr, out.then.value, out.then.channel);
-        out.then.title = "";
-        out.then.message = "";
-      }else if(out.then.type === "var_avg"){
-        out.then.channel = Math.max(1, Math.min(8, out.then.channel));
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = Math.max(1, Math.min(MISSION_SENSOR_HISTORY_MAX, Math.round(toFiniteNumber(out.then.avgCount, 5))));
-        out.then.avgCount = out.then.value;
-        out.then.sensor = normalizeMissionExprSensorType(out.then.sensor);
-        if(!out.then.varName){
-          out.then.varName = out.when.varName || "";
-        }
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "alarm"){
-        out.then.channel = 0;
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = 0;
-        out.then.varName = "";
-        out.then.title = normalizeMissionAlarmTitle(out.then.title);
-        out.then.message = normalizeMissionAlarmMessage(out.then.message);
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "buzzer"){
-        out.then.type = "buzzer";
-        out.then.channel = 0;
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = Math.max(1, Math.min(10000, Math.round(toFiniteNumber(out.then.value, 2000))));
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "find_buzzer"){
-        out.then.type = "find_buzzer";
-        out.then.channel = 0;
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = 0;
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "notone"){
-        out.then.type = "notone";
-        out.then.channel = 0;
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = 0;
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else if(out.then.type === "wait"){
-        out.then.type = "wait";
-        out.then.channel = 0;
-        out.then.angle = 0;
-        out.then.durationMs = 0;
-        out.then.value = 0;
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
-      }else{
-        out.then.type = "servo";
-        out.then.channel = Math.max(1, Math.min(SERVO_CHANNELS.length, out.then.channel));
-        out.then.value = out.then.angle;
-        out.then.varName = "";
-        out.then.title = "";
-        out.then.message = "";
-        out.then.expr = normalizeMissionExprObject(null, 0, 1);
       }
+      normalizeMissionAction(out.then, then.expr, out.when.varName);
       if(Array.isArray(src.whenAll)){
         const chain = src.whenAll
           .map((item)=>normalizeMissionWhenObject(item, out.when.type))
@@ -1009,349 +966,205 @@
       if(type === "wait") return {phrase:"기다리기", unit:"초"};
       return {phrase:"동작", unit:"-"};
     }
+    function missionRowField(row, role){
+      return row.querySelector("[data-role='" + role + "']");
+    }
+    function showMissionField(node, visible){
+      if(node) node.style.display = visible ? "" : "none";
+    }
+    function setMissionFieldText(node, text){
+      if(node) node.textContent = text;
+    }
+    // Shows or hides a field and, only while it is visible, cleans up its value.
+    function showMissionValueField(node, visible, normalize){
+      showMissionField(node, visible);
+      if(node && visible) node.value = normalize(node.value);
+    }
+    function setMissionNumberLimits(input, min, max, step){
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step || 1);
+    }
+    // Rebuilds a 1..max list and keeps the current choice when it still exists.
+    function fillMissionNumberOptions(select, max, labelPrefix){
+      const current = Math.max(1, Math.round(toFiniteNumber(select.value, 1)));
+      select.innerHTML = "";
+      for(let i = 1; i <= max; i++){
+        const option = document.createElement("option");
+        option.value = String(i);
+        option.textContent = (labelPrefix || "") + i;
+        select.appendChild(option);
+      }
+      select.value = String(Math.max(1, Math.min(max, current)));
+    }
+    function updateMissionLoopUi(row){
+      row.setAttribute("data-action-type", "loop");
+      const modeEl = missionRowField(row, "loopMode");
+      const countEl = missionRowField(row, "loopCount");
+      const mode = normalizeMissionLoopMode((modeEl || {}).value);
+      if(modeEl) modeEl.value = mode;
+      showMissionField(missionRowField(row, "loopCountWrap"), mode === "count");
+      if(countEl) countEl.value = String(Math.max(1, Math.min(200, Math.round(toFiniteNumber(countEl.value, 3)))));
+    }
+    function updateMissionTriggerOperatorUi(select, type, hasValue){
+      select.value = hasValue ? normalizeMissionComparator(select.value, type) : "eq";
+      showMissionField(select, hasValue);
+      const isChangeCount = (type === "var_change_count");
+      const equal = select.querySelector("option[value='eq']");
+      setMissionFieldText(select.querySelector("option[value='gt']"), isChangeCount ? "이상" : ">");
+      setMissionFieldText(select.querySelector("option[value='lt']"), isChangeCount ? "이하" : "<");
+      if(equal){
+        equal.disabled = isChangeCount;
+        equal.hidden = isChangeCount;
+        if(!isChangeCount) equal.textContent = "==";
+      }
+    }
+    function updateMissionTriggerUi(row){
+      const field = (role)=>missionRowField(row, role);
+      const typeEl = field("triggerType");
+      if(!typeEl) return;
+      const type = typeEl.value;
+      const info = getTriggerLabelAndUnit(type);
+      const isVarValue = (type === "var_value");
+      const isSwitch = (type === "switch_falling" || type === "switch_rising");
+      const operatorEl = field("triggerOp");
+      const valueLabelEl = field("triggerValueLabel");
+      const valueTypeEl = field("triggerValueType");
+      const valueEl = field("triggerValue");
+      const pinEl = field("triggerPin");
+      setMissionFieldText(field("triggerPhrase"), info.phrase);
+      setMissionFieldText(field("triggerUnit"), info.unit);
+      showMissionField(field("triggerValueWrap"), info.hasValue);
+      showMissionField(valueLabelEl, info.hasValue);
+      setMissionFieldText(valueLabelEl, isVarValue ? "기준" : (type === "var_change_count" ? "연속횟수" : "값"));
+      if(operatorEl) updateMissionTriggerOperatorUi(operatorEl, type, info.hasValue);
+
+      const rhsMode = normalizeMissionVarWhenRhsType((valueTypeEl || {}).value);
+      const useVarRhs = isVarValue && rhsMode === "var";
+      if(valueTypeEl) valueTypeEl.value = rhsMode;
+      showMissionField(valueTypeEl, isVarValue);
+      showMissionValueField(field("triggerValueVarName"), useVarRhs, normalizeMissionVarName);
+
+      showMissionField(field("triggerKeyWrap"), info.keyMode !== "none");
+      setMissionFieldText(field("triggerKeyLabel"), info.keyMode === "var" ? "VAR" : (isSwitch ? "IO" : "PIN"));
+      showMissionField(pinEl, info.keyMode === "pin");
+      showMissionValueField(field("triggerVarName"), info.keyMode === "var", normalizeMissionVarName);
+      if(pinEl && isSwitch){
+        pinEl.innerHTML = missionOptionsHtml([["5", "5"]]);
+        pinEl.value = "5";
+      }else if(pinEl && info.keyMode !== "none"){
+        fillMissionNumberOptions(pinEl, info.keyMode === "var" ? 8 : 4);
+      }
+      if(valueEl){
+        showMissionField(valueEl, !useVarRhs);
+        if(type === "gyro_x_deg" || type === "gyro_y_deg" || type === "gyro_z_deg") setMissionNumberLimits(valueEl, -360, 360);
+        else if(isVarValue) setMissionNumberLimits(valueEl, -99999, 99999);
+        else if(type === "var_change_count") setMissionNumberLimits(valueEl, 1, 99999);
+        else setMissionNumberLimits(valueEl, 0, "");
+        valueEl.value = String(Math.round(normalizeMissionTriggerValue(type, valueEl.value)));
+      }
+    }
+    function updateMissionOperandUi(row, side, exprVisible){
+      const field = (name)=>missionRowField(row, "actionExpr" + side + name);
+      const typeEl = field("Type");
+      const valueEl = field("Value");
+      const type = normalizeMissionExprOperandType((typeEl || {}).value);
+      const showVar = exprVisible && type === "var";
+      const showSensor = exprVisible && type === "sensor";
+      if(typeEl) typeEl.value = type;
+      if(valueEl){
+        showMissionField(valueEl, !showVar && !showSensor);
+        setMissionNumberLimits(valueEl, -99999, 99999);
+        valueEl.value = String(normalizeMissionExprValue(valueEl.value, 0));
+      }
+      showMissionValueField(field("VarName"), showVar, normalizeMissionVarName);
+      showMissionValueField(field("Sensor"), showSensor, normalizeMissionExprSensorType);
+    }
+    function updateMissionActionUi(row){
+      const field = (role)=>missionRowField(row, role);
+      const typeEl = field("actionType");
+      if(!typeEl) return;
+      const type = typeEl.value;
+      const info = getActionLabelAndUnit(type);
+      const isWait = (type === "wait");
+      const isAlarm = (type === "alarm");
+      const isVarAverage = (type === "var_avg");
+      const isVarSet = (type === "var_set" || type === "var_add");
+      const isVar = isVarSet || isVarAverage;
+      const hasNoValue = isAlarm || type === "find_buzzer" || type === "notone";
+      const unitEl = field("actionUnit");
+      const channelEl = field("actionChannel");
+      const valueEl = field("actionValue");
+      const valueModeEl = field("actionValueMode");
+      const operatorEl = field("actionExprOp");
+      row.setAttribute("data-action-type", type);
+      setMissionFieldText(field("actionPhrase"), info.phrase);
+      setMissionFieldText(unitEl, info.unit);
+      showMissionField(field("waitWrap"), isWait);
+      showMissionField(field("actionHeadWrap"), !isWait);
+      showMissionField(field("actionTypeWrap"), !isWait);
+      showMissionField(field("actionConfigWrap"), !isWait);
+      setMissionFieldText(field("actionKeyLabel"), isVar ? "VAR" : (isAlarm ? "제목" : (hasNoValue ? "—" : (type === "buzzer" ? "HZ" : "CH"))));
+
+      let valueMode = "direct";
+      if(valueModeEl){
+        valueMode = normalizeMissionVarActionValueMode(valueModeEl.value);
+        valueModeEl.value = valueMode;
+        showMissionField(valueModeEl, isVarSet);
+      }
+      const showValue = !hasNoValue && (!isVarSet || valueMode === "direct");
+      const showExpr = isVarSet && valueMode === "expr";
+      showMissionField(channelEl, !(isVar || hasNoValue || type === "buzzer"));
+      showMissionValueField(field("actionVarName"), isVar, normalizeMissionVarName);
+      showMissionValueField(field("actionText"), isAlarm, normalizeMissionAlarmTitle);
+      showMissionField(field("actionSubLabel"), isAlarm);
+      showMissionValueField(field("actionTextSub"), isAlarm, normalizeMissionAlarmMessage);
+      showMissionField(valueEl, showValue);
+      showMissionField(unitEl, showValue);
+      showMissionValueField(field("actionSensor"), isVarAverage || (isVarSet && valueMode === "sensor"), normalizeMissionExprSensorType);
+      showMissionField(field("actionExprWrap"), showExpr);
+      updateMissionOperandUi(row, "Lhs", showExpr);
+      if(operatorEl) operatorEl.value = normalizeMissionExprOperator(operatorEl.value);
+      updateMissionOperandUi(row, "Rhs", showExpr);
+
+      if(channelEl && !isWait){
+        const max = isVar ? 8 : (type === "pyro" ? PYRO_CHANNELS.length : SERVO_CHANNELS.length);
+        fillMissionNumberOptions(channelEl, max, type === "servo" ? "PWM" : "");
+      }
+      if(valueEl && !isWait){
+        if(type === "pyro") setMissionNumberLimits(valueEl, 10, 60000, 10);
+        else if(type === "buzzer") setMissionNumberLimits(valueEl, 1, 10000);
+        else if(isVarSet) setMissionNumberLimits(valueEl, -99999, 99999);
+        else if(isVarAverage){
+          setMissionNumberLimits(valueEl, 1, MISSION_SENSOR_HISTORY_MAX);
+          valueEl.value = String(Math.max(1, Math.min(MISSION_SENSOR_HISTORY_MAX, Math.round(toFiniteNumber(valueEl.value, 5)))));
+        }else setMissionNumberLimits(valueEl, 0, SERVO_MAX_DEG);
+      }
+    }
     function updateMissionBlockRowUi(row){
       if(!row) return;
-      const rowType = normalizeMissionRowType(row.getAttribute("data-row-type"));
-      const triggerTypeEl = row.querySelector("[data-role='triggerType']");
-      const triggerValueWrap = row.querySelector("[data-role='triggerValueWrap']");
-      const triggerPhraseEl = row.querySelector("[data-role='triggerPhrase']");
-      const triggerUnitEl = row.querySelector("[data-role='triggerUnit']");
-      const triggerValueLabelEl = row.querySelector("[data-role='triggerValueLabel']");
-      const triggerOpEl = row.querySelector("[data-role='triggerOp']");
-      const triggerValueTypeEl = row.querySelector("[data-role='triggerValueType']");
-      const triggerValueEl = row.querySelector("[data-role='triggerValue']");
-      const triggerValueVarNameEl = row.querySelector("[data-role='triggerValueVarName']");
-      const triggerKeyWrapEl = row.querySelector("[data-role='triggerKeyWrap']");
-      const triggerKeyLabelEl = row.querySelector("[data-role='triggerKeyLabel']");
-      const triggerPinEl = row.querySelector("[data-role='triggerPin']");
-      const triggerVarNameEl = row.querySelector("[data-role='triggerVarName']");
-      const actionTypeEl = row.querySelector("[data-role='actionType']");
-      const actionPhraseEl = row.querySelector("[data-role='actionPhrase']");
-      const actionUnitEl = row.querySelector("[data-role='actionUnit']");
-      const actionKeyLabelEl = row.querySelector("[data-role='actionKeyLabel']");
-      const actionChannelEl = row.querySelector("[data-role='actionChannel']");
-      const actionVarNameEl = row.querySelector("[data-role='actionVarName']");
-      const actionTextEl = row.querySelector("[data-role='actionText']");
-      const actionSubLabelEl = row.querySelector("[data-role='actionSubLabel']");
-      const actionTextSubEl = row.querySelector("[data-role='actionTextSub']");
-      const actionValueEl = row.querySelector("[data-role='actionValue']");
-      const actionValueModeEl = row.querySelector("[data-role='actionValueMode']");
-      const actionSensorEl = row.querySelector("[data-role='actionSensor']");
-      const actionExprWrapEl = row.querySelector("[data-role='actionExprWrap']");
-      const actionExprLhsTypeEl = row.querySelector("[data-role='actionExprLhsType']");
-      const actionExprLhsValueEl = row.querySelector("[data-role='actionExprLhsValue']");
-      const actionExprLhsVarNameEl = row.querySelector("[data-role='actionExprLhsVarName']");
-      const actionExprLhsSensorEl = row.querySelector("[data-role='actionExprLhsSensor']");
-      const actionExprOpEl = row.querySelector("[data-role='actionExprOp']");
-      const actionExprRhsTypeEl = row.querySelector("[data-role='actionExprRhsType']");
-      const actionExprRhsValueEl = row.querySelector("[data-role='actionExprRhsValue']");
-      const actionExprRhsVarNameEl = row.querySelector("[data-role='actionExprRhsVarName']");
-      const actionExprRhsSensorEl = row.querySelector("[data-role='actionExprRhsSensor']");
-      const actionConfigWrapEl = row.querySelector("[data-role='actionConfigWrap']");
-      const waitWrapEl = row.querySelector("[data-role='waitWrap']");
-      const actionHeadWrapEl = row.querySelector("[data-role='actionHeadWrap']");
-      const actionTypeWrapEl = row.querySelector("[data-role='actionTypeWrap']");
-      const delaySecEl = row.querySelector("[data-role='delaySec']");
-      const loopModeEl = row.querySelector("[data-role='loopMode']");
-      const loopCountWrapEl = row.querySelector("[data-role='loopCountWrap']");
-      const loopCountEl = row.querySelector("[data-role='loopCount']");
-      if(rowType === "loop"){
-        row.setAttribute("data-action-type", "loop");
-        const mode = normalizeMissionLoopMode((loopModeEl || {}).value);
-        if(loopModeEl) loopModeEl.value = mode;
-        if(loopCountWrapEl) loopCountWrapEl.style.display = (mode === "count") ? "" : "none";
-        if(loopCountEl){
-          const count = Math.max(1, Math.min(200, Math.round(toFiniteNumber(loopCountEl.value, 3))));
-          loopCountEl.value = String(count);
-        }
+      if(normalizeMissionRowType(row.getAttribute("data-row-type")) === "loop"){
+        updateMissionLoopUi(row);
         return;
       }
-      if(triggerTypeEl){
-        const triggerInfo = getTriggerLabelAndUnit(triggerTypeEl.value);
-        if(triggerPhraseEl) triggerPhraseEl.textContent = triggerInfo.phrase;
-        if(triggerUnitEl) triggerUnitEl.textContent = triggerInfo.unit;
-        if(triggerValueWrap) triggerValueWrap.style.display = triggerInfo.hasValue ? "" : "none";
-        if(triggerOpEl && triggerInfo.hasValue){
-          triggerOpEl.value = normalizeMissionComparator((triggerOpEl || {}).value, triggerTypeEl.value);
-        }
-        if(triggerOpEl && !triggerInfo.hasValue){
-          triggerOpEl.value = "eq";
-        }
-        if(triggerValueLabelEl) triggerValueLabelEl.style.display = triggerInfo.hasValue ? "" : "none";
-        if(triggerOpEl) triggerOpEl.style.display = triggerInfo.hasValue ? "" : "none";
-        const varRhsMode = normalizeMissionVarWhenRhsType((triggerValueTypeEl || {}).value);
-        const useVarRhs = (triggerTypeEl.value === "var_value" && varRhsMode === "var");
-        if(triggerValueTypeEl){
-          triggerValueTypeEl.value = varRhsMode;
-          triggerValueTypeEl.style.display = (triggerTypeEl.value === "var_value") ? "" : "none";
-        }
-        if(triggerValueVarNameEl){
-          triggerValueVarNameEl.style.display = useVarRhs ? "" : "none";
-          if(useVarRhs){
-            triggerValueVarNameEl.value = normalizeMissionVarName(triggerValueVarNameEl.value);
-          }
-        }
-        if(triggerValueLabelEl && triggerTypeEl.value === "var_value"){
-          triggerValueLabelEl.textContent = "기준";
-        }else if(triggerValueLabelEl && triggerTypeEl.value === "var_change_count"){
-          triggerValueLabelEl.textContent = "연속횟수";
-        }else if(triggerValueLabelEl){
-          triggerValueLabelEl.textContent = "값";
-        }
-        if(triggerOpEl){
-          const opEq = triggerOpEl.querySelector("option[value='eq']");
-          const opGt = triggerOpEl.querySelector("option[value='gt']");
-          const opLt = triggerOpEl.querySelector("option[value='lt']");
-          if(triggerTypeEl.value === "var_change_count"){
-            if(opGt) opGt.textContent = "이상";
-            if(opLt) opLt.textContent = "이하";
-            if(opEq){
-              opEq.disabled = true;
-              opEq.hidden = true;
-            }
-            if(triggerOpEl.value === "eq"){
-              triggerOpEl.value = "gt";
-            }
-          }else{
-            if(opGt) opGt.textContent = ">";
-            if(opLt) opLt.textContent = "<";
-            if(opEq){
-              opEq.disabled = false;
-              opEq.hidden = false;
-              opEq.textContent = "==";
-            }
-          }
-        }
-        const triggerKeyMode = String(triggerInfo.keyMode || "none");
-        if(triggerKeyWrapEl) triggerKeyWrapEl.style.display = (triggerKeyMode === "none") ? "none" : "";
-        const isSwitchTriggerType = (triggerTypeEl.value === "switch_falling" || triggerTypeEl.value === "switch_rising");
-        if(triggerKeyLabelEl){
-          if(triggerKeyMode === "var"){
-            triggerKeyLabelEl.textContent = "VAR";
-          }else if(isSwitchTriggerType){
-            triggerKeyLabelEl.textContent = "IO";
-          }else{
-            triggerKeyLabelEl.textContent = "PIN";
-          }
-        }
-        if(triggerPinEl) triggerPinEl.style.display = (triggerKeyMode === "pin") ? "" : "none";
-        if(triggerVarNameEl){
-          triggerVarNameEl.style.display = (triggerKeyMode === "var") ? "" : "none";
-          if(triggerKeyMode === "var"){
-            triggerVarNameEl.value = normalizeMissionVarName(triggerVarNameEl.value);
-          }
-        }
-        if(triggerPinEl && triggerKeyMode !== "none"){
-          const current = Math.max(1, Math.round(toFiniteNumber(triggerPinEl.value, 1)));
-          triggerPinEl.innerHTML = "";
-          if(isSwitchTriggerType){
-            const option = document.createElement("option");
-            option.value = "5";
-            option.textContent = "5";
-            triggerPinEl.appendChild(option);
-            triggerPinEl.value = "5";
-          }else{
-            const max = (triggerKeyMode === "var") ? 8 : 4;
-            for(let i = 1; i <= max; i++){
-              const option = document.createElement("option");
-              option.value = String(i);
-              option.textContent = String(i);
-              triggerPinEl.appendChild(option);
-            }
-            triggerPinEl.value = String(Math.max(1, Math.min(max, current)));
-          }
-        }
-        if(triggerValueEl){
-          triggerValueEl.style.display = useVarRhs ? "none" : "";
-          if(triggerTypeEl.value === "gyro_x_deg" || triggerTypeEl.value === "gyro_y_deg" || triggerTypeEl.value === "gyro_z_deg"){
-            triggerValueEl.min = "-360";
-            triggerValueEl.max = "360";
-            triggerValueEl.step = "1";
-          }else if(triggerTypeEl.value === "var_value"){
-            triggerValueEl.min = "-99999";
-            triggerValueEl.max = "99999";
-            triggerValueEl.step = "1";
-          }else if(triggerTypeEl.value === "var_change_count"){
-            triggerValueEl.min = "1";
-            triggerValueEl.max = "99999";
-            triggerValueEl.step = "1";
-          }else{
-            triggerValueEl.min = "0";
-            triggerValueEl.max = "";
-            triggerValueEl.step = "1";
-          }
-          triggerValueEl.value = String(Math.round(normalizeMissionTriggerValue(triggerTypeEl.value, triggerValueEl.value)));
-        }
-      }
-        if(actionTypeEl){
-          const actionType = actionTypeEl.value;
-          const actionInfo = getActionLabelAndUnit(actionType);
-          row.setAttribute("data-action-type", actionType);
-          if(actionPhraseEl) actionPhraseEl.textContent = actionInfo.phrase;
-        if(actionUnitEl) actionUnitEl.textContent = actionInfo.unit;
-        if(waitWrapEl) waitWrapEl.style.display = (actionType === "wait") ? "" : "none";
-        if(actionHeadWrapEl) actionHeadWrapEl.style.display = (actionType === "wait") ? "none" : "";
-        if(actionTypeWrapEl) actionTypeWrapEl.style.display = (actionType === "wait") ? "none" : "";
-        if(actionConfigWrapEl){
-          actionConfigWrapEl.style.display = (actionType === "wait") ? "none" : "";
-        }
-        if(actionKeyLabelEl){
-          if(actionType === "var_set" || actionType === "var_add" || actionType === "var_avg") actionKeyLabelEl.textContent = "VAR";
-          else if(actionType === "buzzer") actionKeyLabelEl.textContent = "HZ";
-          else if(actionType === "find_buzzer") actionKeyLabelEl.textContent = "—";
-          else if(actionType === "notone") actionKeyLabelEl.textContent = "—";
-          else if(actionType === "alarm") actionKeyLabelEl.textContent = "제목";
-          else actionKeyLabelEl.textContent = "CH";
-        }
-        const useVarAvg = (actionType === "var_avg");
-        const useVarName = (actionType === "var_set" || actionType === "var_add" || useVarAvg);
-        const useAlarmTitle = (actionType === "alarm");
-        const useBuzzerHz = (actionType === "buzzer");
-        const useFindBuzzer = (actionType === "find_buzzer");
-        const useNoTone = (actionType === "notone");
-        let actionValueMode = "direct";
-        if(actionValueModeEl){
-          actionValueMode = normalizeMissionVarActionValueMode(actionValueModeEl.value);
-          actionValueModeEl.value = actionValueMode;
-          actionValueModeEl.style.display = (useVarName && !useVarAvg) ? "" : "none";
-        }
-        if(actionChannelEl){
-          actionChannelEl.style.display = (useVarName || useAlarmTitle || useBuzzerHz || useFindBuzzer || useNoTone) ? "none" : "";
-        }
-        if(actionVarNameEl){
-          actionVarNameEl.style.display = useVarName ? "" : "none";
-          if(useVarName){
-            actionVarNameEl.value = normalizeMissionVarName(actionVarNameEl.value);
-          }
-        }
-        if(actionTextEl){
-          actionTextEl.style.display = useAlarmTitle ? "" : "none";
-          if(useAlarmTitle){
-            actionTextEl.value = normalizeMissionAlarmTitle(actionTextEl.value);
-          }
-        }
-        if(actionSubLabelEl){
-          actionSubLabelEl.style.display = useAlarmTitle ? "" : "none";
-        }
-        if(actionTextSubEl){
-          actionTextSubEl.style.display = useAlarmTitle ? "" : "none";
-          if(useAlarmTitle){
-            actionTextSubEl.value = normalizeMissionAlarmMessage(actionTextSubEl.value);
-          }
-        }
-        const showRawActionValue = !(useAlarmTitle || useFindBuzzer || useNoTone) && (!useVarName || actionValueMode === "direct" || useVarAvg);
-        if(actionValueEl){
-          actionValueEl.style.display = showRawActionValue ? "" : "none";
-        }
-        if(actionSensorEl){
-          const showSensor = !!(useVarAvg || (useVarName && actionValueMode === "sensor"));
-          actionSensorEl.style.display = showSensor ? "" : "none";
-          if(showSensor){
-            actionSensorEl.value = normalizeMissionExprSensorType(actionSensorEl.value);
-          }
-        }
-        if(actionUnitEl){
-          actionUnitEl.style.display = showRawActionValue ? "" : "none";
-        }
-        if(actionExprWrapEl){
-          actionExprWrapEl.style.display = ((useVarName && !useVarAvg) && actionValueMode === "expr") ? "" : "none";
-        }
-        if(actionExprLhsTypeEl){
-          actionExprLhsTypeEl.value = normalizeMissionExprOperandType(actionExprLhsTypeEl.value);
-        }
-        if(actionExprRhsTypeEl){
-          actionExprRhsTypeEl.value = normalizeMissionExprOperandType(actionExprRhsTypeEl.value);
-        }
-        if(actionExprOpEl){
-          actionExprOpEl.value = normalizeMissionExprOperator(actionExprOpEl.value);
-        }
-        const lhsOperandType = normalizeMissionExprOperandType((actionExprLhsTypeEl || {}).value);
-        const rhsOperandType = normalizeMissionExprOperandType((actionExprRhsTypeEl || {}).value);
-        const showLhsVar = !!((useVarName && !useVarAvg) && actionValueMode === "expr" && lhsOperandType === "var");
-        const showRhsVar = !!((useVarName && !useVarAvg) && actionValueMode === "expr" && rhsOperandType === "var");
-        const showLhsSensor = !!((useVarName && !useVarAvg) && actionValueMode === "expr" && lhsOperandType === "sensor");
-        const showRhsSensor = !!((useVarName && !useVarAvg) && actionValueMode === "expr" && rhsOperandType === "sensor");
-        if(actionExprLhsValueEl){
-          actionExprLhsValueEl.style.display = (showLhsVar || showLhsSensor) ? "none" : "";
-          actionExprLhsValueEl.min = "-99999";
-          actionExprLhsValueEl.max = "99999";
-          actionExprLhsValueEl.step = "1";
-          actionExprLhsValueEl.value = String(normalizeMissionExprValue(actionExprLhsValueEl.value, 0));
-        }
-        if(actionExprRhsValueEl){
-          actionExprRhsValueEl.style.display = (showRhsVar || showRhsSensor) ? "none" : "";
-          actionExprRhsValueEl.min = "-99999";
-          actionExprRhsValueEl.max = "99999";
-          actionExprRhsValueEl.step = "1";
-          actionExprRhsValueEl.value = String(normalizeMissionExprValue(actionExprRhsValueEl.value, 0));
-        }
-        if(actionExprLhsVarNameEl){
-          actionExprLhsVarNameEl.style.display = showLhsVar ? "" : "none";
-          if(showLhsVar){
-            actionExprLhsVarNameEl.value = normalizeMissionVarName(actionExprLhsVarNameEl.value);
-          }
-        }
-        if(actionExprLhsSensorEl){
-          actionExprLhsSensorEl.style.display = showLhsSensor ? "" : "none";
-          if(showLhsSensor){
-            actionExprLhsSensorEl.value = normalizeMissionExprSensorType(actionExprLhsSensorEl.value);
-          }
-        }
-        if(actionExprRhsVarNameEl){
-          actionExprRhsVarNameEl.style.display = showRhsVar ? "" : "none";
-          if(showRhsVar){
-            actionExprRhsVarNameEl.value = normalizeMissionVarName(actionExprRhsVarNameEl.value);
-          }
-        }
-        if(actionExprRhsSensorEl){
-          actionExprRhsSensorEl.style.display = showRhsSensor ? "" : "none";
-          if(showRhsSensor){
-            actionExprRhsSensorEl.value = normalizeMissionExprSensorType(actionExprRhsSensorEl.value);
-          }
-        }
-        if(actionChannelEl && actionType !== "wait"){
-          const current = Math.max(1, Math.round(toFiniteNumber(actionChannelEl.value, 1)));
-          actionChannelEl.innerHTML = "";
-          let max = SERVO_CHANNELS.length;
-          if(actionType === "pyro") max = PYRO_CHANNELS.length;
-          if(actionType === "var_set" || actionType === "var_add" || actionType === "var_avg") max = 8;
-          for(let i = 1; i <= max; i++){
-            const option = document.createElement("option");
-            option.value = String(i);
-            option.textContent = actionType === "servo" ? ("PWM" + i) : String(i);
-            actionChannelEl.appendChild(option);
-          }
-          actionChannelEl.value = String(Math.max(1, Math.min(max, current)));
-        }
-        if(actionValueEl && actionType !== "wait"){
-          if(actionType === "pyro"){
-            actionValueEl.min = "10";
-            actionValueEl.max = "60000";
-            actionValueEl.step = "10";
-          }else if(actionType === "buzzer"){
-            actionValueEl.min = "1";
-            actionValueEl.max = "10000";
-            actionValueEl.step = "1";
-          }else if(actionType === "var_avg"){
-            actionValueEl.min = "1";
-            actionValueEl.max = String(MISSION_SENSOR_HISTORY_MAX);
-            actionValueEl.step = "1";
-            actionValueEl.value = String(Math.max(1, Math.min(MISSION_SENSOR_HISTORY_MAX, Math.round(toFiniteNumber(actionValueEl.value, 5)))));
-          }else if(actionType === "var_set" || actionType === "var_add"){
-            actionValueEl.min = "-99999";
-            actionValueEl.max = "99999";
-            actionValueEl.step = "1";
-          }else{
-            actionValueEl.min = "0";
-            actionValueEl.max = String(SERVO_MAX_DEG);
-            actionValueEl.step = "1";
-          }
-        }
-      }
+      updateMissionTriggerUi(row);
+      updateMissionActionUi(row);
+      const delaySecEl = missionRowField(row, "delaySec");
       if(delaySecEl){
         const sec = Math.max(0, toFiniteNumber(delaySecEl.value, 0));
         delaySecEl.value = formatMissionDelaySec(Math.round(sec * 1000));
       }
+    }
+    function missionExprOperandHtml(side, placeholder, type, value, varName, sensor){
+      const role = "data-role=\"actionExpr" + side;
+      return "<select class=\"scratch-field scratch-select scratch-input--xs\" " + role + "Type\">" +
+          missionOptionsHtml([["const", "값"], ["var", "VAR"], ["sensor", "센서"]], type) +
+        "</select>" +
+        "<input class=\"scratch-field scratch-input scratch-input--if-value\" " + role + "Value\" type=\"number\" min=\"-99999\" max=\"99999\" step=\"1\" value=\"" + value + "\">" +
+        "<input class=\"scratch-field scratch-input scratch-input--if-value\" " + role + "VarName\" type=\"text\" maxlength=\"24\" placeholder=\"" + placeholder + "\" value=\"" + missionHtmlEscape(normalizeMissionVarName(varName)) + "\" style=\"display:none\">" +
+        "<select class=\"scratch-field scratch-select\" " + role + "Sensor\" style=\"display:none\">" +
+          missionExprSensorOptionsHtml(sensor) +
+        "</select>";
     }
     function missionBlockRowHtml(block, index){
       const level = normalizeMissionLevel(block.level);
@@ -1395,8 +1208,6 @@
         const sensorShortcut = (actionExpr.lhsType === "sensor" && actionExpr.op === "add" && actionExpr.rhsType === "const" && rhsZero);
         actionValueMode = sensorShortcut ? "sensor" : "expr";
       }
-      const actionExprLhsVarName = missionHtmlEscape(normalizeMissionVarName(actionExpr.lhsVarName));
-      const actionExprRhsVarName = missionHtmlEscape(normalizeMissionVarName(actionExpr.rhsVarName));
       const triggerCmp = normalizeMissionComparator(block.when.cmp, triggerType);
       const delayMs = Math.max(0, Math.round(toFiniteNumber(block.delayMs, 0)));
       const delaySec = formatMissionDelaySec(delayMs);
@@ -1411,8 +1222,7 @@
           "<div class=\"scratch-block scratch-control scratch-control--if\">" +
             "<span class=\"scratch-text scratch-text--if\">반복</span>" +
             "<select class=\"scratch-field scratch-select scratch-input--xs\" data-role=\"loopMode\">" +
-              "<option value=\"forever\"" + (loopMode === "forever" ? " selected" : "") + ">무한</option>" +
-              "<option value=\"count\"" + (loopMode === "count" ? " selected" : "") + ">횟수</option>" +
+              missionOptionsHtml([["forever", "무한"], ["count", "횟수"]], loopMode) +
             "</select>" +
             "<span class=\"scratch-inline\" data-role=\"loopCountWrap\"" + (loopMode === "count" ? "" : " style=\"display:none\"") + ">" +
               "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"loopCount\" type=\"number\" min=\"1\" max=\"200\" step=\"1\" value=\"" + loopCount + "\">" +
@@ -1426,16 +1236,18 @@
           "<div class=\"scratch-block scratch-control scratch-control--if\">" +
             "<span class=\"scratch-text scratch-text--if\">만일</span>" +
             "<select class=\"scratch-field scratch-select scratch-field--if-type\" data-role=\"triggerType\">" +
-              "<option value=\"altitude_gte\"" + (triggerType === "altitude_gte" ? " selected" : "") + ">고도</option>" +
-              "<option value=\"sequence_start\"" + (triggerType === "sequence_start" ? " selected" : "") + ">시퀀스 시작</option>" +
-              "<option value=\"switch_falling\"" + (triggerType === "switch_falling" ? " selected" : "") + ">ARM OFF</option>" +
-              "<option value=\"switch_rising\"" + (triggerType === "switch_rising" ? " selected" : "") + ">ARM ON</option>" +
-              "<option value=\"time_after_firing_ms\"" + (triggerType === "time_after_firing_ms" ? " selected" : "") + ">점화 후 시간</option>" +
-              "<option value=\"gyro_x_deg\"" + (triggerType === "gyro_x_deg" ? " selected" : "") + ">자이로 X 각도</option>" +
-              "<option value=\"gyro_y_deg\"" + (triggerType === "gyro_y_deg" ? " selected" : "") + ">자이로 Y 각도</option>" +
-              "<option value=\"gyro_z_deg\"" + (triggerType === "gyro_z_deg" ? " selected" : "") + ">자이로 Z 각도</option>" +
-              "<option value=\"var_value\"" + (triggerType === "var_value" ? " selected" : "") + ">변수 값</option>" +
-              "<option value=\"var_change_count\"" + (triggerType === "var_change_count" ? " selected" : "") + ">변수 변화 횟수</option>" +
+              missionOptionsHtml([
+                ["altitude_gte", "고도"],
+                ["sequence_start", "시퀀스 시작"],
+                ["switch_falling", "ARM OFF"],
+                ["switch_rising", "ARM ON"],
+                ["time_after_firing_ms", "점화 후 시간"],
+                ["gyro_x_deg", "자이로 X 각도"],
+                ["gyro_y_deg", "자이로 Y 각도"],
+                ["gyro_z_deg", "자이로 Z 각도"],
+                ["var_value", "변수 값"],
+                ["var_change_count", "변수 변화 횟수"]
+              ], triggerType) +
             "</select>" +
             "<span class=\"scratch-inline\" data-role=\"triggerKeyWrap\" style=\"display:none\">" +
               "<span class=\"scratch-badge scratch-badge--if-key\" data-role=\"triggerKeyLabel\">IO</span>" +
@@ -1446,14 +1258,11 @@
             "</span>" +
             "<span class=\"scratch-badge scratch-badge--if-key\" data-role=\"triggerValueLabel\">값</span>" +
             "<select class=\"scratch-field scratch-select scratch-field--if-op\" data-role=\"triggerOp\">" +
-              "<option value=\"eq\"" + (triggerCmp === "eq" ? " selected" : "") + ">==</option>" +
-              "<option value=\"gt\"" + (triggerCmp === "gt" ? " selected" : "") + ">&gt;</option>" +
-              "<option value=\"lt\"" + (triggerCmp === "lt" ? " selected" : "") + ">&lt;</option>" +
+              missionOptionsHtml([["eq", "=="], ["gt", "&gt;"], ["lt", "&lt;"]], triggerCmp) +
             "</select>" +
             "<span class=\"scratch-inline\" data-role=\"triggerValueWrap\">" +
               "<select class=\"scratch-field scratch-select scratch-input--xs\" data-role=\"triggerValueType\" style=\"display:none\">" +
-                "<option value=\"const\"" + (triggerRhsType === "const" ? " selected" : "") + ">값</option>" +
-                "<option value=\"var\"" + (triggerRhsType === "var" ? " selected" : "") + ">VAR</option>" +
+                missionOptionsHtml([["const", "값"], ["var", "VAR"]], triggerRhsType) +
               "</select>" +
               "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"triggerValue\" type=\"number\" step=\"1\" value=\"" + triggerRhsValue + "\">" +
               "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"triggerValueVarName\" type=\"text\" maxlength=\"24\" placeholder=\"비교 변수\" value=\"" + triggerRhsVarName + "\" style=\"display:none\">" +
@@ -1475,16 +1284,18 @@
             "</span>" +
             "<span class=\"scratch-inline\" data-role=\"actionTypeWrap\">" +
               "<select class=\"scratch-field scratch-select\" data-role=\"actionType\">" +
-                "<option value=\"servo\"" + (actionType === "servo" ? " selected" : "") + ">서보 움직이기</option>" +
-                "<option value=\"pyro\"" + (actionType === "pyro" ? " selected" : "") + ">파이로 작동</option>" +
-                "<option value=\"var_set\"" + (actionType === "var_set" ? " selected" : "") + ">변수 설정</option>" +
-                "<option value=\"var_add\"" + (actionType === "var_add" ? " selected" : "") + ">변수 계산</option>" +
-                "<option value=\"var_avg\"" + (actionType === "var_avg" ? " selected" : "") + ">센서값 평균</option>" +
-                "<option value=\"alarm\"" + (actionType === "alarm" ? " selected" : "") + ">알람 띄우기</option>" +
-                "<option value=\"buzzer\"" + (actionType === "buzzer" ? " selected" : "") + ">버저 작동</option>" +
-                "<option value=\"find_buzzer\"" + (actionType === "find_buzzer" ? " selected" : "") + ">파인드 버저</option>" +
-                "<option value=\"notone\"" + (actionType === "notone" ? " selected" : "") + ">버저 정지</option>" +
-                "<option value=\"wait\"" + (actionType === "wait" ? " selected" : "") + ">몇 초 기다리기</option>" +
+                missionOptionsHtml([
+                  ["servo", "서보 움직이기"],
+                  ["pyro", "파이로 작동"],
+                  ["var_set", "변수 설정"],
+                  ["var_add", "변수 계산"],
+                  ["var_avg", "센서값 평균"],
+                  ["alarm", "알람 띄우기"],
+                  ["buzzer", "버저 작동"],
+                  ["find_buzzer", "파인드 버저"],
+                  ["notone", "버저 정지"],
+                  ["wait", "몇 초 기다리기"]
+                ], actionType) +
               "</select>" +
             "</span>" +
             "<span class=\"scratch-inline\" data-role=\"actionConfigWrap\">" +
@@ -1499,40 +1310,17 @@
               "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"actionTextSub\" type=\"text\" maxlength=\"120\" placeholder=\"알람 내용\" value=\"" + actionMessage + "\" style=\"display:none\">" +
               "<input class=\"scratch-field scratch-input\" data-role=\"actionValue\" type=\"number\" min=\"0\" step=\"1\" value=\"" + actionValue + "\">" +
               "<select class=\"scratch-field scratch-select scratch-input--xs\" data-role=\"actionValueMode\" style=\"display:none\">" +
-                "<option value=\"direct\"" + (actionValueMode === "direct" ? " selected" : "") + ">직접값</option>" +
-                "<option value=\"sensor\"" + (actionValueMode === "sensor" ? " selected" : "") + ">센서값</option>" +
-                "<option value=\"expr\"" + (actionValueMode === "expr" ? " selected" : "") + ">연산</option>" +
+                missionOptionsHtml([["direct", "직접값"], ["sensor", "센서값"], ["expr", "연산"]], actionValueMode) +
               "</select>" +
               "<select class=\"scratch-field scratch-select\" data-role=\"actionSensor\" style=\"display:none\">" +
                 missionExprSensorOptionsHtml(actionType === "var_avg" ? actionSensorType : actionExpr.lhsSensor) +
               "</select>" +
               "<span class=\"scratch-inline\" data-role=\"actionExprWrap\" style=\"display:none\">" +
-                "<select class=\"scratch-field scratch-select scratch-input--xs\" data-role=\"actionExprLhsType\">" +
-                  "<option value=\"const\"" + (actionExpr.lhsType === "const" ? " selected" : "") + ">값</option>" +
-                  "<option value=\"var\"" + (actionExpr.lhsType === "var" ? " selected" : "") + ">VAR</option>" +
-                  "<option value=\"sensor\"" + (actionExpr.lhsType === "sensor" ? " selected" : "") + ">센서</option>" +
-                "</select>" +
-                "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"actionExprLhsValue\" type=\"number\" min=\"-99999\" max=\"99999\" step=\"1\" value=\"" + actionExpr.lhsValue + "\">" +
-                "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"actionExprLhsVarName\" type=\"text\" maxlength=\"24\" placeholder=\"좌 변수\" value=\"" + actionExprLhsVarName + "\" style=\"display:none\">" +
-                "<select class=\"scratch-field scratch-select\" data-role=\"actionExprLhsSensor\" style=\"display:none\">" +
-                  missionExprSensorOptionsHtml(actionExpr.lhsSensor) +
-                "</select>" +
+                missionExprOperandHtml("Lhs", "좌 변수", actionExpr.lhsType, actionExpr.lhsValue, actionExpr.lhsVarName, actionExpr.lhsSensor) +
                 "<select class=\"scratch-field scratch-select scratch-field--if-op\" data-role=\"actionExprOp\">" +
-                  "<option value=\"add\"" + (actionExpr.op === "add" ? " selected" : "") + ">+</option>" +
-                  "<option value=\"sub\"" + (actionExpr.op === "sub" ? " selected" : "") + ">-</option>" +
-                  "<option value=\"mul\"" + (actionExpr.op === "mul" ? " selected" : "") + ">×</option>" +
-                  "<option value=\"div\"" + (actionExpr.op === "div" ? " selected" : "") + ">/</option>" +
+                  missionOptionsHtml([["add", "+"], ["sub", "-"], ["mul", "×"], ["div", "/"]], actionExpr.op) +
                 "</select>" +
-                "<select class=\"scratch-field scratch-select scratch-input--xs\" data-role=\"actionExprRhsType\">" +
-                  "<option value=\"const\"" + (actionExpr.rhsType === "const" ? " selected" : "") + ">값</option>" +
-                  "<option value=\"var\"" + (actionExpr.rhsType === "var" ? " selected" : "") + ">VAR</option>" +
-                  "<option value=\"sensor\"" + (actionExpr.rhsType === "sensor" ? " selected" : "") + ">센서</option>" +
-                "</select>" +
-                "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"actionExprRhsValue\" type=\"number\" min=\"-99999\" max=\"99999\" step=\"1\" value=\"" + actionExpr.rhsValue + "\">" +
-                "<input class=\"scratch-field scratch-input scratch-input--if-value\" data-role=\"actionExprRhsVarName\" type=\"text\" maxlength=\"24\" placeholder=\"우 변수\" value=\"" + actionExprRhsVarName + "\" style=\"display:none\">" +
-                "<select class=\"scratch-field scratch-select\" data-role=\"actionExprRhsSensor\" style=\"display:none\">" +
-                  missionExprSensorOptionsHtml(actionExpr.rhsSensor) +
-                "</select>" +
+                missionExprOperandHtml("Rhs", "우 변수", actionExpr.rhsType, actionExpr.rhsValue, actionExpr.rhsVarName, actionExpr.rhsSensor) +
               "</span>" +
               "<span class=\"scratch-badge\" data-role=\"actionUnit\">deg</span>" +
             "</span>" +
@@ -1547,273 +1335,96 @@
       html += "</div>";
       return html;
     }
+    function readMissionRowFlag(node){
+      if(!node) return true;
+      return node.type === "checkbox" ? !!node.checked : String(node.value || "1") !== "0";
+    }
+    function readMissionActionExpr(valueOf, actionValue, channel){
+      const mode = normalizeMissionVarActionValueMode(valueOf("actionValueMode"));
+      let raw = null;
+      if(mode === "expr"){
+        raw = {enabled:true, op:valueOf("actionExprOp")};
+        [["lhs", "Lhs"], ["rhs", "Rhs"]].forEach(([key, side])=>{
+          raw[key + "Type"] = valueOf("actionExpr" + side + "Type");
+          raw[key + "Value"] = valueOf("actionExpr" + side + "Value");
+          raw[key + "VarName"] = valueOf("actionExpr" + side + "VarName");
+          raw[key + "Sensor"] = valueOf("actionExpr" + side + "Sensor");
+        });
+      }else if(mode === "sensor"){
+        raw = {enabled:true, op:"add", lhsType:"sensor", lhsValue:0, lhsSensor:valueOf("actionSensor")};
+      }
+      return normalizeMissionExprObject(raw, actionValue, channel);
+    }
+    // Reads what the row shows. normalizeMissionBlock() then limits the values
+    // and clears the fields that the chosen action does not use.
+    function readMissionActionFromRow(valueOf, triggerVarName){
+      const type = String(valueOf("actionType") || "servo");
+      const isVarSet = (type === "var_set" || type === "var_add");
+      const isVarAverage = (type === "var_avg");
+      const hasNoValue = (type === "alarm" || type === "find_buzzer" || type === "notone" || type === "wait");
+      const defaultValue = {pyro:300, buzzer:2000, var_avg:5}[type] ?? ((isVarSet || hasNoValue) ? 0 : 90);
+      const value = Math.round(toFiniteNumber(valueOf("actionValue"), defaultValue));
+      const action = {
+        type,
+        channel: Math.max(1, Math.round(toFiniteNumber(valueOf("actionChannel"), 1))),
+        varName: normalizeMissionVarName(valueOf("actionVarName")) || triggerVarName,
+        sensor: isVarAverage ? valueOf("actionSensor") : "altitude_m",
+        avgCount: isVarAverage ? value : 1,
+        title: normalizeMissionAlarmTitle(valueOf("actionText")),
+        message: normalizeMissionAlarmMessage(valueOf("actionTextSub"))
+      };
+      if(type === "pyro"){
+        action.durationMs = value;
+      }else if(isVarSet){
+        action.value = Math.max(-99999, Math.min(99999, value));
+        const expr = normalizeMissionExprObject(readMissionActionExpr(valueOf, value, action.channel), action.value, action.channel);
+        if(expr.enabled && expr.lhsType === "var" && !expr.lhsVarName) expr.lhsVarName = action.varName;
+        if(expr.enabled && expr.rhsType === "var" && !expr.rhsVarName) expr.rhsVarName = action.varName;
+        action.expr = expr;
+      }else if(type === "buzzer"){
+        action.value = value;
+      }else if(!isVarAverage && !hasNoValue){
+        action.angle = value;
+      }
+      return action;
+    }
     function readMissionBlockFromRow(row){
       if(!row) return null;
-      const level = normalizeMissionLevel(row.getAttribute("data-level"));
-      const uiX = normalizeMissionUiCoord(row.getAttribute("data-ui-x"));
-      const uiY = normalizeMissionUiCoord(row.getAttribute("data-ui-y"));
+      const valueOf = (role)=>(missionRowField(row, role) || {}).value;
       const rowType = normalizeMissionRowType(row.getAttribute("data-row-type"));
-      const triggerTypeEl = row.querySelector("[data-role='triggerType']");
-      const triggerValueEl = row.querySelector("[data-role='triggerValue']");
-      const triggerPinEl = row.querySelector("[data-role='triggerPin']");
-      const triggerVarNameEl = row.querySelector("[data-role='triggerVarName']");
-      const triggerOpEl = row.querySelector("[data-role='triggerOp']");
-      const triggerValueTypeEl = row.querySelector("[data-role='triggerValueType']");
-      const triggerValueVarNameEl = row.querySelector("[data-role='triggerValueVarName']");
-      const actionTypeEl = row.querySelector("[data-role='actionType']");
-      const actionChannelEl = row.querySelector("[data-role='actionChannel']");
-      const actionVarNameEl = row.querySelector("[data-role='actionVarName']");
-      const actionTextEl = row.querySelector("[data-role='actionText']");
-      const actionTextSubEl = row.querySelector("[data-role='actionTextSub']");
-      const actionValueEl = row.querySelector("[data-role='actionValue']");
-      const actionValueModeEl = row.querySelector("[data-role='actionValueMode']");
-      const actionSensorEl = row.querySelector("[data-role='actionSensor']");
-      const actionExprLhsTypeEl = row.querySelector("[data-role='actionExprLhsType']");
-      const actionExprLhsValueEl = row.querySelector("[data-role='actionExprLhsValue']");
-      const actionExprLhsVarNameEl = row.querySelector("[data-role='actionExprLhsVarName']");
-      const actionExprLhsSensorEl = row.querySelector("[data-role='actionExprLhsSensor']");
-      const actionExprOpEl = row.querySelector("[data-role='actionExprOp']");
-      const actionExprRhsTypeEl = row.querySelector("[data-role='actionExprRhsType']");
-      const actionExprRhsValueEl = row.querySelector("[data-role='actionExprRhsValue']");
-      const actionExprRhsVarNameEl = row.querySelector("[data-role='actionExprRhsVarName']");
-      const actionExprRhsSensorEl = row.querySelector("[data-role='actionExprRhsSensor']");
-      const delaySecEl = row.querySelector("[data-role='delaySec']");
-      const delayMsEl = row.querySelector("[data-role='delayMs']");
-      const loopModeEl = row.querySelector("[data-role='loopMode']");
-      const loopCountEl = row.querySelector("[data-role='loopCount']");
-      const loopGapMsEl = row.querySelector("[data-role='loopGapMs']");
-      const enabledEl = row.querySelector("[data-role='enabled']");
-      const onceEl = row.querySelector("[data-role='once']");
-
-      const triggerType = String((triggerTypeEl || {}).value || (rowType === "action" ? "time_after_firing_ms" : "altitude_gte"));
-      const triggerCmp = normalizeMissionComparator((triggerOpEl || {}).value, triggerType);
-      const triggerRawValue = Math.round(normalizeMissionTriggerValue(triggerType, (triggerValueEl || {}).value));
-      const triggerRhsType = (triggerType === "var_value")
-        ? normalizeMissionVarWhenRhsType((triggerValueTypeEl || {}).value)
-        : "const";
-      const triggerRhsVarName = (triggerType === "var_value")
-        ? normalizeMissionVarName((triggerValueVarNameEl || {}).value)
-        : "";
-      const triggerValue = (triggerType === "var_value" && triggerRhsType === "var") ? 0 : triggerRawValue;
-      const triggerPinRaw = Math.max(1, Math.round(toFiniteNumber((triggerPinEl || {}).value, 1)));
-      const triggerPin = (triggerType === "switch_falling" || triggerType === "switch_rising") ? 2 : triggerPinRaw;
-      const triggerVarName = normalizeMissionVarName((triggerVarNameEl || {}).value);
-      const actionType = String((actionTypeEl || {}).value || "servo");
-      const actionChannelRaw = Math.max(1, Math.round(toFiniteNumber((actionChannelEl || {}).value, 1)));
-      const actionVarName = normalizeMissionVarName((actionVarNameEl || {}).value);
-      const actionTitle = normalizeMissionAlarmTitle((actionTextEl || {}).value);
-      const actionMessage = normalizeMissionAlarmMessage((actionTextSubEl || {}).value);
-      const actionValueDefault = (actionType === "pyro")
-        ? 300
-        : ((actionType === "var_set" || actionType === "var_add" || actionType === "alarm" || actionType === "find_buzzer" || actionType === "notone")
-            ? 0
-            : (actionType === "buzzer" ? 2000 : (actionType === "var_avg" ? 5 : 90)));
-      const actionValue = Math.round(toFiniteNumber((actionValueEl || {}).value, actionValueDefault));
-      const actionValueMode = normalizeMissionVarActionValueMode((actionValueModeEl || {}).value);
-      let actionExprRaw = {
-        enabled: false,
-        lhsType: "const",
-        lhsValue: actionValue,
-        lhsVarName: "",
-        lhsSensor: "altitude_m",
-        lhsChannel: actionChannelRaw,
-        op: "add",
-        rhsType: "const",
-        rhsValue: 0,
-        rhsVarName: "",
-        rhsSensor: "altitude_m",
-        rhsChannel: actionChannelRaw
-      };
-      if(actionValueMode === "expr"){
-        actionExprRaw = {
-          enabled: true,
-          lhsType: (actionExprLhsTypeEl || {}).value,
-          lhsValue: (actionExprLhsValueEl || {}).value,
-          lhsVarName: (actionExprLhsVarNameEl || {}).value,
-          lhsSensor: (actionExprLhsSensorEl || {}).value,
-          lhsChannel: actionChannelRaw,
-          op: (actionExprOpEl || {}).value,
-          rhsType: (actionExprRhsTypeEl || {}).value,
-          rhsValue: (actionExprRhsValueEl || {}).value,
-          rhsVarName: (actionExprRhsVarNameEl || {}).value,
-          rhsSensor: (actionExprRhsSensorEl || {}).value,
-          rhsChannel: actionChannelRaw
-        };
-      }else if(actionValueMode === "sensor"){
-        actionExprRaw = {
-          enabled: true,
-          lhsType: "sensor",
-          lhsValue: 0,
-          lhsVarName: "",
-          lhsSensor: normalizeMissionExprSensorType((actionSensorEl || {}).value),
-          lhsChannel: actionChannelRaw,
-          op: "add",
-          rhsType: "const",
-          rhsValue: 0,
-          rhsVarName: "",
-          rhsSensor: "altitude_m",
-          rhsChannel: actionChannelRaw
-        };
-      }
-      const actionExpr = normalizeMissionExprObject(actionExprRaw, actionValue, actionChannelRaw);
-      const delaySec = toFiniteNumber((delaySecEl || {}).value, NaN);
-      const parsedDelayMs = Number.isFinite(delaySec)
-        ? Math.max(0, Math.round(delaySec * 1000))
-        : Math.max(0, Math.round(toFiniteNumber((delayMsEl || {}).value, 0)));
-      const delayMs = (actionType === "wait") ? parsedDelayMs : 0;
-      const enabled = enabledEl
-        ? (enabledEl.type === "checkbox" ? !!enabledEl.checked : String(enabledEl.value || "1") !== "0")
-        : true;
-      let once = onceEl
-        ? (onceEl.type === "checkbox" ? !!onceEl.checked : String(onceEl.value || "1") !== "0")
-        : true;
-      if(triggerType === "boot") once = true;
-      if(rowType === "loop"){
-        const loopMode = normalizeMissionLoopMode((loopModeEl || {}).value);
-        const loopCount = Math.max(1, Math.min(200, Math.round(toFiniteNumber((loopCountEl || {}).value, 3))));
-        const loopGapMs = Math.max(0, Math.min(60000, Math.round(toFiniteNumber((loopGapMsEl || {}).value, 1000))));
-        return normalizeMissionBlock({
-          level,
-          uiX,
-          uiY,
-          rowType: "loop",
-          enabled,
-          once,
-          delayMs: 0,
-          when: {type:"time_after_firing_ms", cmp:"gt", value:0, pin:1},
-          then: {type:"wait"},
-          loop: {mode:loopMode, count:loopCount, gapMs:loopGapMs}
-        });
-      }
-      const next = {
-        level,
-        uiX,
-        uiY,
+      const triggerType = String(valueOf("triggerType") || (rowType === "action" ? "time_after_firing_ms" : "altitude_gte"));
+      const block = {
+        level: row.getAttribute("data-level"),
+        uiX: row.getAttribute("data-ui-x"),
+        uiY: row.getAttribute("data-ui-y"),
         rowType,
-        enabled,
-        once,
-        delayMs,
-        when: {
-          type: triggerType,
-          cmp: triggerCmp,
-          value: triggerValue,
-          pin: triggerPin,
-          varName: (triggerType === "var_value" || triggerType === "var_change_count") ? triggerVarName : "",
-          rhsType: (triggerType === "var_value") ? triggerRhsType : "const",
-          rhsValue: (triggerType === "var_value") ? triggerRawValue : triggerValue,
-          rhsVarName: (triggerType === "var_value") ? triggerRhsVarName : ""
-        },
-        then: {
-          type: actionType,
-          channel: actionChannelRaw,
-          varName: (actionType === "var_set" || actionType === "var_add" || actionType === "var_avg")
-            ? (actionVarName || triggerVarName)
-            : "",
-          sensor: (actionType === "var_avg")
-            ? normalizeMissionExprSensorType((actionSensorEl || {}).value)
-            : "altitude_m",
-          avgCount: (actionType === "var_avg")
-            ? Math.max(1, Math.min(MISSION_SENSOR_HISTORY_MAX, actionValue))
-            : 1,
-          title: (actionType === "alarm") ? actionTitle : "",
-          message: (actionType === "alarm") ? actionMessage : "",
-          expr: normalizeMissionExprObject(null, actionValue, actionChannelRaw)
-        }
+        enabled: readMissionRowFlag(missionRowField(row, "enabled")),
+        once: triggerType === "boot" || readMissionRowFlag(missionRowField(row, "once")),
+        delayMs: 0
       };
-      if(actionType === "pyro"){
-        next.then.channel = normalizePyroChannel(actionChannelRaw, 1);
-        next.then.durationMs = Math.max(10, actionValue);
-      }else if(actionType === "buzzer"){
-        next.then.type = "buzzer";
-        next.then.channel = 0;
-        next.then.value = Math.max(1, Math.min(10000, actionValue));
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.varName = "";
-        next.then.title = "";
-        next.then.message = "";
-      }else if(actionType === "find_buzzer"){
-        next.then.type = "find_buzzer";
-        next.then.channel = 0;
-        next.then.value = 0;
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.varName = "";
-        next.then.sensor = "altitude_m";
-        next.then.avgCount = 1;
-        next.then.title = "";
-        next.then.message = "";
-      }else if(actionType === "notone"){
-        next.then.type = "notone";
-        next.then.channel = 0;
-        next.then.value = 0;
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.varName = "";
-        next.then.sensor = "altitude_m";
-        next.then.avgCount = 1;
-        next.then.title = "";
-        next.then.message = "";
-      }else if(actionType === "var_avg"){
-        next.then.type = "var_avg";
-        next.then.channel = Math.max(1, Math.min(8, actionChannelRaw));
-        next.then.value = Math.max(1, Math.min(MISSION_SENSOR_HISTORY_MAX, actionValue));
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.varName = actionVarName || triggerVarName;
-        next.then.sensor = normalizeMissionExprSensorType((actionSensorEl || {}).value);
-        next.then.avgCount = next.then.value;
-        next.then.expr = normalizeMissionExprObject(null, 0, 1);
-        next.then.title = "";
-        next.then.message = "";
-      }else if(actionType === "var_set" || actionType === "var_add"){
-        next.then.type = actionType;
-        next.then.channel = Math.max(1, Math.min(8, actionChannelRaw));
-        next.then.value = Math.max(-99999, Math.min(99999, actionValue));
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.varName = actionVarName || triggerVarName;
-        next.then.expr = normalizeMissionExprObject(actionExpr, next.then.value, next.then.channel);
-        if(next.then.expr.enabled){
-          if(next.then.expr.lhsType === "var" && !next.then.expr.lhsVarName){
-            next.then.expr.lhsVarName = next.then.varName || "";
-          }
-          if(next.then.expr.rhsType === "var" && !next.then.expr.rhsVarName){
-            next.then.expr.rhsVarName = next.then.varName || "";
-          }
-        }
-        next.then.title = "";
-        next.then.message = "";
-      }else if(actionType === "alarm"){
-        next.then.type = "alarm";
-        next.then.channel = 0;
-        next.then.value = 0;
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.varName = "";
-        next.then.sensor = "altitude_m";
-        next.then.avgCount = 1;
-        next.then.title = actionTitle;
-        next.then.message = actionMessage;
-      }else if(actionType === "wait"){
-        next.then.type = "wait";
-        next.then.channel = 0;
-        next.then.durationMs = 0;
-        next.then.angle = 0;
-        next.then.value = 0;
-        next.then.sensor = "altitude_m";
-        next.then.avgCount = 1;
-        next.then.message = "";
-      }else{
-        next.then.type = "servo";
-        next.then.channel = Math.max(1, Math.min(SERVO_CHANNELS.length, actionChannelRaw));
-        next.then.angle = Math.max(0, Math.min(SERVO_MAX_DEG, actionValue));
-        next.then.value = next.then.angle;
-        next.then.sensor = "altitude_m";
-        next.then.avgCount = 1;
-        next.then.message = "";
+      if(rowType === "loop"){
+        block.then = {type:"wait"};
+        block.loop = {mode:valueOf("loopMode"), count:valueOf("loopCount"), gapMs:valueOf("loopGapMs")};
+        return normalizeMissionBlock(block);
       }
-      return normalizeMissionBlock(next);
+      const isVarValue = (triggerType === "var_value");
+      const rhsType = isVarValue ? normalizeMissionVarWhenRhsType(valueOf("triggerValueType")) : "const";
+      const triggerVarName = normalizeMissionVarName(valueOf("triggerVarName"));
+      block.when = {
+        type: triggerType,
+        cmp: valueOf("triggerOp"),
+        value: rhsType === "var" ? 0 : Math.round(normalizeMissionTriggerValue(triggerType, valueOf("triggerValue"))),
+        pin: valueOf("triggerPin"),
+        varName: triggerVarName,
+        rhsType,
+        rhsVarName: normalizeMissionVarName(valueOf("triggerValueVarName"))
+      };
+      block.then = readMissionActionFromRow(valueOf, triggerVarName);
+      if(block.then.type === "wait"){
+        const delaySec = toFiniteNumber(valueOf("delaySec"), NaN);
+        block.delayMs = Number.isFinite(delaySec) ? delaySec * 1000 : valueOf("delayMs");
+      }
+      return normalizeMissionBlock(block);
     }
     function buildMissionBlocksFromUi(){
       if(!el.missionBlockList) return normalizeMissionBlocks(missionBlocksState);
@@ -2843,8 +2454,7 @@
       missionBlocksState = normalizeMissionBlocks(editorBlocks);
       renderMissionBlocksEditor(missionBlocksState);
 
-      reportExportedRevision = 0;
-      reportExportedOnce = false;
+      resetReportExported();
       updateExportGuardUi();
       updateMotorInfoPanel();
       updateExportButtonState();
@@ -2882,25 +2492,11 @@
     async function sendMissionSerialAckCommand(path, ackPrefix, timeoutMs){
       if(!serialConnected) return { ok:false, reason:"SERIAL_DISCONNECTED" };
       if(!serialTxEnabled) return { ok:false, reason:"SERIAL_TX_DISABLED" };
-      const waiter = createSerialAckWaiter((evt)=>{
-        if(evt.kind === "err") return true;
-        if(evt.kind !== "ack") return false;
-        if(!ackPrefix) return true;
-        return String(evt.message || "").indexOf(ackPrefix) === 0;
-      }, timeoutMs || MISSION_SERIAL_REPLY_TIMEOUT_MS);
-      try{
-        const wrote = await serialWriteLine(path);
-        if(!wrote){
-          cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-          return { ok:false, reason:"SERIAL_WRITE_FAIL" };
-        }
-        const reply = await waiter.promise;
-        if(reply.ok) return { ok:true, reason:reply.message || "SERIAL_ACK" };
-        return { ok:false, reason:reply.message || reply.kind || "SERIAL_FAIL" };
-      }catch(e){
-        cancelSerialAckWaiter(waiter, "SERIAL_ERROR");
-        return { ok:false, reason:(e && e.message) ? e.message : "SERIAL_ERROR" };
-      }
+      return await sendSerialCommandWithReply(
+        path,
+        matchSerialAck((message)=>!ackPrefix || message.indexOf(ackPrefix) === 0),
+        timeoutMs || MISSION_SERIAL_REPLY_TIMEOUT_MS
+      );
     }
     async function sendMissionSerialAckCommandRetry(path, ackPrefix, timeoutMs, maxAttempts){
       const attempts = Math.max(1, Math.round(Number(maxAttempts) || 1));
@@ -3057,18 +2653,9 @@
         body,
         cache: "no-cache"
       };
-      const saveTimeoutMs = 6000;
-      const abortCtl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-      let abortTimer = null;
-      if(abortCtl){
-        opt.signal = abortCtl.signal;
-        abortTimer = setTimeout(()=>{
-          try{ abortCtl.abort(); }catch(_abortErr){}
-        }, saveTimeoutMs);
-      }
       try{
-        const res = await fetch(url, opt);
-        if(abortTimer){ clearTimeout(abortTimer); abortTimer = null; }
+        // Only the board's answer is limited; its short body is read afterwards.
+        const res = await withRequestTimeout(6000, (limit)=>fetch(url, Object.assign(opt, limit)));
         if(res.status === 423){
           setMissionFirmwareCapability(true, "builtin_launch_sequence", "BUILTIN_MISSION");
           showToast(missionEditUnavailableMessage(), "notice", {
@@ -3109,7 +2696,6 @@
         showToast("미션을 보드에 저장했습니다", "success", {key:"mission-board-save"});
         return true;
       }catch(err){
-        if(abortTimer){ clearTimeout(abortTimer); abortTimer = null; }
         const isAbort = !!(err && (err.name === "AbortError" || String(err).indexOf("AbortError") >= 0));
         if(isAbort){
           showToast("미션을 저장하지 못했습니다\n보드가 응답하지 않았습니다. 연결을 확인하고 다시 저장하세요.", "error", {

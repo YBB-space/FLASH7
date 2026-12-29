@@ -112,7 +112,7 @@ function releaseControlCenterSurface(node){
     if(entry.modal == null) entry.dialog.removeAttribute("aria-modal");
     else entry.dialog.setAttribute("aria-modal", entry.modal);
   }
-  if(entry.parent) entry.parent.insertBefore(node, entry.next && entry.next.parentNode === entry.parent ? entry.next : null);
+  returnNodeHome(node, entry.parent, entry.next);
   refreshControlCenterSurface();
   if(wasTop){
     el.controlCenterPanel.scrollTop = entry.scroll;

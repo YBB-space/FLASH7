@@ -22,17 +22,30 @@ assert.match(
   "FLIGHT_RECORD rows must contain the localized flight state"
 );
 assert.match(reportSource, /xLabelCol:"H"/);
-for(const expected of [
-  'series:[{col:"C", nameCell:"FLIGHT_RECORD!$C$1"',
-  'series:[{col:"E", nameCell:"FLIGHT_RECORD!$E$1"',
-  '{col:"D", nameCell:"FLIGHT_RECORD!$D$1"',
-  '{col:"F", nameCell:"FLIGHT_RECORD!$F$1"',
-  '{col:"G", nameCell:"FLIGHT_RECORD!$G$1"',
-  '{col:"I", nameCell:"FLIGHT_RECORD!$I$1"',
-  '{col:"J", nameCell:"FLIGHT_RECORD!$J$1"',
-  '{col:"K", nameCell:"FLIGHT_RECORD!$K$1"'
-]){
-  assert.ok(reportSource.includes(expected), "shifted chart source missing: " + expected);
+const chartStart = reportSource.indexOf("function buildAvionicsReportCharts");
+const chartContext = vm.createContext({
+  buildFlightTelemetryChartImages:(times, charts)=>charts.map((chart)=>chart.series.map((item)=>item.values[0]))
+});
+vm.runInContext(
+  reportSource.slice(chartStart, reportSource.indexOf("\n    }\n", chartStart) + 7) +
+    "this.build = buildAvionicsReportCharts;",
+  chartContext
+);
+const chartAxis = {min:0, max:1, unit:1};
+const chartResult = chartContext.build(
+  [[], [..."ABCDEFGHIJK"]],
+  {altitude:chartAxis, speed:chartAxis, acceleration:chartAxis, descent:chartAxis, gyro:chartAxis},
+  ""
+);
+const chartColumns = ["C", "E", "D", "CED", "FG", "IJK"];
+// Pictures and Excel charts must read the same FLIGHT_RECORD columns.
+assert.deepEqual(Array.from(chartResult.images, (columns)=>columns.join("")), chartColumns);
+assert.deepEqual(
+  Object.values(chartResult.sheetCharts).map((chart)=>chart.series.map((item)=>item.col).join("")),
+  chartColumns
+);
+for(const chart of Object.values(chartResult.sheetCharts)){
+  for(const item of chart.series) assert.equal(item.nameCell, "FLIGHT_RECORD!$" + item.col + "$1");
 }
 assert.match(i18nSource, /hdrFlightPhase:"비행 상태"/);
 assert.match(i18nSource, /hdrFlightPhase:"flight_phase"/);

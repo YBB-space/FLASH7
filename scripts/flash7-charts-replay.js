@@ -1,4 +1,27 @@
 /* FLASH7 runtime module: flash7-charts-replay.js. Loaded in manifest order by flash7-loader.js. */
+    let mobileChartSelectedKeys = [];
+    let replayMissionRuntime = null;
+    let replayHasStoredMissionAlarms = false;
+    let replayAlarmEvents = [];
+    let replayDockHidden = false;
+    const DATA_SOURCE_REPLAY = "replay";
+    let activeDataSource = DATA_SOURCE_LIVE;
+    let replayLinkChartMetric = "rssi";
+    let replayLinkChartRaf = 0;
+    let replaySeekProcessing = false;
+    let replaySeekTaskToken = 0;
+    let replaySeekDisplayIndex = -1;
+    let replayPickerRequestId = 0;
+    let replayPickerTab = "flight";
+    let replayPickerSessions = [];
+    const REPLAY_SEEK_REBUILD_CHUNK = 900;
+    const REPLAY_MIN_FRAME_DELAY_MS = 1;
+    const REPLAY_MAX_FRAME_DELAY_MS = 120;
+    const REPLAY_DEFAULT_FRAME_DELAY_MS = 10;
+    // BIN recordings can contain 200 Hz telemetry. Rendering every stored
+    // sample overloads the browser and makes media time fall behind wall time.
+    const REPLAY_MIN_RENDER_INTERVAL_MS = 16;
+
     // =====================
     // 캔버스 DPR 보정
     // =====================
@@ -235,67 +258,42 @@
       ctx.restore();
     }
 
-    function drawChart(canvasId, data, color, view, options){
-      const canvas=document.getElementById(canvasId);
-      if(!canvas) return;
-      const opts = options || {};
+    function drawChartNoData(ctx, width, height){
+      ctx.save();
+      ctx.fillStyle = "rgba(71,85,105,0.65)";
+      ctx.font = "12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(t("chartNoData"), width / 2, height / 2);
+      ctx.restore();
+    }
 
-      const size = ensureCanvasSize(canvas);
-      if(!size) return;
-      const { w:width, h:height, ctx } = size;
-      ctx.clearRect(0,0,width,height);
-
-      if(!data || data.length<2){
-        ctx.save();
-        ctx.fillStyle="rgba(71,85,105,0.65)";
-        ctx.font="12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif";
-        ctx.textAlign="center";
-        ctx.textBaseline="middle";
-        ctx.fillText(t("chartNoData"), width/2, height/2);
-        ctx.restore();
-        return;
-      }
-      const indices=getViewIndices(data,view,opts.timeData);
-      if(indices.end<indices.start) return;
-
-      const count = indices.end - indices.start + 1;
-      if(count<2) return;
-      const valueAt = (typeof opts.valueMap === "function")
-        ? (index)=>opts.valueMap(data[index], index)
-        : (index)=>data[index];
-      const timeMeta = getChartTimeMeta(data.length, indices, opts.timeData);
-      const plotBox = getChartPlotBox(width, height);
+    function getChartPlotArea(width, height, plotBox){
       const plotLeft = plotBox.left;
       const plotTop = plotBox.top;
       const plotRight = width - plotBox.right;
       const plotBottom = height - plotBox.bottom;
-      const plotWidth = Math.max(24, plotRight - plotLeft);
-      const plotHeight = Math.max(24, plotBottom - plotTop);
+      return {
+        plotLeft,
+        plotTop,
+        plotRight,
+        plotBottom,
+        plotWidth:Math.max(24, plotRight - plotLeft),
+        plotHeight:Math.max(24, plotBottom - plotTop)
+      };
+    }
 
-      let firstValue = Number(valueAt(indices.start));
-      if(!isFinite(firstValue)) firstValue = 0;
-      let min=firstValue, max=firstValue, sum=0;
-      for(let absIndex=indices.start;absIndex<=indices.end;absIndex++){
-        const v = Number(valueAt(absIndex));
-        const safeV = isFinite(v) ? v : 0;
-        if(safeV<min) min=safeV;
-        if(safeV>max) max=safeV;
-        sum+=safeV;
-      }
-      const avg=sum/count;
-      const hasCustomYRange =
-        isFinite(Number(opts.yMin)) &&
-        isFinite(Number(opts.yMax)) &&
-        Number(opts.yMax) > Number(opts.yMin);
-      const displayRange = hasCustomYRange
-        ? {min:Number(opts.yMin), max:Number(opts.yMax)}
-        : expandChartValueRange(min, max);
-      const yAxis = buildNiceTicks(displayRange.min, displayRange.max, height < 220 ? 4 : 5);
+    // Axes for one value scale over the visible time window; returns the plot edges and value-to-pixel functions.
+    function drawChartFrame(canvasId, size, indices, timeMeta, range){
+      const {w:width, h:height, ctx} = size;
+      const plotBox = getChartPlotBox(width, height);
+      const {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight} = getChartPlotArea(width, height, plotBox);
+      const yAxis = buildNiceTicks(range.min, range.max, height < 220 ? 4 : 5);
       const yMin = yAxis.min;
       const yMax = yAxis.max;
       const ySpan = (yMax - yMin) || 1;
       const xMin = timeMeta ? timeMeta.min : 0;
-      const xMax = timeMeta ? timeMeta.max : Math.max(1, count - 1);
+      const xMax = timeMeta ? timeMeta.max : Math.max(1, indices.end - indices.start);
       const xSpan = (xMax - xMin) || 1;
       const xAxis = buildNiceTicks(xMin, xMax, width < 260 ? 3 : (width < 420 ? 4 : 5));
       const xTicks = xAxis.ticks.map((value)=>{
@@ -325,6 +323,53 @@
         const xValue = chartTimeValueSec(timeMeta, absIndex, absIndex - indices.start);
         return plotLeft + (((xValue - xMin) / xSpan) * plotWidth);
       }
+      return {plotLeft, plotTop, plotRight, plotBottom, yMin, yMax, valueDigits, xPos, yPos};
+    }
+
+    function drawChart(canvasId, data, color, view, options){
+      const canvas=document.getElementById(canvasId);
+      if(!canvas) return;
+      const opts = options || {};
+
+      const size = ensureCanvasSize(canvas);
+      if(!size) return;
+      const { w:width, h:height, ctx } = size;
+      ctx.clearRect(0,0,width,height);
+
+      if(!data || data.length<2){
+        drawChartNoData(ctx, width, height);
+        return;
+      }
+      const indices=getViewIndices(data,view,opts.timeData);
+      if(indices.end<indices.start) return;
+
+      const count = indices.end - indices.start + 1;
+      if(count<2) return;
+      const valueAt = (typeof opts.valueMap === "function")
+        ? (index)=>opts.valueMap(data[index], index)
+        : (index)=>data[index];
+      const timeMeta = getChartTimeMeta(data.length, indices, opts.timeData);
+
+      let firstValue = Number(valueAt(indices.start));
+      if(!isFinite(firstValue)) firstValue = 0;
+      let min=firstValue, max=firstValue, sum=0;
+      for(let absIndex=indices.start;absIndex<=indices.end;absIndex++){
+        const v = Number(valueAt(absIndex));
+        const safeV = isFinite(v) ? v : 0;
+        if(safeV<min) min=safeV;
+        if(safeV>max) max=safeV;
+        sum+=safeV;
+      }
+      const avg=sum/count;
+      const hasCustomYRange =
+        isFinite(Number(opts.yMin)) &&
+        isFinite(Number(opts.yMax)) &&
+        Number(opts.yMax) > Number(opts.yMin);
+      const displayRange = hasCustomYRange
+        ? {min:Number(opts.yMin), max:Number(opts.yMax)}
+        : expandChartValueRange(min, max);
+      const {plotLeft, plotTop, plotRight, plotBottom, yMin, yMax, valueDigits, xPos, yPos} =
+        drawChartFrame(canvasId, size, indices, timeMeta, displayRange);
 
       const thresholdLines = Array.isArray(opts.thresholdLines) ? opts.thresholdLines : [];
       if(thresholdLines.length){
@@ -416,13 +461,7 @@
 
       const base = (series && series.length) ? series[0] : null;
       if(!base || base.length < 2){
-        ctx.save();
-        ctx.fillStyle="rgba(71,85,105,0.65)";
-        ctx.font="12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif";
-        ctx.textAlign="center";
-        ctx.textBaseline="middle";
-        ctx.fillText(t("chartNoData"), width/2, height/2);
-        ctx.restore();
+        drawChartNoData(ctx, width, height);
         return;
       }
 
@@ -430,13 +469,6 @@
       if(indices.end<indices.start) return;
 
       const timeMeta = getChartTimeMeta(base.length, indices);
-      const plotBox = getChartPlotBox(width, height);
-      const plotLeft = plotBox.left;
-      const plotTop = plotBox.top;
-      const plotRight = width - plotBox.right;
-      const plotBottom = height - plotBox.bottom;
-      const plotWidth = Math.max(24, plotRight - plotLeft);
-      const plotHeight = Math.max(24, plotBottom - plotTop);
       const count = indices.end - indices.start + 1;
       if(count < 2) return;
 
@@ -452,41 +484,7 @@
       }
       if(!isFinite(min) || !isFinite(max)) return;
       const displayRange = expandChartValueRange(min, max);
-      const yAxis = buildNiceTicks(displayRange.min, displayRange.max, height < 220 ? 4 : 5);
-      const yMin = yAxis.min;
-      const yMax = yAxis.max;
-      const ySpan = (yMax - yMin) || 1;
-      const xMin = timeMeta ? timeMeta.min : 0;
-      const xMax = timeMeta ? timeMeta.max : Math.max(1, count - 1);
-      const xSpan = (xMax - xMin) || 1;
-      const xAxis = buildNiceTicks(xMin, xMax, width < 260 ? 3 : (width < 420 ? 4 : 5));
-      const xTicks = xAxis.ticks.map((value)=>{
-        const px = plotLeft + (((value - xMin) / xSpan) * plotWidth);
-        return {value, px};
-      }).filter((tick)=>tick.px >= (plotLeft - 1) && tick.px <= (plotRight + 1));
-      const yTicks = yAxis.ticks.map((value)=>{
-        const px = plotBottom - (((value - yMin) / ySpan) * plotHeight);
-        return {value, px};
-      }).filter((tick)=>tick.px >= (plotTop - 1) && tick.px <= (plotBottom + 1));
-      const valueDigits = getChartAxisDigits(canvasId, yMin, yMax);
-      drawChartAxes(
-        ctx,
-        width,
-        height,
-        plotBox,
-        xTicks,
-        yTicks,
-        (value)=>formatChartTimeTick(value, xAxis.step),
-        (value)=>formatChartAxisNumber(value, valueDigits)
-      );
-
-      function yPos(value){
-        return plotBottom - ((value-yMin)/ySpan)*plotHeight;
-      }
-      function xPos(absIndex){
-        const xValue = chartTimeValueSec(timeMeta, absIndex, absIndex - indices.start);
-        return plotLeft + (((xValue - xMin) / xSpan) * plotWidth);
-      }
+      const {xPos, yPos} = drawChartFrame(canvasId, size, indices, timeMeta, displayRange);
 
       series.forEach((arr, idx)=>{
         const color = colors && colors[idx] ? colors[idx] : "#0f172a";
@@ -514,13 +512,7 @@
       ctx.clearRect(0, 0, width, height);
       const base = leftData && leftData.length >= 2 ? leftData : rightData;
       if(!base || base.length < 2){
-        ctx.save();
-        ctx.fillStyle = "rgba(71,85,105,0.65)";
-        ctx.font = "12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(t("chartNoData"), width / 2, height / 2);
-        ctx.restore();
+        drawChartNoData(ctx, width, height);
         return;
       }
       const indices = getViewIndices(base, view, opts.timeData);
@@ -548,12 +540,7 @@
       const xSpan = (xMax - xMin) || 1;
       const basePlotBox = getChartPlotBox(width, height);
       const plotBox = Object.assign({}, basePlotBox, {right:Math.max(basePlotBox.right, 44)});
-      const plotLeft = plotBox.left;
-      const plotTop = plotBox.top;
-      const plotRight = width - plotBox.right;
-      const plotBottom = height - plotBox.bottom;
-      const plotWidth = Math.max(24, plotRight - plotLeft);
-      const plotHeight = Math.max(24, plotBottom - plotTop);
+      const {plotLeft, plotRight, plotBottom, plotWidth, plotHeight} = getChartPlotArea(width, height, plotBox);
       const xAxis = buildNiceTicks(xMin, xMax, width < 300 ? 3 : (width < 460 ? 4 : 5));
       const xTicks = xAxis.ticks.map((value)=>({
         value,
@@ -1099,6 +1086,16 @@
       return 0;
     }
 
+    // Shows the sequence area as it is when nothing is running.
+    function showSequenceIdle(){
+      if(el.countdown) el.countdown.textContent = "T- --:--:--";
+      if(el.countdownMobile) el.countdownMobile.textContent = "T- --:--:--";
+      syncSequenceInteractionState(currentSt);
+      syncMobileSequenceTime();
+      updateAbortButtonLabel(false);
+      setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+      updateControlAccessUI(currentSt);
+    }
     function setButtonsFromState(st, lockout, seqActive){
       if(!el.igniteBtn||!el.abortBtn){ updateControlAccessUI(st); return; }
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive || isAraeaSimulationRunning());
@@ -1820,77 +1817,18 @@
     }
 
     function resetReplayBuffers(){
-      thrustBaseHistory = [];
-      pressureBaseHistory = [];
-      quickAltitudeHistory = [];
-      quickAltitudeRateHistory = [];
-      quickVelocityHistory = [];
-      quickSpeedHistory = [];
-      gyroSpeedHistory = [];
-      chipTempHistory = [];
-      perfLoadHistory = [];
-      batteryPctHistory = [];
-      accelMagHistory = [];
-      ascentAccelHistory = [];
-      accelXHistory = [];
-      accelYHistory = [];
-      accelZHistory = [];
-      gyroXHistory = [];
-      gyroYHistory = [];
-      gyroZHistory = [];
-      chartTimeHistory = [];
-      sampleHistory = [];
-      logData = [];
-      logDataRevision = 0;
-      reportExportedRevision = 0;
-      reportExportedOnce = false;
-      firstSampleMs = null;
-      sampleCounter = 0;
+      resetReceivedSamples();
       resetGyroAttitudeState();
       resetCameraStageSeparation(false);
-      rxWindowStartMs = 0;
-      rxWindowCount = 0;
-      rxHzWindow = 0;
-      sampleRateWindowStartMs = 0;
-      sampleRateWindowCount = 0;
-      sampleRateHzWindow = 0;
-      lastSampleTimelineMs = NaN;
-      prevSwState = null;
-      prevIcState = null;
-      prevGsState = null;
-      prevSmState = null;
-      prevStForIgn = 0;
-      lastChipTempC = null;
-      lastChipTempSampleMs = 0;
-      lastPerfLoadRawPct = null;
-      lastPerfLoadPct = null;
-      lastPerfCpuUs = null;
-      lastPerfLoopUs = null;
-      lastPerfSampleMs = 0;
-      ignitionAnalysis = createIgnitionAnalysis(null);
-      lastBurnSeconds = null;
-      resetQuickFlightMetricsState();
-      lastStatusCode = -1;
-      currentSt = 0;
-      syncSequenceInteractionState(currentSt);
-      sequenceActive = false;
-      st2StartMs = null;
-      localTplusActive = false;
-      localTplusStartMs = null;
+      resetSequenceState();
       resetParachuteDeployState();
       resetGyroPathTracking();
       resetReplayMissionRuntime();
-      if(el.countdown) el.countdown.textContent = "T- --:--:--";
-      if(el.countdownMobile) el.countdownMobile.textContent = "T- --:--:--";
-      
-      syncMobileSequenceTime();
-      updateAbortButtonLabel(false);
+      showSequenceIdle();
       autoScrollChart = true;
       chartView.startMs = null;
       chartView.allowSmallWindow = false;
       redrawCharts();
-      setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
-      updateControlAccessUI(currentSt);
       updateExportGuardUi();
     }
 
@@ -2151,12 +2089,7 @@
     }
 
     function updateReplayLinkChartTabs(){
-      const tabs = el.replayLinkChartTabs || [];
-      tabs.forEach((tab)=>{
-        const active = tab.dataset.replayLinkMetric === replayLinkChartMetric;
-        tab.classList.toggle("is-active", active);
-        tab.setAttribute("aria-selected", active ? "true" : "false");
-      });
+      markActiveButtons(el.replayLinkChartTabs, (tab)=>tab.dataset.replayLinkMetric === replayLinkChartMetric);
     }
 
     function setReplayLinkChartMetric(metric){
@@ -2257,25 +2190,17 @@
       if(!node) return false;
       node.classList.remove("is-offline");
       node.lastChild.textContent = " LOCAL RELAY CHECKING";
-      const controller = typeof AbortController === "function"
-        ? new AbortController()
-        : null;
-      const timer = controller
-        ? setTimeout(()=>controller.abort(), 900)
-        : 0;
       try{
-        const response = await fetch(
-          (typeof OVERLAY_LOCAL_RELAY_ORIGIN === "string"
-            ? OVERLAY_LOCAL_RELAY_ORIGIN
-            : "http://127.0.0.1:4177") + "/health?_=" + Date.now(),
-          {
-            cache:"no-store",
-            credentials:"omit",
-            signal:controller ? controller.signal : undefined
-          }
-        );
-        if(!response.ok) throw new Error("HUD relay unavailable");
-        const status = await response.json();
+        const status = await withRequestTimeout(900, async (limit)=>{
+          const response = await fetch(
+            (typeof OVERLAY_LOCAL_RELAY_ORIGIN === "string"
+              ? OVERLAY_LOCAL_RELAY_ORIGIN
+              : "http://127.0.0.1:4177") + "/health?_=" + Date.now(),
+            Object.assign({cache:"no-store", credentials:"omit"}, limit)
+          );
+          if(!response.ok) throw new Error("HUD relay unavailable");
+          return await response.json();
+        });
         if(!status || Number(status.ok) !== 1) throw new Error("HUD relay invalid");
         node.lastChild.textContent = " LOCAL RELAY ONLINE";
         return true;
@@ -2283,8 +2208,6 @@
         node.classList.add("is-offline");
         node.lastChild.textContent = " LOCAL RELAY OFFLINE";
         return false;
-      }finally{
-        if(timer) clearTimeout(timer);
       }
     }
 
@@ -3236,14 +3159,10 @@
       const list = el.replayRecentList;
       if(!list) return;
       const showingSelections = replayPickerTab === "selected";
-      if(el.replayRecentFlightTab){
-        el.replayRecentFlightTab.classList.toggle("is-active", !showingSelections);
-        el.replayRecentFlightTab.setAttribute("aria-selected", showingSelections ? "false" : "true");
-      }
-      if(el.replayRecentSelectedTab){
-        el.replayRecentSelectedTab.classList.toggle("is-active", showingSelections);
-        el.replayRecentSelectedTab.setAttribute("aria-selected", showingSelections ? "true" : "false");
-      }
+      markActiveButtons(
+        [el.replayRecentFlightTab, el.replayRecentSelectedTab].filter(Boolean),
+        (tab)=>(tab === el.replayRecentSelectedTab) === showingSelections
+      );
       if(el.replayRecentTitle){
         el.replayRecentTitle.textContent = showingSelections ? "최근 선택 데이터" : "최근 비행 기록";
       }
@@ -3575,6 +3494,17 @@
       return Math.round((n - 25569) * 86400000);
     }
 
+    // Reads an absolute or relative time cell: epoch ms, epoch s, Excel serial day, seconds or date text.
+    function replayTimeCellToMs(value){
+      if(typeof value === "number"){
+        if(value > 1000000000000) return value;
+        if(value > 1000000000) return value * 1000;
+        return value > 30000 ? replayExcelSerialToMs(value) : value * 1000;
+      }
+      const parsed = (value != null && value !== "") ? Date.parse(String(value)) : NaN;
+      return isFinite(parsed) ? parsed : null;
+    }
+
     function replayBuildSamples(rows){
       if(!rows || !rows.length){
         throw new Error("시트에 데이터가 없습니다.");
@@ -3693,95 +3623,47 @@
         throw new Error("리플레이 컬럼을 찾지 못했습니다. (추력/압력/시간/고도)");
       }
 
-      const thrustHeaderNorm = (col.thrust >= 0) ? replayNormalizeHeader(headers[col.thrust]) : "";
-      const pressureHeaderNorm = (col.pressure >= 0) ? replayNormalizeHeader(headers[col.pressure]) : "";
-      const accelXHeaderNorm = (col.accelX >= 0) ? replayNormalizeHeader(headers[col.accelX]) : "";
-      const accelYHeaderNorm = (col.accelY >= 0) ? replayNormalizeHeader(headers[col.accelY]) : "";
-      const accelZHeaderNorm = (col.accelZ >= 0) ? replayNormalizeHeader(headers[col.accelZ]) : "";
+      const headerOf = (key)=>(col[key] >= 0) ? replayNormalizeHeader(headers[col[key]]) : "";
+      const thrustHeaderNorm = headerOf("thrust");
+      const pressureHeaderNorm = headerOf("pressure");
+      const accelXHeaderNorm = headerOf("accelX");
+      const accelYHeaderNorm = headerOf("accelY");
+      const accelZHeaderNorm = headerOf("accelZ");
 
       const samples = [];
       let prevTs = null;
-      const lastFinite = {
-        t: null,
-        p: null,
-        ax: null,
-        ay: null,
-        az: null,
-        gx: null,
-        gy: null,
-        gz: null
-      };
-      const holdFinite = (key, value, fallback)=>{
-        if(isFinite(value)){
-          lastFinite[key] = value;
-          return value;
-        }
-        if(isFinite(lastFinite[key])) return lastFinite[key];
-        return fallback;
+      // A gap in the file keeps the last usable value of that channel.
+      const lastFinite = {};
+      const holdFinite = (key, value)=>{
+        if(isFinite(value)) lastFinite[key] = value;
+        return lastFinite[key] ?? null;
       };
       for(let r = headerRow + 1; r < rows.length; r++){
         const row = rows[r] || [];
         if(!row.length) continue;
+        const cell = (key)=>col[key] >= 0 ? row[col[key]] : null;
+        const numberAt = (key, fallback)=>replayToNumber(cell(key), fallback);
+        const binaryAt = (key)=>replayToBinary(cell(key), 0);
 
-        const thrustRaw = replayToNumber(col.thrust >= 0 ? row[col.thrust] : null, NaN);
-        const thrustVal = replayConvertThrustToKgf(thrustHeaderNorm, thrustRaw);
-        const pressureRaw = replayToNumber(col.pressure >= 0 ? row[col.pressure] : null, NaN);
-        const pressureVal = replayConvertPressureToMpa(pressureHeaderNorm, pressureRaw);
-
-        const latReplay = replayToNumber(col.gpsLat >= 0 ? row[col.gpsLat] : null, NaN);
-        const lonReplay = replayToNumber(col.gpsLon >= 0 ? row[col.gpsLon] : null, NaN);
-        const gpsAltReplay = replayToNumber(col.gpsAlt >= 0 ? row[col.gpsAlt] : null, NaN);
-        const altReplay = replayToNumber(col.altitudeM >= 0 ? row[col.altitudeM] : null, NaN);
-        const correctedAltReplay = replayToNumber(
-          col.altitudeCorrectedM >= 0 ? row[col.altitudeCorrectedM] : null,
-          NaN
-        );
-        const speedReplay = replayToNumber(col.speedMps >= 0 ? row[col.speedMps] : null, NaN);
-
-        const accelXVal = replayConvertAccelToG(
-          accelXHeaderNorm,
-          replayToNumber(col.accelX >= 0 ? row[col.accelX] : null, NaN)
-        );
-        const accelYVal = replayConvertAccelToG(
-          accelYHeaderNorm,
-          replayToNumber(col.accelY >= 0 ? row[col.accelY] : null, NaN)
-        );
-        const accelZVal = replayConvertAccelToG(
-          accelZHeaderNorm,
-          replayToNumber(col.accelZ >= 0 ? row[col.accelZ] : null, NaN)
-        );
-        const gyroXVal = replayToNumber(col.gyroX >= 0 ? row[col.gyroX] : null, NaN);
-        const gyroYVal = replayToNumber(col.gyroY >= 0 ? row[col.gyroY] : null, NaN);
-        const gyroZVal = replayToNumber(col.gyroZ >= 0 ? row[col.gyroZ] : null, NaN);
-
+        const thrust = replayConvertThrustToKgf(thrustHeaderNorm, numberAt("thrust", NaN));
+        const pressure = replayConvertPressureToMpa(pressureHeaderNorm, numberAt("pressure", NaN));
+        const gpsLat = numberAt("gpsLat", null);
+        const gpsLon = numberAt("gpsLon", null);
+        const gpsAlt = numberAt("gpsAlt", null);
+        const altitudeM = numberAt("altitudeM", null);
+        const speedMps = numberAt("speedMps", null);
+        const accelX = replayConvertAccelToG(accelXHeaderNorm, numberAt("accelX", NaN));
+        const accelY = replayConvertAccelToG(accelYHeaderNorm, numberAt("accelY", NaN));
+        const accelZ = replayConvertAccelToG(accelZHeaderNorm, numberAt("accelZ", NaN));
+        const gyroX = numberAt("gyroX", NaN);
+        const gyroY = numberAt("gyroY", NaN);
+        const gyroZ = numberAt("gyroZ", NaN);
         const hasPayload =
-          isFinite(thrustVal) || isFinite(pressureVal) ||
-          isFinite(latReplay) || isFinite(lonReplay) || isFinite(gpsAltReplay) ||
-          isFinite(altReplay) || isFinite(speedReplay) ||
-          isFinite(accelXVal) || isFinite(accelYVal) || isFinite(accelZVal) ||
-          isFinite(gyroXVal) || isFinite(gyroYVal) || isFinite(gyroZVal);
+          [thrust, pressure, accelX, accelY, accelZ, gyroX, gyroY, gyroZ].some(isFinite) ||
+          [gpsLat, gpsLon, gpsAlt, altitudeM, speedMps].some((value)=>value != null);
         if(!hasPayload) continue;
 
-        let tsMs = null;
-        if(col.timeIso >= 0){
-          const rawTs = row[col.timeIso];
-          if(typeof rawTs === "number"){
-            if(rawTs > 1000000000000){
-              tsMs = rawTs;
-            }else if(rawTs > 1000000000){
-              tsMs = rawTs * 1000;
-            }else if(rawTs > 30000){
-              tsMs = replayExcelSerialToMs(rawTs);
-            }else if(rawTs >= 0){
-              tsMs = rawTs * 1000;
-            }else{
-              tsMs = (rawTs > 1000000000000) ? rawTs : (rawTs * 1000);
-            }
-          }else if(rawTs != null && rawTs !== ""){
-            const parsed = Date.parse(String(rawTs));
-            if(isFinite(parsed)) tsMs = parsed;
-          }
-        }
+        let tsMs = replayTimeCellToMs(cell("timeIso"));
         if(tsMs == null && col.elapsedMs >= 0){
           const elapsed = replayToNumber(row[col.elapsedMs], NaN);
           if(isFinite(elapsed)) tsMs = elapsed;
@@ -3802,48 +3684,39 @@
         }
         prevTs = tsMs;
 
-        const tOut = holdFinite("t", thrustVal, 0);
-        const pOut = holdFinite("p", pressureVal, 0);
-        const axOut = holdFinite("ax", accelXVal, 0);
-        const ayOut = holdFinite("ay", accelYVal, 0);
-        const azOut = holdFinite("az", accelZVal, 0);
-        const gxOut = holdFinite("gx", gyroXVal, 0);
-        const gyOut = holdFinite("gy", gyroYVal, 0);
-        const gzOut = holdFinite("gz", gyroZVal, 0);
-
         samples.push({
           tsMs,
           sample: {
-            t: tOut,
-            p: pOut,
-            gps_lat: isFinite(latReplay) ? latReplay : null,
-            gps_lon: isFinite(lonReplay) ? lonReplay : null,
-            gps_alt: isFinite(gpsAltReplay) ? gpsAltReplay : null,
-            alt_m: isFinite(altReplay) ? altReplay : null,
-            altitude_corrected_m:isFinite(correctedAltReplay) ? correctedAltReplay : null,
-            speed_mps: isFinite(speedReplay) ? speedReplay : null,
-            actual_speed_recorded:isFinite(speedReplay) ? 1 : 0,
-            actual_speed_source:isFinite(speedReplay) ? "IMPORTED" : "",
-            vertical_speed_mps: replayToNumber(col.verticalSpeedMps >= 0 ? row[col.verticalSpeedMps] : null, null),
-            ax: axOut,
-            ay: ayOut,
-            az: azOut,
-            gx: gxOut,
-            gy: gyOut,
-            gz: gzOut,
-            lt: replayToNumber(col.loopMs >= 0 ? row[col.loopMs] : null, 0),
-            hz: replayToNumber(col.hz >= 0 ? row[col.hz] : null, 0),
-            ct: replayToNumber(col.cpuUs >= 0 ? row[col.cpuUs] : null, 0),
-            s: replayToBinary(col.sw >= 0 ? row[col.sw] : null, 0),
-            sp: col.swPhysical >= 0 ? replayToBinary(row[col.swPhysical], 0) : null,
-            al: col.armLock >= 0 ? replayToBinary(row[col.armLock], 0) : null,
-            ic: replayToBinary(col.ic >= 0 ? row[col.ic] : null, 0),
-            r: replayToNumber(col.relay >= 0 ? row[col.relay] : null, 0),
-            gs: replayToBinary(col.gs >= 0 ? row[col.gs] : null, 0),
-            st: replayToNumber(col.state >= 0 ? row[col.state] : null, 0),
-            flight_phase:col.flightPhase >= 0 ? String(row[col.flightPhase] || "").trim().toUpperCase() : null,
-            flight_phase_code:replayToNumber(col.flightPhaseCode >= 0 ? row[col.flightPhaseCode] : null, null),
-            td: (col.tdMs >= 0) ? replayToNumber(row[col.tdMs], 0) : null
+            t: holdFinite("t", thrust),
+            p: holdFinite("p", pressure),
+            gps_lat: gpsLat,
+            gps_lon: gpsLon,
+            gps_alt: gpsAlt,
+            alt_m: altitudeM,
+            altitude_corrected_m:numberAt("altitudeCorrectedM", null),
+            speed_mps: speedMps,
+            actual_speed_recorded:speedMps != null ? 1 : 0,
+            actual_speed_source:speedMps != null ? "IMPORTED" : "",
+            vertical_speed_mps: numberAt("verticalSpeedMps", null),
+            ax: holdFinite("ax", accelX),
+            ay: holdFinite("ay", accelY),
+            az: holdFinite("az", accelZ),
+            gx: holdFinite("gx", gyroX),
+            gy: holdFinite("gy", gyroY),
+            gz: holdFinite("gz", gyroZ),
+            lt: numberAt("loopMs", 0),
+            hz: numberAt("hz", 0),
+            ct: numberAt("cpuUs", 0),
+            s: binaryAt("sw"),
+            sp: col.swPhysical >= 0 ? binaryAt("swPhysical") : null,
+            al: col.armLock >= 0 ? binaryAt("armLock") : null,
+            ic: binaryAt("ic"),
+            r: numberAt("relay", 0),
+            gs: binaryAt("gs"),
+            st: numberAt("state", 0),
+            flight_phase:col.flightPhase >= 0 ? String(cell("flightPhase") || "").trim().toUpperCase() : null,
+            flight_phase_code:numberAt("flightPhaseCode", null),
+            td: col.tdMs >= 0 ? numberAt("tdMs", 0) : null
           }
         });
       }
@@ -4540,233 +4413,11 @@
       return sample;
     }
 
-    function decodeReplayV5Sample(dv, payloadOffset, headerTsMs){
-      const base = payloadOffset;
+    // The board only ever appended to its record: V2 is bytes 0-39, V3 adds the loadcell (40-51),
+    // V4 adds GPS and flight phase (52-67), V5 and the app's V6 add their own tail after that.
+    function decodeReplayV2Sample(dv, base, headerTsMs){
       const flags = dv.getUint16(base + 34, true);
-      const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
-      const thrustMilliKgf = dv.getInt32(base + 40, true);
-      const lcFlags = dv.getUint16(base + 50, true);
-      const gpsLatE7 = dv.getInt32(base + 52, true);
-      const gpsLonE7 = dv.getInt32(base + 56, true);
-      const gpsAltCm = dv.getInt32(base + 60, true);
-      const gpsFlags = dv.getUint16(base + 66, true);
-      const rawAccelMilliG = dv.getUint16(base + 68, true);
-      const coastAccelMilliG = dv.getUint16(base + 70, true);
-      const sample = {
-        t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
-        p: dv.getFloat32(base + 0, true),
-        alt_m: dv.getFloat32(base + 4, true),
-        ax: dv.getInt16(base + 8, true) / 1000,
-        ay: dv.getInt16(base + 10, true) / 1000,
-        az: dv.getInt16(base + 12, true) / 1000,
-        gx: dv.getInt16(base + 14, true) / 10,
-        gy: dv.getInt16(base + 16, true) / 10,
-        gz: dv.getInt16(base + 18, true) / 10,
-        gr: dv.getInt16(base + 20, true) / 100,
-        gp: dv.getInt16(base + 22, true) / 100,
-        gyw: dv.getInt16(base + 24, true) / 100,
-        ga: (flags >>> 1) & 1,
-        td: dv.getInt32(base + 26, true),
-        lt: dv.getUint16(base + 30, true) / 1000,
-        ct: dv.getUint16(base + 32, true),
-        st: dv.getUint8(base + 36),
-        r: dv.getUint8(base + 37),
-        ar: dv.getUint8(base + 38),
-        m: dv.getUint8(base + 39),
-        lc_raw: dv.getInt32(base + 44, true),
-        hz: dv.getUint16(base + 48, true),
-        hx_hz: dv.getUint16(base + 48, true),
-        lc_ready: (lcFlags >>> 0) & 1,
-        lc_raw_ok: (lcFlags >>> 1) & 1,
-        lc_sat: (lcFlags >>> 2) & 1,
-        lc_offset_ok: (lcFlags >>> 3) & 1,
-        lc_noise: LOADCELL_NOISE_DB_FALLBACK,
-        gps_lat: gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000),
-        gps_lon: gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000),
-        gps_alt: gpsAltCm === -2147483648 ? null : (gpsAltCm / 100),
-        gps_age_ms: dv.getUint16(base + 64, true),
-        gps_fix: (gpsFlags >>> 0) & 1,
-        gps_seen: (gpsFlags >>> 1) & 1,
-        gps_ready: (gpsFlags >>> 2) & 1,
-        gps_time_valid: (gpsFlags >>> 3) & 1,
-        s: (flags >>> 2) & 1,
-        sp: (flags >>> 13) & 1,
-        ic: 1,
-        uw: (flags >>> 3) & 1,
-        ab: (flags >>> 4) & 1,
-        sm: (flags >>> 5) & 1,
-        ss: (flags >>> 6) & 1,
-        bo: flags & 1,
-        flight_phase_code:storedFlightPhaseCode,
-        flight_phase:storedFlightPhaseCode != null
-          ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
-          : null,
-        deployment_state:((flags >>> 11) & 0x01) |
-          (((flags >>> 12) & 0x01) << 1) |
-          (((flags >>> 14) & 0x01) << 2),
-        deployment_flags:dv.getUint8(base + 87),
-        flight_accel_raw_g:rawAccelMilliG === 0xFFFF ? null : (rawAccelMilliG / 1000),
-        flight_accel_filtered_g:coastAccelMilliG === 0xFFFF ? null : (coastAccelMilliG / 1000),
-        flight_fast_vertical_speed_mps:dv.getInt16(base + 72, true) / 10,
-        flight_display_vertical_speed_mps:dv.getInt16(base + 74, true) / 10,
-        vertical_speed_mps:dv.getInt16(base + 74, true) / 10,
-        apogee_m:dv.getInt32(base + 76, true) / 100,
-        coast_hold_ms:dv.getUint16(base + 80, true),
-        descent_hold_ms:dv.getUint16(base + 82, true),
-        flight_transition_at_ms:dv.getUint16(base + 84, true) * 10,
-        flight_transition_reason:dv.getUint8(base + 86),
-        backup_executed:(dv.getUint8(base + 87) & (1 << 2)) ? 1 : 0,
-        ut: headerTsMs
-      };
-      return sample;
-    }
-
-    function decodeReplayV4OrV6Sample(dv, payloadOffset, headerTsMs, recVersion){
-      const base = payloadOffset;
-      const flags = dv.getUint16(base + 34, true);
-      const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
-      const thrustMilliKgf = dv.getInt32(base + 40, true);
-      const lcFlags = dv.getUint16(base + 50, true);
-      const gpsLatE7 = dv.getInt32(base + 52, true);
-      const gpsLonE7 = dv.getInt32(base + 56, true);
-      const gpsAltCm = dv.getInt32(base + 60, true);
-      const gpsFlags = dv.getUint16(base + 66, true);
-      const encodedActualSpeed = recVersion === 6
-        ? dv.getUint16(base + 78, true)
-        : 0;
-      const sample = {
-        t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
-        p: dv.getFloat32(base + 0, true),
-        alt_m: dv.getFloat32(base + 4, true),
-        ax: dv.getInt16(base + 8, true) / 1000,
-        ay: dv.getInt16(base + 10, true) / 1000,
-        az: dv.getInt16(base + 12, true) / 1000,
-        gx: dv.getInt16(base + 14, true) / 10,
-        gy: dv.getInt16(base + 16, true) / 10,
-        gz: dv.getInt16(base + 18, true) / 10,
-        gr: dv.getInt16(base + 20, true) / 100,
-        gp: dv.getInt16(base + 22, true) / 100,
-        gyw: dv.getInt16(base + 24, true) / 100,
-        ga: (flags >>> 1) & 1,
-        td: dv.getInt32(base + 26, true),
-        lt: dv.getUint16(base + 30, true) / 1000,
-        ct: dv.getUint16(base + 32, true),
-        st: dv.getUint8(base + 36),
-        r: dv.getUint8(base + 37),
-        ar: dv.getUint8(base + 38),
-        m: dv.getUint8(base + 39),
-        lc_raw: dv.getInt32(base + 44, true),
-        hz: dv.getUint16(base + 48, true),
-        hx_hz: dv.getUint16(base + 48, true),
-        lc_ready: (lcFlags >>> 0) & 1,
-        lc_raw_ok: (lcFlags >>> 1) & 1,
-        lc_sat: (lcFlags >>> 2) & 1,
-        lc_offset_ok: (lcFlags >>> 3) & 1,
-        lc_noise: LOADCELL_NOISE_DB_FALLBACK,
-        gps_lat: gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000),
-        gps_lon: gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000),
-        gps_alt: gpsAltCm === -2147483648 ? null : (gpsAltCm / 100),
-        gps_age_ms: dv.getUint16(base + 64, true),
-        gps_fix: (gpsFlags >>> 0) & 1,
-        gps_seen: (gpsFlags >>> 1) & 1,
-        gps_ready: (gpsFlags >>> 2) & 1,
-        gps_time_valid: (gpsFlags >>> 3) & 1,
-        speed_mps:(encodedActualSpeed & 0x8000)
-          ? ((encodedActualSpeed & 0x7FFF) / 10)
-          : null,
-        actual_speed_recorded:(encodedActualSpeed & 0x8000) ? 1 : 0,
-        actual_speed_source:(encodedActualSpeed & 0x8000) ? "APP_DERIVED" : "",
-        s: (flags >>> 2) & 1,
-        sp: (flags >>> 13) & 1,
-        ic: 1,
-        uw: (flags >>> 3) & 1,
-        ab: (flags >>> 4) & 1,
-        sm: (flags >>> 5) & 1,
-        ss: (flags >>> 6) & 1,
-        bo: flags & 1,
-        flight_phase_code:storedFlightPhaseCode,
-        flight_phase:storedFlightPhaseCode != null
-          ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
-          : null,
-        deployment_state:((flags >>> 11) & 0x01) |
-          (((flags >>> 12) & 0x01) << 1) |
-          (((flags >>> 14) & 0x01) << 2),
-        ut: headerTsMs
-      };
-      if(recVersion === 6){
-        const linkFlags = dv.getUint16(base + 76, true);
-        const rssiDeciDbm = dv.getInt16(base + 72, true);
-        const rssiAgeMs = dv.getUint16(base + 74, true);
-        sample.fl_rx_hz = dv.getUint16(base + 68, true) / 10;
-        sample.fl_loss_permille = dv.getUint16(base + 70, true);
-        sample.fl_rssi_dbm = rssiDeciDbm === -32768
-          ? null
-          : (rssiDeciDbm / 10);
-        sample.fl_rssi_age_ms = rssiAgeMs === 0xFFFF ? null : rssiAgeMs;
-        sample.fl_link = (linkFlags >>> 0) & 1;
-        sample.fl_remote_valid = (linkFlags >>> 1) & 1;
-        sample.fl_stage1 = (linkFlags >>> 2) & 1;
-        sample.fl_stage2 = (linkFlags >>> 3) & 1;
-        sample.fl_role_code = (linkFlags >>> 4) & 1;
-        sample.flash_link_role = sample.fl_role_code ? "ground" : "avionics";
-        sample.fl_rssi_valid = (linkFlags >>> 5) & 1;
-        sample.fl_rx_valid = (linkFlags >>> 6) & 1;
-        sample.fl_loss_valid = (linkFlags >>> 7) & 1;
-        sample.app_link_quality_recorded = 1;
-      }
-      return sample;
-    }
-
-    function decodeReplayV3Sample(dv, payloadOffset, headerTsMs){
-      const base = payloadOffset;
-      const flags = dv.getUint16(base + 34, true);
-      const thrustMilliKgf = dv.getInt32(base + 40, true);
-      const lcFlags = dv.getUint16(base + 50, true);
-      const sample = {
-        t: thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000),
-        p: dv.getFloat32(base + 0, true),
-        alt_m: dv.getFloat32(base + 4, true),
-        ax: dv.getInt16(base + 8, true) / 1000,
-        ay: dv.getInt16(base + 10, true) / 1000,
-        az: dv.getInt16(base + 12, true) / 1000,
-        gx: dv.getInt16(base + 14, true) / 10,
-        gy: dv.getInt16(base + 16, true) / 10,
-        gz: dv.getInt16(base + 18, true) / 10,
-        gr: dv.getInt16(base + 20, true) / 100,
-        gp: dv.getInt16(base + 22, true) / 100,
-        gyw: dv.getInt16(base + 24, true) / 100,
-        ga: (flags >>> 1) & 1,
-        td: dv.getInt32(base + 26, true),
-        lt: dv.getUint16(base + 30, true) / 1000,
-        ct: dv.getUint16(base + 32, true),
-        st: dv.getUint8(base + 36),
-        r: dv.getUint8(base + 37),
-        ar: dv.getUint8(base + 38),
-        m: dv.getUint8(base + 39),
-        lc_raw: dv.getInt32(base + 44, true),
-        hz: dv.getUint16(base + 48, true),
-        hx_hz: dv.getUint16(base + 48, true),
-        lc_ready: (lcFlags >>> 0) & 1,
-        lc_raw_ok: (lcFlags >>> 1) & 1,
-        lc_sat: (lcFlags >>> 2) & 1,
-        lc_offset_ok: (lcFlags >>> 3) & 1,
-        lc_noise: LOADCELL_NOISE_DB_FALLBACK,
-        s: (flags >>> 2) & 1,
-        ic: 1,
-        uw: (flags >>> 3) & 1,
-        ab: (flags >>> 4) & 1,
-        sm: (flags >>> 5) & 1,
-        ss: (flags >>> 6) & 1,
-        bo: flags & 1,
-        ut: headerTsMs
-      };
-      return sample;
-    }
-
-    function decodeReplayV2Sample(dv, payloadOffset, headerTsMs){
-      const base = payloadOffset;
-      const flags = dv.getUint16(base + 34, true);
-      const sample = {
+      return {
         t: 0,
         p: dv.getFloat32(base + 0, true),
         alt_m: dv.getFloat32(base + 4, true),
@@ -4797,6 +4448,102 @@
         ut: headerTsMs,
         hz: 200
       };
+    }
+
+    function decodeReplayV3Sample(dv, base, headerTsMs){
+      const sample = decodeReplayV2Sample(dv, base, headerTsMs);
+      const thrustMilliKgf = dv.getInt32(base + 40, true);
+      const lcFlags = dv.getUint16(base + 50, true);
+      sample.t = thrustMilliKgf === -2147483648 ? 0 : (thrustMilliKgf / 1000);
+      sample.lc_raw = dv.getInt32(base + 44, true);
+      sample.hz = dv.getUint16(base + 48, true);
+      sample.hx_hz = sample.hz;
+      sample.lc_ready = (lcFlags >>> 0) & 1;
+      sample.lc_raw_ok = (lcFlags >>> 1) & 1;
+      sample.lc_sat = (lcFlags >>> 2) & 1;
+      sample.lc_offset_ok = (lcFlags >>> 3) & 1;
+      sample.lc_noise = LOADCELL_NOISE_DB_FALLBACK;
+      return sample;
+    }
+
+    function decodeReplayGpsPhaseSample(dv, base, headerTsMs){
+      const sample = decodeReplayV3Sample(dv, base, headerTsMs);
+      const flags = dv.getUint16(base + 34, true);
+      const storedFlightPhaseCode = (flags & (1 << 15)) ? ((flags >>> 8) & 0x07) : null;
+      const gpsLatE7 = dv.getInt32(base + 52, true);
+      const gpsLonE7 = dv.getInt32(base + 56, true);
+      const gpsAltCm = dv.getInt32(base + 60, true);
+      const gpsFlags = dv.getUint16(base + 66, true);
+      sample.gps_lat = gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000);
+      sample.gps_lon = gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000);
+      sample.gps_alt = gpsAltCm === -2147483648 ? null : (gpsAltCm / 100);
+      sample.gps_age_ms = dv.getUint16(base + 64, true);
+      sample.gps_fix = (gpsFlags >>> 0) & 1;
+      sample.gps_seen = (gpsFlags >>> 1) & 1;
+      sample.gps_ready = (gpsFlags >>> 2) & 1;
+      sample.gps_time_valid = (gpsFlags >>> 3) & 1;
+      sample.sp = (flags >>> 13) & 1;
+      sample.flight_phase_code = storedFlightPhaseCode;
+      sample.flight_phase = storedFlightPhaseCode != null
+        ? (FLIGHT_PHASE_CODE_NAMES[storedFlightPhaseCode] || null)
+        : null;
+      sample.deployment_state = ((flags >>> 11) & 0x01) |
+        (((flags >>> 12) & 0x01) << 1) |
+        (((flags >>> 14) & 0x01) << 2);
+      return sample;
+    }
+
+    function decodeReplayV5Sample(dv, base, headerTsMs){
+      const sample = decodeReplayGpsPhaseSample(dv, base, headerTsMs);
+      const rawAccelMilliG = dv.getUint16(base + 68, true);
+      const coastAccelMilliG = dv.getUint16(base + 70, true);
+      sample.deployment_flags = dv.getUint8(base + 87);
+      sample.flight_accel_raw_g = rawAccelMilliG === 0xFFFF ? null : (rawAccelMilliG / 1000);
+      sample.flight_accel_filtered_g = coastAccelMilliG === 0xFFFF ? null : (coastAccelMilliG / 1000);
+      sample.flight_fast_vertical_speed_mps = dv.getInt16(base + 72, true) / 10;
+      sample.flight_display_vertical_speed_mps = dv.getInt16(base + 74, true) / 10;
+      sample.vertical_speed_mps = sample.flight_display_vertical_speed_mps;
+      sample.apogee_m = dv.getInt32(base + 76, true) / 100;
+      sample.coast_hold_ms = dv.getUint16(base + 80, true);
+      sample.descent_hold_ms = dv.getUint16(base + 82, true);
+      sample.flight_transition_at_ms = dv.getUint16(base + 84, true) * 10;
+      sample.flight_transition_reason = dv.getUint8(base + 86);
+      sample.backup_executed = (sample.deployment_flags & (1 << 2)) ? 1 : 0;
+      return sample;
+    }
+
+    function decodeReplayV4OrV6Sample(dv, base, headerTsMs, recVersion){
+      const encodedActualSpeed = recVersion === 6
+        ? dv.getUint16(base + 78, true)
+        : 0;
+      const sample = Object.assign(decodeReplayGpsPhaseSample(dv, base, headerTsMs), {
+        speed_mps:(encodedActualSpeed & 0x8000)
+          ? ((encodedActualSpeed & 0x7FFF) / 10)
+          : null,
+        actual_speed_recorded:(encodedActualSpeed & 0x8000) ? 1 : 0,
+        actual_speed_source:(encodedActualSpeed & 0x8000) ? "APP_DERIVED" : ""
+      });
+      if(recVersion === 6){
+        const linkFlags = dv.getUint16(base + 76, true);
+        const rssiDeciDbm = dv.getInt16(base + 72, true);
+        const rssiAgeMs = dv.getUint16(base + 74, true);
+        sample.fl_rx_hz = dv.getUint16(base + 68, true) / 10;
+        sample.fl_loss_permille = dv.getUint16(base + 70, true);
+        sample.fl_rssi_dbm = rssiDeciDbm === -32768
+          ? null
+          : (rssiDeciDbm / 10);
+        sample.fl_rssi_age_ms = rssiAgeMs === 0xFFFF ? null : rssiAgeMs;
+        sample.fl_link = (linkFlags >>> 0) & 1;
+        sample.fl_remote_valid = (linkFlags >>> 1) & 1;
+        sample.fl_stage1 = (linkFlags >>> 2) & 1;
+        sample.fl_stage2 = (linkFlags >>> 3) & 1;
+        sample.fl_role_code = (linkFlags >>> 4) & 1;
+        sample.flash_link_role = sample.fl_role_code ? "ground" : "avionics";
+        sample.fl_rssi_valid = (linkFlags >>> 5) & 1;
+        sample.fl_rx_valid = (linkFlags >>> 6) & 1;
+        sample.fl_loss_valid = (linkFlags >>> 7) & 1;
+        sample.app_link_quality_recorded = 1;
+      }
       return sample;
     }
 

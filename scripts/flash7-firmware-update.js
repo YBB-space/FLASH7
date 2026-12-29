@@ -1,3 +1,14 @@
+    let firmwareUpdateFile = null;
+    let firmwareUpdateBuffer = null;
+    let firmwareUpdateSha256 = "";
+    let firmwareUpdateValidationError = "";
+    let firmwareUpdateTarget = "local";
+
+    let firmwareUpdateStartedAt = 0;
+    let firmwareUpdateLastProgressAt = 0;
+    let firmwareUpdateLastProgressBytes = 0;
+    let firmwareUpdateSmoothedBytesPerSec = 0;
+
     const FIRMWARE_UPDATE_MIN_BYTES = 64 * 1024;
     const FIRMWARE_UPDATE_MAX_BYTES = 5 * 1024 * 1024;
     // The currently installed b52/b53 firmware can expose only a 256-byte
@@ -709,34 +720,27 @@
     }
 
     async function requestAiLinkFirmwareJson(path, timeoutMs){
-      const controller = new AbortController();
-      const timer = setTimeout(
-        ()=>controller.abort(),
-        Math.max(500, Number(timeoutMs) || 5000));
       try{
-        const base = String(getApiBaseForCommands() || "").replace(/\/+$/, "");
-        const response = await fetch(base + path, {
-          cache:"no-store",
-          signal:controller.signal
+        return await withRequestTimeout(Math.max(500, Number(timeoutMs) || 5000), async (limit)=>{
+          const base = String(getApiBaseForCommands() || "").replace(/\/+$/, "");
+          const response = await fetch(base + path, Object.assign({cache:"no-store"}, limit));
+          let payload = null;
+          try{ payload = await response.json(); }catch(_error){}
+          if(!response.ok || !payload || !payload.ok){
+            const error = new Error(
+              payload && payload.err
+                ? String(payload.err)
+                : ("HTTP_" + response.status));
+            error.payload = payload;
+            throw error;
+          }
+          return payload;
         });
-        let payload = null;
-        try{ payload = await response.json(); }catch(_error){}
-        if(!response.ok || !payload || !payload.ok){
-          const error = new Error(
-            payload && payload.err
-              ? String(payload.err)
-              : ("HTTP_" + response.status));
-          error.payload = payload;
-          throw error;
-        }
-        return payload;
       }catch(error){
         if(error && error.name === "AbortError"){
           throw new Error("TRANSFER_TIMEOUT");
         }
         throw error;
-      }finally{
-        clearTimeout(timer);
       }
     }
 

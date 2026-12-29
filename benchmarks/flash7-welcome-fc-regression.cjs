@@ -34,7 +34,7 @@ function node(){const classes=new Set();return{hidden:false,disabled:false,textC
   closeSerialConnectWizard(){c.serialConnectStage='idle';},closeWifiConnectWizard(){c.wifiConnectStage='idle';},
   startWelcomeBoardSearch:async()=>{searches++;}});
  c.ensureGyroTerrain=()=>{};
- vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/welcome-screen.js'),'utf8'),c);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/dom-helpers.js'),'utf8')+fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/welcome-screen.js'),'utf8'),c);
  for(const name of ['isVerifiedBoardTransportConnected','isSupportedBoardTelemetry','welcomeConnectedBoardRole','connectedBoardRoleLabel',
   'isWelcomeAvionicsConnected','isWelcomeConnectionReady','markWelcomeConnectionReady','clearWelcomeConnectionReady',
   'syncWelcomePrimaryAction','syncWelcomeConnectCopy','setWelcomeConnectStatus','syncWelcomeConnectScreen','enterWelcomeDashboard','handleWelcomePrimaryAction','startWelcomeSimulation']){

@@ -1,4 +1,17 @@
 /* FLASH7 export state and close-guard runtime. */
+    let reportExportedOnce = false;
+
+    let reportExportedRevision = 0;
+    let pendingExportLeaveAction = null;
+    const FLIGHT_TRANSITION_REASON_NAMES = Object.freeze([
+      "NONE",
+      "LAUNCH_ACCEL",
+      "LAUNCH_BARO",
+      "BURNOUT_ACCEL_FILTERED",
+      "APOGEE_FAST_BARO",
+      "LANDING_STABLE"
+    ]);
+
     function updateExportButtonState(){
       const replayExportable = !!(replayState && Array.isArray(replayState.samples) && replayState.samples.length > 0);
       const ok = hasMissionSelected() || replayExportable;
@@ -1891,6 +1904,15 @@
         ctx.restore();
         ctx.textAlign = "left";
 
+        // Each line is drawn twice on the same path: a white halo first, then the series color.
+        const strokeSegments = (segments)=>segments.forEach((segment)=>{
+          ctx.beginPath();
+          segment.forEach((point, index)=>{
+            const x = mapX(point.time), y = mapY(point.value);
+            if(index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        });
         series.forEach((entry, seriesIndex)=>{
           const transformValue = normalizeSeries
             ? (value)=>((value - entry.sourceMin) / entry.sourceSpan) * 100
@@ -1919,26 +1941,12 @@
           ctx.lineWidth = series.length === 1 ? 10 : 8;
           ctx.shadowColor = "rgba(15,23,42,0.20)";
           ctx.shadowBlur = 7;
-          segments.forEach((segment)=>{
-            ctx.beginPath();
-            segment.forEach((point, index)=>{
-              const x = mapX(point.time), y = mapY(point.value);
-              if(index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
-          });
+          strokeSegments(segments);
           ctx.shadowBlur = 0;
           ctx.strokeStyle = color;
           ctx.lineWidth = series.length === 1 ? 5.5 : 4.5;
           if(entry.dashed) ctx.setLineDash([12, 8]);
-          segments.forEach((segment)=>{
-            ctx.beginPath();
-            segment.forEach((point, index)=>{
-              const x = mapX(point.time), y = mapY(point.value);
-              if(index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
-          });
+          strokeSegments(segments);
           ctx.restore();
         });
 
@@ -2021,10 +2029,285 @@
       }
     }
 
+    function resetReportExported(){
+      reportExportedRevision = 0;
+      reportExportedOnce = false;
+    }
     function markReportExported(){
       reportExportedRevision = logDataRevision;
       reportExportedOnce = true;
       updateExportGuardUi();
+    }
+
+    // A number for a spreadsheet cell, or an empty cell when there is no usable value.
+    function numberOrBlank(value, digits){
+      if(value == null || !isFinite(Number(value))) return "";
+      return digits == null ? Number(value) : Number(Number(value).toFixed(digits));
+    }
+    function rowFiniteOrNaN(value){
+      if(value == null) return NaN;
+      const n = Number(value);
+      return isFinite(n) ? n : NaN;
+    }
+    function reportGpsCells(row){
+      return [numberOrBlank(row.gps_lat, 7), numberOrBlank(row.gps_lon, 7), numberOrBlank(row.gps_alt, 2)];
+    }
+    function reportMotionCells(row){
+      return ["ax", "ay", "az", "gx", "gy", "gz"].map((key)=>numberOrBlank(row[key], 3));
+    }
+    function calcReportAxisUnit(min, max, targetTicks){
+      if(!isFinite(min) || !isFinite(max)) return null;
+      const range = max - min;
+      if(!(range > 0)) return null;
+      const rough = range / targetTicks;
+      const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
+      const n = rough / pow10;
+      return (n <= 1 ? 1 : (n <= 2 ? 2 : (n <= 5 ? 5 : 10))) * pow10;
+    }
+    // Minimum, maximum and average of one report column.
+    function createReportRange(){
+      return {
+        min:Infinity,
+        max:-Infinity,
+        sum:0,
+        count:0,
+        add(value){
+          if(!isFinite(value)) return;
+          if(value < this.min) this.min = value;
+          if(value > this.max) this.max = value;
+          this.sum += value;
+          this.count += 1;
+        },
+        average(){ return this.count > 0 ? this.sum / this.count : null; },
+        maximum(){ return isFinite(this.max) ? this.max : null; }
+      };
+    }
+    function reportRangeAxis(range){
+      const unit = calcReportAxisUnit(range.min, range.max, 6);
+      if(!isFinite(range.min) || !isFinite(range.max)) return {unit, min:null, max:null};
+      const step = unit || 1;
+      return {
+        unit,
+        min:(range.min >= 0) ? 0 : Math.floor(range.min / step) * step,
+        max:Math.ceil(range.max / step) * step
+      };
+    }
+    // Follows the time column so that the axis labels can be spaced evenly.
+    function createReportTimeAxis(){
+      let last = null;
+      let deltaSum = 0;
+      let deltaCount = 0;
+      return {
+        max:null,
+        add(sec){
+          const delta = last != null ? sec - last : 0;
+          if(isFinite(delta) && delta > 0){
+            deltaSum += delta;
+            deltaCount += 1;
+          }
+          last = sec;
+          if(this.max == null || sec > this.max) this.max = sec;
+        },
+        tickSkip(labelIntervalSec){
+          const average = deltaCount > 0 ? deltaSum / deltaCount : null;
+          return (average && isFinite(average) && average > 0)
+            ? Math.max(1, Math.round(labelIntervalSec / average))
+            : 1;
+        }
+      };
+    }
+    function labelReportTimeAxis(rows, labelColumn, tickSkip, labelIntervalSec){
+      let lastLabelX = null;
+      for(let i = 1; i < rows.length; i++){
+        const x = Number(rows[i][0]);
+        const onTick = ((i - 1) % tickSkip) === 0 || i === (rows.length - 1);
+        const tooClose = lastLabelX != null && Math.abs(x - lastLabelX) < (labelIntervalSec * 0.5);
+        if(!isFinite(x) || !onTick || tooClose){
+          rows[i][labelColumn] = "";
+          continue;
+        }
+        rows[i][labelColumn] = Number(x.toFixed(1));
+        lastLabelX = x;
+      }
+    }
+
+    function buildReportAltitudeSeries(rows){
+      let gpsAltitudeBase = null;
+      const timeMs = rows.map((row, index)=>{
+        if(row && row.elapsed != null && isFinite(Number(row.elapsed))) return Number(row.elapsed);
+        const parsedMs = Date.parse(row && row.time);
+        return isFinite(parsedMs) ? parsedMs : (index * 10);
+      });
+      const rawAltitudeM = rows.map((row)=>{
+        const directAltitudeM = rowFiniteOrNaN(row && row.alt_m);
+        if(isFinite(directAltitudeM)) return directAltitudeM;
+        const gpsAltitudeM = rowFiniteOrNaN(row && row.gps_alt);
+        if(!isFinite(gpsAltitudeM)) return NaN;
+        if(gpsAltitudeBase == null) gpsAltitudeBase = gpsAltitudeM;
+        return gpsAltitudeM - gpsAltitudeBase;
+      });
+      const altitudeM = buildPressureRobustAltitudeSeries(timeMs, rawAltitudeM);
+      const speedOver = (windowMs)=>deriveAltitudeSpeedSeries(timeMs, altitudeM, windowMs).map((rateMps)=>{
+        const rate = Number(rateMps);
+        return isFinite(rate) ? rate : NaN;
+      });
+      return {rawAltitudeM, altitudeM, speedMps:speedOver(2400), fastSpeedMps:speedOver(600)};
+    }
+
+    function buildReportDescentSeries(rows, altitudeM, speedMps){
+      let apogeeIndex = -1;
+      let apogeeAltitudeM = -Infinity;
+      altitudeM.forEach((value, index)=>{
+        const altitude = Number(value);
+        if(isFinite(altitude) && altitude > apogeeAltitudeM){
+          apogeeAltitudeM = altitude;
+          apogeeIndex = index;
+        }
+      });
+      const afterApogee = (index)=>apogeeIndex >= 0 && index >= apogeeIndex;
+      const descentWhere = (isDescent)=>speedMps.map((value, index)=>{
+        const speed = Number(value);
+        return isFinite(speed) && speed < 0 && isDescent(index) ? Math.abs(speed) : NaN;
+      });
+      const fastest = (values)=>values.reduce((maxValue, value)=>isFinite(value) ? Math.max(maxValue, value) : maxValue, 0);
+      let descentSpeedMps = descentWhere((index)=>{
+        const phaseCode = flightPhaseCodeFromExportRow(rows[index]);
+        return phaseCode === 3 || (phaseCode < 0 && afterApogee(index));
+      });
+      let terminalSpeedMps = fastest(descentSpeedMps);
+      if(!(terminalSpeedMps > 0)){
+        descentSpeedMps = descentWhere(afterApogee);
+        terminalSpeedMps = fastest(descentSpeedMps);
+      }
+      return {descentSpeedMps, terminalSpeedMps};
+    }
+
+    function buildReportActualSpeedSeries(rows, trajectory3d, usingReplayExport){
+      return rows.map((row, index)=>{
+        const recordedSpeedSource = String(row && row.actual_speed_source || "").trim().toUpperCase();
+        const isTrusted = !usingReplayExport ||
+          recordedSpeedSource === "IMPORTED" ||
+          recordedSpeedSource === "SENSOR" ||
+          recordedSpeedSource === "GPS";
+        return selectReportScalarSpeedMps(
+          isTrusted ? rowFiniteOrNaN(row && (row.actual_speed_mps ?? row.speed_mps)) : NaN,
+          rowFiniteOrNaN(
+            trajectory3d && Array.isArray(trajectory3d.actualSpeedMps)
+              ? trajectory3d.actualSpeedMps[index]
+              : NaN
+          ),
+          isTrusted
+        );
+      });
+    }
+
+    function buildAvionicsRawRow(row, cells){
+      const phaseCode = flightPhaseCodeFromExportRow(row);
+      const [ax, ay, az] = [row.ax, row.ay, row.az].map(rowFiniteOrNaN);
+      const recordedAccelG = numberOrBlank(row.flight_accel_raw_g, 3);
+      const transition = numberOrBlank(row.flight_transition_reason);
+      const backupExecuted = numberOrBlank(row.backup_executed);
+      return [
+        row.time || "",
+        dataOriginLabel(row.origin || currentDataOrigin),
+        cells.pressure,
+        ...reportGpsCells(row),
+        numberOrBlank(cells.rawAltitudeM, 2),
+        numberOrBlank(cells.altitudeM, 2),
+        numberOrBlank(cells.speedMps, 2),
+        numberOrBlank(cells.descentSpeedMps, 2),
+        numberOrBlank(cells.terminalSpeedMps, 2),
+        ...reportMotionCells(row),
+        (row.lt ?? ""),
+        numberOrBlank(row.elapsed, 0),
+        (row.ct ?? ""),
+        (row.sp ?? ""),
+        (row.s ?? 0),
+        (row.ic ?? 0),
+        (row.r ?? 0),
+        (row.st ?? 0),
+        (row.td ?? 0),
+        row.flight_phase || (phaseCode >= 0 ? FLIGHT_PHASE_CODE_NAMES[phaseCode] : ""),
+        numberOrBlank(row.deployment_state),
+        numberOrBlank(row.deployment_flags),
+        recordedAccelG === "" ? numberOrBlank(Math.sqrt((ax * ax) + (ay * ay) + (az * az)), 3) : recordedAccelG,
+        numberOrBlank(row.flight_accel_filtered_g, 3),
+        numberOrBlank(row.flight_fast_vertical_speed_mps, 2),
+        numberOrBlank(row.flight_display_vertical_speed_mps, 2),
+        numberOrBlank(row.apogee_m, 2),
+        numberOrBlank(row.coast_hold_ms),
+        numberOrBlank(row.descent_hold_ms),
+        transition === "" ? "" : (FLIGHT_TRANSITION_REASON_NAMES[transition] || ("REASON_" + transition)),
+        numberOrBlank(row.flight_transition_at_ms),
+        backupExecuted === "" ? (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0) : backupExecuted
+      ];
+    }
+
+    // The same six charts are drawn as pictures and described for the workbook.
+    function buildAvionicsReportCharts(rows, axes, launchTimeIso){
+      const altitude = {label:"ALTITUDE", color:"10B981", column:2};
+      const speed = {label:"SPEED", color:"3B82F6", column:4};
+      const acceleration = {label:"ACCELERATION", color:"F59E0B", column:3};
+      const charts = [
+        {title:"ALTITUDE PROFILE", subtitle:"PRESSURE-ROBUST BAROMETRIC ALTITUDE · FLIGHT TIME", axisYTitle:"ALTITUDE (m)", axis:axes.altitude, summaryUnit:" m", series:[altitude]},
+        {title:"VEHICLE SPEED", subtitle:"MODEL-CONSTRAINED BARO + IMU SPEED", axisYTitle:"SPEED (m/s)", axis:axes.speed, summaryUnit:" m/s", series:[speed]},
+        {title:"FLIGHT ACCELERATION", subtitle:"NET ACCELERATION · GRAVITY-REMOVED MAGNITUDE", axisYTitle:"NET ACCELERATION (g)", axis:axes.acceleration, summaryUnit:" g", series:[acceleration]},
+        {title:"FLIGHT DYNAMICS", subtitle:"ALTITUDE / SPEED / ACCELERATION", axisYTitle:"VALUE", imageAxisYTitle:"NORMALIZED PROFILE (%)", axis:null, series:[altitude, speed, acceleration]},
+        {title:"DESCENT PERFORMANCE", subtitle:"DESCENT SPEED / TERMINAL SPEED", axisYTitle:"DOWNWARD SPEED (m/s)", axis:axes.descent, series:[
+          {label:"DESCENT SPEED", color:"0EA5E9", column:5},
+          {label:"TERMINAL SPEED", color:"EF4444", column:6, dashed:true}
+        ]},
+        {title:"GYROSCOPE", subtitle:"ANGULAR VELOCITY · X / Y / Z", axisYTitle:"ANGULAR VELOCITY (dps)", axis:axes.gyro, series:[
+          {label:"GYRO X", color:"EF4444", column:8},
+          {label:"GYRO Y", color:"22C55E", column:9},
+          {label:"GYRO Z", color:"3B82F6", column:10}
+        ]}
+      ];
+      const dataRows = rows.slice(1);
+      const images = buildFlightTelemetryChartImages(dataRows.map((row)=>row[0]), charts.map((chart)=>{
+        const image = {
+          title:chart.title,
+          subtitle:chart.subtitle,
+          axisYTitle:chart.imageAxisYTitle || chart.axisYTitle,
+          series:chart.series.map((item)=>Object.assign(
+            {label:item.label, color:"#" + item.color.toLowerCase(), values:dataRows.map((row)=>row[item.column])},
+            item.dashed ? {dashed:true} : null
+          ))
+        };
+        if(chart.summaryUnit) image.summaryUnit = chart.summaryUnit;
+        if(chart.axis){
+          image.yMin = chart.axis.min;
+          image.yMax = chart.axis.max;
+        }else{
+          image.normalizeSeries = true;
+        }
+        return image;
+      }), launchTimeIso);
+      const sheetCharts = {};
+      charts.forEach((chart, index)=>{
+        sheetCharts["chart" + (index + 1)] = {
+          title:chart.title,
+          subtitle:chart.subtitle,
+          axisYTitle:chart.axisYTitle,
+          majorUnit:chart.axis ? chart.axis.unit : null,
+          yMin:chart.axis ? chart.axis.min : null,
+          yMax:chart.axis ? chart.axis.max : null,
+          series:chart.series.map((item)=>{
+            const col = String.fromCharCode(65 + item.column);
+            return {col, nameCell:"FLIGHT_RECORD!$" + col + "$1", color:item.color};
+          })
+        };
+      });
+      return {images, sheetCharts};
+    }
+
+    function formatReportEventTPlus(value){
+      return value != null && isFinite(Number(value))
+        ? ("T+" + Number(value).toFixed(3) + "초")
+        : "기록 없음";
+    }
+    function reportTestCountText(){
+      return (el.missionTestCount && el.missionTestCount.value) ? el.missionTestCount.value.trim() : "-";
     }
 
     function exportFlightReport(requestedReportFormat){
@@ -2134,98 +2417,6 @@
       const missionGrainMassG = parseFloat(el.missionGrainMass && el.missionGrainMass.value);
       const missionTotalMassG = parseFloat(el.missionTotalMass && el.missionTotalMass.value);
       const missionVendor = (el.missionVendor && el.missionVendor.value) ? el.missionVendor.value.trim() : "";
-      const calcNiceUnit = (min, max, targetTicks)=>{
-        if(!isFinite(min) || !isFinite(max)) return null;
-        const range = max - min;
-        if(!(range > 0)) return null;
-        const rough = range / targetTicks;
-        const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
-        const n = rough / pow10;
-        let step;
-        if(n <= 1) step = 1;
-        else if(n <= 2) step = 2;
-        else if(n <= 5) step = 5;
-        else step = 10;
-        return step * pow10;
-      };
-      const axisMinMax = (min, max, step)=>{
-        if(!isFinite(min) || !isFinite(max) || !isFinite(step) || !(step > 0)) return {min:null, max:null};
-        const low = (min >= 0) ? 0 : Math.floor(min / step) * step;
-        const high = Math.ceil(max / step) * step;
-        return {min:low, max:high};
-      };
-
-      let thrustMin = Infinity;
-      let thrustMax = -Infinity;
-      let thrustSum = 0;
-      let thrustCount = 0;
-      let thrustNMin = Infinity;
-      let thrustNMax = -Infinity;
-      let thrustNSum = 0;
-      let thrustNCount = 0;
-      let pressureMin = Infinity;
-      let pressureMax = -Infinity;
-      let pressureSum = 0;
-      let pressureCount = 0;
-      let baseElapsedSec = null;
-      let xMaxSec = null;
-      let xDeltaSum = 0;
-      let xDeltaCount = 0;
-      let lastXVal = null;
-
-      const KGF_TO_N = 9.80665;
-      const t0ms = Date.parse(exportRows[0].time);
-      const rowRelSeconds = (row, parsedMs)=>{
-        if(row && row.elapsed != null && isFinite(Number(row.elapsed))){
-          return Number(row.elapsed) / 1000;
-        }
-        if(t0ms!=null && isFinite(parsedMs)) return (parsedMs - t0ms) / 1000;
-        return "";
-      };
-      const rowFiniteOrNaN = (value)=>{
-        if(value == null) return NaN;
-        const n = Number(value);
-        return isFinite(n) ? n : NaN;
-      };
-      const engRows = [];
-      let engBaseSec = null;
-      let engBaseMs = null;
-
-      const summaryRows = [
-        [t("hdrTimeIso"), t("hdrMessage"), t("hdrIgnWindow"), t("hdrIgnDelay"), t("hdrBurn"), t("hdrThreshold"), t("hdrAvgThrust"), t("hdrMaxThrust"), t("hdrAvgThrustN"), t("hdrMaxThrustN"), t("hdrAvgPressure"), t("hdrMaxPressure")],
-        [
-          now.toISOString(),
-          hasIgnitionWindow ? t("ignWindowDetected") : t("ignWindowNone"),
-          hasIgnitionWindow ? 1 : 0,
-          delayRounded != null ? delayRounded : "",
-          durRounded != null ? durRounded : "",
-          exportMetric(IGN_PRESSURE_BURN_THRESHOLD_MPA),
-          "",
-          "",
-          "",
-          "",
-          "",
-          ""
-        ],
-        [],
-        [t("hdrElapsedMs"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"]
-      ];
-
-      const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")]];
-      for(const e of eventLog){
-        eventRows.push([e.time || "", e.tag || "", e.message || ""]);
-      }
-
-      const rawRows = [[
-        t("hdrTimeIso"), "ORIGIN", t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"),
-        t("hdrGpsLat"), t("hdrGpsLon"), t("hdrGpsAlt"),
-        t("hdrAltitudeM"), t("hdrSpeedMps"),
-        t("hdrAccelX"), t("hdrAccelY"), t("hdrAccelZ"),
-        t("hdrGyroX"), t("hdrGyroY"), t("hdrGyroZ"),
-        t("hdrLoopMs"), t("hdrElapsedMs"), t("hdrHxHz"), t("hdrCpuUs"), t("hdrSwitch"), t("hdrIgnOk"), t("hdrRelay"),
-        t("hdrIgs"), t("hdrState"), t("hdrTdMs"), t("hdrRelTime"), t("hdrIgnWindowFlag")
-      ]];
-
       if(flightExportMode){
         exportAvionicsReport();
         return;
@@ -2238,20 +2429,6 @@
       exportDaqReport();
 
       function exportAvionicsReport(){
-        let altMin = Infinity;
-        let altMax = -Infinity;
-        let speedMin = Infinity;
-        let speedMax = -Infinity;
-        let ascentAccelMin = Infinity;
-        let ascentAccelMax = -Infinity;
-        let gyroMin = Infinity;
-        let gyroMax = -Infinity;
-        let maxAltitude = null;
-        let maxSpeed = null;
-        let xMaxSec = null;
-        let xDeltaSum = 0;
-        let xDeltaCount = 0;
-        let lastXVal = null;
         const flightRows = [[
           t("hdrElapsedMs"), t("hdrFlightPhase"), t("hdrAltitudeM"), "FLIGHT_ACCEL_G", "SPEED_MPS",
           "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis",
@@ -2274,82 +2451,6 @@
           "TRANSITION_REASON", "TRANSITION_AT_MS", "BACKUP_EXECUTED"
         ]];
 
-        let reportGpsAltBase = null;
-        const reportTimeMsValues = exportRows.map((row, index)=>{
-          if(row && row.elapsed != null && isFinite(Number(row.elapsed))){
-            return Number(row.elapsed);
-          }
-          const parsedMs = Date.parse(row && row.time);
-          return isFinite(parsedMs) ? parsedMs : (index * 10);
-        });
-        const reportRawAltitudeMValues = exportRows.map((row)=>{
-          const directAltitudeM = rowFiniteOrNaN(row && row.alt_m);
-          if(isFinite(directAltitudeM)) return directAltitudeM;
-          const gpsAltitudeM = rowFiniteOrNaN(row && row.gps_alt);
-          if(!isFinite(gpsAltitudeM)) return NaN;
-          if(reportGpsAltBase == null) reportGpsAltBase = gpsAltitudeM;
-          return gpsAltitudeM - reportGpsAltBase;
-        });
-        const reportAltitudeMValues = buildPressureRobustAltitudeSeries(
-          reportTimeMsValues,
-          reportRawAltitudeMValues
-        );
-        const reportAltitudeRateMps = deriveAltitudeSpeedSeries(
-          reportTimeMsValues,
-          reportAltitudeMValues,
-          2400
-        );
-        const reportAltitudeSpeedMps = reportAltitudeRateMps.map((rateMps)=>{
-          const rate = Number(rateMps);
-          return isFinite(rate) ? rate : NaN;
-        });
-        const reportFastAltitudeSpeedMps = deriveAltitudeSpeedSeries(
-          reportTimeMsValues,
-          reportAltitudeMValues,
-          600
-        ).map((rateMps)=>{
-          const rate = Number(rateMps);
-          return isFinite(rate) ? rate : NaN;
-        });
-        let reportApogeeIndex = -1;
-        let reportApogeeAltitudeM = -Infinity;
-        reportAltitudeMValues.forEach((altitudeM, index)=>{
-          const altitude = Number(altitudeM);
-          if(isFinite(altitude) && altitude > reportApogeeAltitudeM){
-            reportApogeeAltitudeM = altitude;
-            reportApogeeIndex = index;
-          }
-        });
-        let reportDescentSpeedMps = reportAltitudeSpeedMps.map((speedMps, index)=>{
-          const speed = Number(speedMps);
-          if(!isFinite(speed) || speed >= 0) return NaN;
-          const phaseCode = flightPhaseCodeFromExportRow(exportRows[index]);
-          const phaseConfirmsDescent = phaseCode === 3;
-          const phaseUnavailable = phaseCode < 0;
-          const afterApogee = reportApogeeIndex >= 0 && index >= reportApogeeIndex;
-          return (phaseConfirmsDescent || (phaseUnavailable && afterApogee)) ? Math.abs(speed) : NaN;
-        });
-        let terminalSpeedMps = reportDescentSpeedMps.reduce((maxValue, speedMps)=>{
-          const speed = Number(speedMps);
-          return isFinite(speed) ? Math.max(maxValue, speed) : maxValue;
-        }, 0);
-        if(!(terminalSpeedMps > 0)){
-          reportDescentSpeedMps = reportAltitudeSpeedMps.map((speedMps, index)=>{
-            const speed = Number(speedMps);
-            const afterApogee = reportApogeeIndex >= 0 && index >= reportApogeeIndex;
-            return isFinite(speed) && speed < 0 && afterApogee ? Math.abs(speed) : NaN;
-          });
-          terminalSpeedMps = reportAltitudeSpeedMps.reduce((maxValue, speedMps, index)=>{
-            const speed = Number(speedMps);
-            const afterApogee = reportApogeeIndex >= 0 && index >= reportApogeeIndex;
-            return isFinite(speed) && speed < 0 && afterApogee
-              ? Math.max(maxValue, Math.abs(speed))
-              : maxValue;
-          }, 0);
-        }
-        const reportTerminalSpeedMps = reportDescentSpeedMps.map((speedMps)=>
-          isFinite(Number(speedMps)) && terminalSpeedMps > 0 ? terminalSpeedMps : NaN
-        );
         const launchElapsedSec = flightRecordWindow.launchElapsedMs != null &&
           isFinite(Number(flightRecordWindow.launchElapsedMs))
           ? (Number(flightRecordWindow.launchElapsedMs) / 1000)
@@ -2360,391 +2461,106 @@
         const launchTimeIso = hasRecordedCalendarTime && isFinite(detectedLaunchTimeMs)
           ? new Date(detectedLaunchTimeMs).toISOString()
           : "";
+        const altitudeSeries = buildReportAltitudeSeries(exportRows);
+        const {descentSpeedMps, terminalSpeedMps} = buildReportDescentSeries(
+          exportRows,
+          altitudeSeries.altitudeM,
+          altitudeSeries.speedMps
+        );
         const trajectory3d = buildFlightTrajectory3dArtifact(
           exportRows,
-          reportAltitudeMValues,
+          altitudeSeries.altitudeM,
           launchTimeIso,
           launchElapsedSec,
-          reportFastAltitudeSpeedMps
+          altitudeSeries.fastSpeedMps
         );
-        const reportActualSpeedMps = exportRows.map((row, index)=>{
-          const recordedSpeedSource = String(
-            row && row.actual_speed_source || ""
-          ).trim().toUpperCase();
-          const recordedSpeedIsTrusted =
-            !usingReplayExport ||
-            recordedSpeedSource === "IMPORTED" ||
-            recordedSpeedSource === "SENSOR" ||
-            recordedSpeedSource === "GPS";
-          const recordedSpeedMps = recordedSpeedIsTrusted
-            ? rowFiniteOrNaN(row && (row.actual_speed_mps ?? row.speed_mps))
-            : NaN;
-          const trajectorySpeedMps = rowFiniteOrNaN(
-            trajectory3d && Array.isArray(trajectory3d.actualSpeedMps)
-              ? trajectory3d.actualSpeedMps[index]
-              : NaN
-          );
-          return selectReportScalarSpeedMps(
-            recordedSpeedMps,
-            trajectorySpeedMps,
-            recordedSpeedIsTrusted
-          );
-        });
-
-        for(let rowIndex = 0; rowIndex < exportRows.length; rowIndex++){
-          const row = exportRows[rowIndex];
-          const ms = Date.parse(row.time);
-          const altVal = reportAltitudeMValues[rowIndex];
-          const speedVal = reportActualSpeedMps[rowIndex];
-          const descentSpeedVal = reportDescentSpeedMps[rowIndex];
-          const terminalSpeedVal = reportTerminalSpeedMps[rowIndex];
-          const axVal = rowFiniteOrNaN(row.ax);
-          const ayVal = rowFiniteOrNaN(row.ay);
-          const azVal = rowFiniteOrNaN(row.az);
-          const gxVal = rowFiniteOrNaN(row.gx);
-          const gyVal = rowFiniteOrNaN(row.gy);
-          const gzVal = rowFiniteOrNaN(row.gz);
-          const ascentAccelVal = calcAscentAccelG(axVal, ayVal, azVal);
-          const pVal = rowFiniteOrNaN(row.p);
-
-          let xVal = "";
+        const actualSpeedMps = buildReportActualSpeedSeries(exportRows, trajectory3d, usingReplayExport);
+        const flightTimeSec = (row)=>{
           if(row.elapsed != null && isFinite(Number(row.elapsed))){
-            const elapsedSec = Number(row.elapsed) / 1000;
-            xVal = launchElapsedSec != null
-              ? (elapsedSec - launchElapsedSec)
-              : (firstExportElapsedSec != null ? (elapsedSec - firstExportElapsedSec) : "");
-          }else if(isFinite(ms) && isFinite(detectedLaunchTimeMs)){
-            xVal = (ms - detectedLaunchTimeMs) / 1000;
+            const startSec = launchElapsedSec ?? firstExportElapsedSec;
+            return startSec != null ? (Number(row.elapsed) / 1000) - startSec : NaN;
           }
-          if(xVal !== "" && isFinite(xVal)){
-            if(lastXVal != null){
-              const d = xVal - lastXVal;
-              if(isFinite(d) && d > 0){
-                xDeltaSum += d;
-                xDeltaCount += 1;
-              }
-            }
-            lastXVal = xVal;
-            if(xMaxSec == null || xVal > xMaxSec) xMaxSec = xVal;
-          }else{
-            xVal = "";
-          }
-          const xNum = (xVal !== "" ? Number(xVal.toFixed(3)) : "");
-          const xLabel = "";
+          return (Date.parse(row.time) - detectedLaunchTimeMs) / 1000;
+        };
 
-          if(isFinite(altVal)){
-            if(altVal < altMin) altMin = altVal;
-            if(altVal > altMax) altMax = altVal;
-            if(maxAltitude == null || altVal > maxAltitude) maxAltitude = altVal;
-          }
-          if(isFinite(speedVal)){
-            if(speedVal < speedMin) speedMin = speedVal;
-            if(speedVal > speedMax) speedMax = speedVal;
-            if(maxSpeed == null || speedVal > maxSpeed) maxSpeed = speedVal;
-          }
-          if(isFinite(ascentAccelVal)){
-            if(ascentAccelVal < ascentAccelMin) ascentAccelMin = ascentAccelVal;
-            if(ascentAccelVal > ascentAccelMax) ascentAccelMax = ascentAccelVal;
-          }
-          [gxVal, gyVal, gzVal].forEach((gyroValue)=>{
-            if(!isFinite(gyroValue)) return;
-            if(gyroValue < gyroMin) gyroMin = gyroValue;
-            if(gyroValue > gyroMax) gyroMax = gyroValue;
-          });
-
+        const altitudeRange = createReportRange();
+        const speedRange = createReportRange();
+        const accelerationRange = createReportRange();
+        const gyroRange = createReportRange();
+        const timeAxis = createReportTimeAxis();
+        exportRows.forEach((row, index)=>{
+          const flightSec = flightTimeSec(row);
+          const altitudeM = altitudeSeries.altitudeM[index];
+          const speedMps = actualSpeedMps[index];
+          const descentMps = descentSpeedMps[index];
+          const terminalMps = isFinite(descentMps) && terminalSpeedMps > 0 ? terminalSpeedMps : NaN;
+          const accelG = calcAscentAccelG(rowFiniteOrNaN(row.ax), rowFiniteOrNaN(row.ay), rowFiniteOrNaN(row.az));
+          const gyro = [row.gx, row.gy, row.gz].map(rowFiniteOrNaN);
+          if(isFinite(flightSec)) timeAxis.add(flightSec);
+          altitudeRange.add(altitudeM);
+          speedRange.add(speedMps);
+          accelerationRange.add(accelG);
+          gyro.forEach((value)=>gyroRange.add(value));
+          const xNum = numberOrBlank(flightSec, 3);
           flightRows.push([
             xNum,
             flightPhaseTextFromExportRow(row, currentLang),
-            (isFinite(altVal) ? Number(altVal.toFixed(2)) : ""),
-            (isFinite(ascentAccelVal) ? Number(ascentAccelVal.toFixed(3)) : ""),
-            (isFinite(speedVal) ? Number(speedVal.toFixed(2)) : ""),
-            (isFinite(descentSpeedVal) ? Number(descentSpeedVal.toFixed(2)) : ""),
-            (isFinite(terminalSpeedVal) ? Number(terminalSpeedVal.toFixed(2)) : ""),
-            xLabel,
-            (isFinite(gxVal) ? Number(gxVal.toFixed(3)) : ""),
-            (isFinite(gyVal) ? Number(gyVal.toFixed(3)) : ""),
-            (isFinite(gzVal) ? Number(gzVal.toFixed(3)) : "")
+            numberOrBlank(altitudeM, 2),
+            numberOrBlank(accelG, 3),
+            numberOrBlank(speedMps, 2),
+            numberOrBlank(descentMps, 2),
+            numberOrBlank(terminalMps, 2),
+            "",
+            ...gyro.map((value)=>numberOrBlank(value, 3))
           ]);
+          flightRawRows.push(buildAvionicsRawRow(row, {
+            pressure:exportMetric(rowFiniteOrNaN(row.p)),
+            rawAltitudeM:altitudeSeries.rawAltitudeM[index],
+            altitudeM,
+            speedMps,
+            descentSpeedMps:descentMps,
+            terminalSpeedMps:terminalMps
+          }));
+        });
 
-          flightRawRows.push([
-            row.time || "",
-            dataOriginLabel(row.origin || currentDataOrigin),
-            exportMetric(pVal),
-            (row.gps_lat != null && isFinite(Number(row.gps_lat))) ? Number(Number(row.gps_lat).toFixed(7)) : "",
-            (row.gps_lon != null && isFinite(Number(row.gps_lon))) ? Number(Number(row.gps_lon).toFixed(7)) : "",
-            (row.gps_alt != null && isFinite(Number(row.gps_alt))) ? Number(Number(row.gps_alt).toFixed(2)) : "",
-            isFinite(reportRawAltitudeMValues[rowIndex])
-              ? Number(reportRawAltitudeMValues[rowIndex].toFixed(2))
-              : "",
-            isFinite(altVal) ? Number(altVal.toFixed(2)) : "",
-            isFinite(speedVal) ? Number(speedVal.toFixed(2)) : "",
-            isFinite(descentSpeedVal) ? Number(descentSpeedVal.toFixed(2)) : "",
-            isFinite(terminalSpeedVal) ? Number(terminalSpeedVal.toFixed(2)) : "",
-            (row.ax != null && isFinite(Number(row.ax))) ? Number(Number(row.ax).toFixed(3)) : "",
-            (row.ay != null && isFinite(Number(row.ay))) ? Number(Number(row.ay).toFixed(3)) : "",
-            (row.az != null && isFinite(Number(row.az))) ? Number(Number(row.az).toFixed(3)) : "",
-            (row.gx != null && isFinite(Number(row.gx))) ? Number(Number(row.gx).toFixed(3)) : "",
-            (row.gy != null && isFinite(Number(row.gy))) ? Number(Number(row.gy).toFixed(3)) : "",
-            (row.gz != null && isFinite(Number(row.gz))) ? Number(Number(row.gz).toFixed(3)) : "",
-            (row.lt ?? ""),
-            (row.elapsed != null && isFinite(Number(row.elapsed)) ? Number(Number(row.elapsed).toFixed(0)) : ""),
-            (row.ct ?? ""),
-            (row.sp ?? ""),
-            (row.s  ?? 0),
-            (row.ic ?? 0),
-            (row.r  ?? 0),
-            (row.st ?? 0),
-            (row.td ?? 0),
-            row.flight_phase || (flightPhaseCodeFromExportRow(row) >= 0
-              ? FLIGHT_PHASE_CODE_NAMES[flightPhaseCodeFromExportRow(row)]
-              : ""),
-            (row.deployment_state != null && isFinite(Number(row.deployment_state)))
-              ? Number(row.deployment_state)
-              : "",
-            (row.deployment_flags != null && isFinite(Number(row.deployment_flags)))
-              ? Number(row.deployment_flags)
-              : "",
-            (row.flight_accel_raw_g != null && isFinite(Number(row.flight_accel_raw_g)))
-              ? Number(Number(row.flight_accel_raw_g).toFixed(3))
-              : (isFinite(axVal) && isFinite(ayVal) && isFinite(azVal)
-                ? Number(Math.sqrt((axVal * axVal) + (ayVal * ayVal) + (azVal * azVal)).toFixed(3))
-                : ""),
-            (row.flight_accel_filtered_g != null && isFinite(Number(row.flight_accel_filtered_g)))
-              ? Number(Number(row.flight_accel_filtered_g).toFixed(3))
-              : "",
-            (row.flight_fast_vertical_speed_mps != null && isFinite(Number(row.flight_fast_vertical_speed_mps)))
-              ? Number(Number(row.flight_fast_vertical_speed_mps).toFixed(2))
-              : "",
-            (row.flight_display_vertical_speed_mps != null && isFinite(Number(row.flight_display_vertical_speed_mps)))
-              ? Number(Number(row.flight_display_vertical_speed_mps).toFixed(2))
-              : "",
-            (row.apogee_m != null && isFinite(Number(row.apogee_m)))
-              ? Number(Number(row.apogee_m).toFixed(2))
-              : "",
-            (row.coast_hold_ms != null && isFinite(Number(row.coast_hold_ms)))
-              ? Number(row.coast_hold_ms)
-              : "",
-            (row.descent_hold_ms != null && isFinite(Number(row.descent_hold_ms)))
-              ? Number(row.descent_hold_ms)
-              : "",
-            (row.flight_transition_reason != null && isFinite(Number(row.flight_transition_reason)))
-              ? (FLIGHT_TRANSITION_REASON_NAMES[Number(row.flight_transition_reason)] ||
-                ("REASON_" + Number(row.flight_transition_reason)))
-              : "",
-            (row.flight_transition_at_ms != null && isFinite(Number(row.flight_transition_at_ms)))
-              ? Number(row.flight_transition_at_ms)
-              : "",
-            (row.backup_executed != null && isFinite(Number(row.backup_executed)))
-              ? Number(row.backup_executed)
-              : (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0)
-          ]);
+        const gyroAxis = reportRangeAxis(gyroRange);
+        if(isFinite(gyroRange.min) && gyroRange.max === gyroRange.min){
+          gyroAxis.min = Math.min(0, gyroRange.min - 1);
+          gyroAxis.max = Math.max(0, gyroRange.max + 1);
         }
-
-        const altUnit = calcNiceUnit(altMin, altMax, 6);
-        const speedUnit = calcNiceUnit(speedMin, speedMax, 6);
-        const ascentAccelUnit = calcNiceUnit(ascentAccelMin, ascentAccelMax, 6);
-        const gyroUnit = calcNiceUnit(gyroMin, gyroMax, 6);
-        const terminalSpeedUnit = calcNiceUnit(0, terminalSpeedMps, 6);
-        const altAxis = axisMinMax(altMin, altMax, altUnit || 1);
-        const speedAxis = axisMinMax(speedMin, speedMax, speedUnit || 1);
-        const ascentAccelAxis = axisMinMax(ascentAccelMin, ascentAccelMax, ascentAccelUnit || 1);
-        const gyroAxis = (isFinite(gyroMin) && isFinite(gyroMax) && gyroMax === gyroMin)
-          ? {min:Math.min(0, gyroMin - 1), max:Math.max(0, gyroMax + 1)}
-          : axisMinMax(gyroMin, gyroMax, gyroUnit || 1);
-        const terminalSpeedAxis = axisMinMax(0, terminalSpeedMps, terminalSpeedUnit || 1);
-        const xMajorUnit = 0.5;
-        const minLabelIntervalSec = 5.0;
-        const xLabelIntervalSec = (xMaxSec != null && isFinite(xMaxSec) && xMaxSec > 0)
-          ? Math.max(minLabelIntervalSec, xMaxSec / 10)
-          : minLabelIntervalSec;
-        const avgDelta = (xDeltaCount > 0) ? (xDeltaSum / xDeltaCount) : null;
-        const xTickSkip = (avgDelta && isFinite(avgDelta) && avgDelta > 0)
-          ? Math.max(1, Math.round(xLabelIntervalSec / avgDelta))
-          : 1;
-        let lastLabelX = null;
-        for(let i = 1; i < flightRows.length; i++){
-          const x = Number(flightRows[i][0]);
-          if(!isFinite(x)){
-            flightRows[i][7] = "";
-            continue;
-          }
-          const shouldShow = ((i - 1) % xTickSkip) === 0 || i === (flightRows.length - 1);
-          if(!shouldShow){
-            flightRows[i][7] = "";
-            continue;
-          }
-          if(lastLabelX != null && Math.abs(x - lastLabelX) < (xLabelIntervalSec * 0.5)){
-            flightRows[i][7] = "";
-            continue;
-          }
-          flightRows[i][7] = Number(x.toFixed(1));
-          lastLabelX = x;
-        }
-        const xMax = (xMaxSec != null && isFinite(xMaxSec)) ? Math.max(xMajorUnit, Math.ceil(xMaxSec / xMajorUnit) * xMajorUnit) : null;
-        const flightChartTimesSec = flightRows.slice(1).map((row)=>row[0]);
-        const flightTelemetryChartImages = buildFlightTelemetryChartImages(
-          flightChartTimesSec,
-          [
-            {
-              title:"ALTITUDE PROFILE",
-              subtitle:"PRESSURE-ROBUST BAROMETRIC ALTITUDE · FLIGHT TIME",
-              axisYTitle:"ALTITUDE (m)",
-              yMin:altAxis.min,
-              yMax:altAxis.max,
-              summaryUnit:" m",
-              series:[{label:"ALTITUDE", color:"#10b981", values:flightRows.slice(1).map((row)=>row[2])}]
-            },
-            {
-              title:"VEHICLE SPEED",
-              subtitle:"MODEL-CONSTRAINED BARO + IMU SPEED",
-              axisYTitle:"SPEED (m/s)",
-              yMin:speedAxis.min,
-              yMax:speedAxis.max,
-              summaryUnit:" m/s",
-              series:[{label:"SPEED", color:"#3b82f6", values:flightRows.slice(1).map((row)=>row[4])}]
-            },
-            {
-              title:"FLIGHT ACCELERATION",
-              subtitle:"NET ACCELERATION · GRAVITY-REMOVED MAGNITUDE",
-              axisYTitle:"NET ACCELERATION (g)",
-              yMin:ascentAccelAxis.min,
-              yMax:ascentAccelAxis.max,
-              summaryUnit:" g",
-              series:[{label:"ACCELERATION", color:"#f59e0b", values:flightRows.slice(1).map((row)=>row[3])}]
-            },
-            {
-              title:"FLIGHT DYNAMICS",
-              subtitle:"ALTITUDE / SPEED / ACCELERATION",
-              axisYTitle:"NORMALIZED PROFILE (%)",
-              normalizeSeries:true,
-              series:[
-                {label:"ALTITUDE", color:"#10b981", values:flightRows.slice(1).map((row)=>row[2])},
-                {label:"SPEED", color:"#3b82f6", values:flightRows.slice(1).map((row)=>row[4])},
-                {label:"ACCELERATION", color:"#f59e0b", values:flightRows.slice(1).map((row)=>row[3])}
-              ]
-            },
-            {
-              title:"DESCENT PERFORMANCE",
-              subtitle:"DESCENT SPEED / TERMINAL SPEED",
-              axisYTitle:"DOWNWARD SPEED (m/s)",
-              yMin:Math.max(0, terminalSpeedAxis.min),
-              yMax:terminalSpeedAxis.max,
-              series:[
-                {label:"DESCENT SPEED", color:"#0ea5e9", values:flightRows.slice(1).map((row)=>row[5])},
-                {label:"TERMINAL SPEED", color:"#ef4444", dashed:true, values:flightRows.slice(1).map((row)=>row[6])}
-              ]
-            },
-            {
-              title:"GYROSCOPE",
-              subtitle:"ANGULAR VELOCITY · X / Y / Z",
-              axisYTitle:"ANGULAR VELOCITY (dps)",
-              yMin:gyroAxis.min,
-              yMax:gyroAxis.max,
-              series:[
-                {label:"GYRO X", color:"#ef4444", values:flightRows.slice(1).map((row)=>row[8])},
-                {label:"GYRO Y", color:"#22c55e", values:flightRows.slice(1).map((row)=>row[9])},
-                {label:"GYRO Z", color:"#3b82f6", values:flightRows.slice(1).map((row)=>row[10])}
-              ]
-            }
-          ],
-          launchTimeIso
-        );
-        const chartConfig = (flightRows.length >= 3) ? {
+        const labelIntervalSec = Math.max(5, (timeAxis.max || 0) / 10);
+        const xTickSkip = timeAxis.tickSkip(labelIntervalSec);
+        labelReportTimeAxis(flightRows, 7, xTickSkip, labelIntervalSec);
+        const charts = buildAvionicsReportCharts(flightRows, {
+          altitude:reportRangeAxis(altitudeRange),
+          speed:reportRangeAxis(speedRange),
+          acceleration:reportRangeAxis(accelerationRange),
+          descent:reportRangeAxis({min:0, max:terminalSpeedMps}),
+          gyro:gyroAxis
+        }, launchTimeIso);
+        const chartConfig = (flightRows.length >= 3) ? Object.assign({
           sheetName:"FLIGHT_RECORD",
           drawingSheetName:"INFO",
           drawingColumns:1,
           cardStyle:"flightCard",
           renderChartsAsImages:true,
-          chartImages:flightTelemetryChartImages,
+          chartImages:charts.images,
           trajectoryFirst:true,
           startRow:2,
           endRow:flightRows.length,
           axisTitleX:"FLIGHT TIME (s)",
           hideXGridlines:true,
-          xMajorUnit:xMajorUnit,
           xNumFmt:"0.0",
           xTickSkip:xTickSkip,
-          xMin:(xMax != null ? 0 : null),
-          xMax:xMax,
           xLabelCol:"H",
-          trajectoryImage:trajectory3d.pngBytes,
-          chart1:{
-            title:"ALTITUDE PROFILE",
-            subtitle:"PRESSURE-ROBUST BAROMETRIC ALTITUDE · FLIGHT TIME",
-            axisYTitle:"ALTITUDE (m)",
-            majorUnit:altUnit,
-            yMin:altAxis.min,
-            yMax:altAxis.max,
-            series:[{col:"C", nameCell:"FLIGHT_RECORD!$C$1", color:"10B981"}]
-          },
-          chart2:{
-            title:"VEHICLE SPEED",
-            subtitle:"MODEL-CONSTRAINED BARO + IMU SPEED",
-            axisYTitle:"SPEED (m/s)",
-            majorUnit:speedUnit,
-            yMin:speedAxis.min,
-            yMax:speedAxis.max,
-            series:[{col:"E", nameCell:"FLIGHT_RECORD!$E$1", color:"3B82F6"}]
-          },
-          chart3:{
-            title:"FLIGHT ACCELERATION",
-            subtitle:"NET ACCELERATION · GRAVITY-REMOVED MAGNITUDE",
-            axisYTitle:"NET ACCELERATION (g)",
-            majorUnit:ascentAccelUnit,
-            yMin:ascentAccelAxis.min,
-            yMax:ascentAccelAxis.max,
-            series:[
-              {col:"D", nameCell:"FLIGHT_RECORD!$D$1", color:"F59E0B"}
-            ]
-          },
-          chart4:{
-            title:"FLIGHT DYNAMICS",
-            subtitle:"ALTITUDE / SPEED / ACCELERATION",
-            axisYTitle:"VALUE",
-            majorUnit:null,
-            yMin:null,
-            yMax:null,
-            series:[
-              {col:"C", nameCell:"FLIGHT_RECORD!$C$1", color:"10B981"},
-              {col:"E", nameCell:"FLIGHT_RECORD!$E$1", color:"3B82F6"},
-              {col:"D", nameCell:"FLIGHT_RECORD!$D$1", color:"F59E0B"}
-            ]
-          },
-          chart5:{
-            title:"DESCENT PERFORMANCE",
-            subtitle:"DESCENT SPEED / TERMINAL SPEED",
-            axisYTitle:"DOWNWARD SPEED (m/s)",
-            majorUnit:terminalSpeedUnit,
-            yMin:Math.max(0, terminalSpeedAxis.min),
-            yMax:terminalSpeedAxis.max,
-            series:[
-              {col:"F", nameCell:"FLIGHT_RECORD!$F$1", color:"0EA5E9"},
-              {col:"G", nameCell:"FLIGHT_RECORD!$G$1", color:"EF4444"}
-            ]
-          },
-          chart6:{
-            title:"GYROSCOPE",
-            subtitle:"ANGULAR VELOCITY · X / Y / Z",
-            axisYTitle:"ANGULAR VELOCITY (dps)",
-            majorUnit:gyroUnit,
-            yMin:gyroAxis.min,
-            yMax:gyroAxis.max,
-            series:[
-              {col:"I", nameCell:"FLIGHT_RECORD!$I$1", color:"EF4444"},
-              {col:"J", nameCell:"FLIGHT_RECORD!$J$1", color:"22C55E"},
-              {col:"K", nameCell:"FLIGHT_RECORD!$K$1", color:"3B82F6"}
-            ]
-          }
-        } : null;
-        const infoMaxAltitude = (maxAltitude != null && isFinite(maxAltitude)) ? maxAltitude : 0;
-        const infoMaxSpeed = (maxSpeed != null && isFinite(maxSpeed)) ? maxSpeed : 0;
-        const formatInfoEventTPlus = (value)=>value != null && isFinite(Number(value))
-          ? ("T+" + Number(value).toFixed(3) + "초")
-          : "기록 없음";
+          trajectoryImage:trajectory3d.pngBytes
+        }, charts.sheetCharts) : null;
+        const infoMaxAltitude = altitudeRange.maximum() ?? 0;
+        const infoMaxSpeed = speedRange.maximum() ?? 0;
         const infoRows = [
           {cells:["FLIGHT RECORD"], style:2},
           {cells:["운용 모드: AVIONICS"], style:3},
-          {cells:["실험 회차: " + ((el.missionTestCount && el.missionTestCount.value) ? el.missionTestCount.value.trim() : "-")], style:3},
+          {cells:["실험 회차: " + reportTestCountText()], style:3},
           {cells:["기록 범위: T+0 → " + (flightRecordWindow.landed ? "LANDED" : "LAST SAMPLE")], style:3},
           {cells:["시작 판정: " + flightRecordWindow.startReason], style:3},
           {cells:["포함 샘플: " + exportRows.length], style:3},
@@ -2768,8 +2584,8 @@
           )], style:3},
           {cells:["궤적 기울기 판정: 발사 자세 대비 3° 초과부터 횡가속도 반영"], style:3},
           {cells:["궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증"], style:3},
-          {cells:["단분리 시점 (서보 CH1): " + formatInfoEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
-          {cells:["사출 시점 (서보 CH2): " + formatInfoEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
+          {cells:["단분리 시점 (서보 CH1): " + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
+          {cells:["사출 시점 (서보 CH2): " + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
           {cells:["이벤트 원본: BIN/텔레메트리 저장 레코드"], style:3},
           {cells:["발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")], style:3}
         ];
@@ -2777,14 +2593,14 @@
           const reportDateText = reportReferenceDate.getFullYear() + "-" +
             pad(reportReferenceDate.getMonth() + 1) + "-" + pad(reportReferenceDate.getDate()) + " " +
             pad(reportReferenceDate.getHours()) + ":" + pad(reportReferenceDate.getMinutes()) + ":" + pad(reportReferenceDate.getSeconds());
-          const maximumAccelerationG = isFinite(ascentAccelMax) ? Math.max(0, ascentAccelMax) : null;
-          const flightDurationSec = xMaxSec != null && isFinite(xMaxSec) ? Math.max(0, xMaxSec) : null;
+          const maximumAccelerationG = isFinite(accelerationRange.max) ? Math.max(0, accelerationRange.max) : null;
+          const flightDurationSec = timeAxis.max != null && isFinite(timeAxis.max) ? Math.max(0, timeAxis.max) : null;
           const docxEventRows = [["Sequence (T+)", "이벤트", "비고"]];
           flightEventRows.slice(1, 13).forEach((row)=>{
             docxEventRows.push([row[1] || "", row[2] || "", row[3] || ""]);
           });
           while(docxEventRows.length < 7) docxEventRows.push(["", "", ""]);
-          const selectedDocxCharts = [flightTelemetryChartImages[0], flightTelemetryChartImages[2]]
+          const selectedDocxCharts = [charts.images[0], charts.images[2]]
             .filter((entry)=>entry && entry.pngBytes instanceof Uint8Array && entry.pngBytes.length > 0);
           const docxBytes = buildDocxBytes({
             title:"ALTIS FLASH FLIGHT T" + testLabel + " FIRST STAGE REPORT",
@@ -2805,13 +2621,13 @@
             eventRows:docxEventRows,
             stageRows:[
               ["항목", "결과"],
-              ["시점", formatInfoEventTPlus(trajectory3d.stageSeparationTPlusSec)],
+              ["시점", formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)],
               ["고도", ""],
               ["상승속도", ""]
             ],
             ejectionRows:[
               ["항목", "결과"],
-              ["시점", formatInfoEventTPlus(trajectory3d.ejectionTPlusSec)],
+              ["시점", formatReportEventTPlus(trajectory3d.ejectionTPlusSec)],
               ["고도", ""],
               ["상승속도", ""]
             ]
@@ -2839,143 +2655,118 @@
         markReportExported();
         addLogLine("Flight XLSX export: " + filenameXlsx, "INFO");
         showToast("비행 데이터를 엑셀 파일로 저장했습니다", "success");
-        return;
       }
 
       function exportDaqReport(){
+        const KGF_TO_N = 9.80665;
+        const firstRowMs = Date.parse(exportRows[0].time);
+        const elapsedSecOf = (row)=>(row.elapsed != null && isFinite(Number(row.elapsed))) ? Number(row.elapsed) / 1000 : null;
+        const summaryRows = [
+          [t("hdrTimeIso"), t("hdrMessage"), t("hdrIgnWindow"), t("hdrIgnDelay"), t("hdrBurn"), t("hdrThreshold"), t("hdrAvgThrust"), t("hdrMaxThrust"), t("hdrAvgThrustN"), t("hdrMaxThrustN"), t("hdrAvgPressure"), t("hdrMaxPressure")],
+          [
+            now.toISOString(),
+            hasIgnitionWindow ? t("ignWindowDetected") : t("ignWindowNone"),
+            hasIgnitionWindow ? 1 : 0,
+            delayRounded != null ? delayRounded : "",
+            durRounded != null ? durRounded : "",
+            exportMetric(IGN_PRESSURE_BURN_THRESHOLD_MPA),
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [],
+          [t("hdrElapsedMs"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"]
+        ];
+
+        const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")]];
+        for(const e of eventLog){
+          eventRows.push([e.time || "", e.tag || "", e.message || ""]);
+        }
+
+        const rawRows = [[
+          t("hdrTimeIso"), "ORIGIN", t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"),
+          t("hdrGpsLat"), t("hdrGpsLon"), t("hdrGpsAlt"),
+          t("hdrAltitudeM"), t("hdrSpeedMps"),
+          t("hdrAccelX"), t("hdrAccelY"), t("hdrAccelZ"),
+          t("hdrGyroX"), t("hdrGyroY"), t("hdrGyroZ"),
+          t("hdrLoopMs"), t("hdrElapsedMs"), t("hdrHxHz"), t("hdrCpuUs"), t("hdrSwitch"), t("hdrIgnOk"), t("hdrRelay"),
+          t("hdrIgs"), t("hdrState"), t("hdrTdMs"), t("hdrRelTime"), t("hdrIgnWindowFlag")
+        ]];
+
+        const thrustRange = createReportRange();
+        const thrustNRange = createReportRange();
+        const pressureRange = createReportRange();
+        const timeAxis = createReportTimeAxis();
+        const engRows = [];
+        let baseElapsedSec = null;
+        let engBaseSec = null;
+        let engBaseMs = null;
         for(const row of exportRows){
           const ms = Date.parse(row.time);
-          const rel = rowRelSeconds(row, ms);
-          const inWin = rowInIgnitionWindow(row, ms) ? 1 : 0;
-          const tVal = rowFiniteOrNaN(row.t);
-          const pVal = rowFiniteOrNaN(row.p);
-          const tNVal = isFinite(tVal) ? (tVal * KGF_TO_N) : NaN;
-          if(inWin){
-            if(isFinite(tVal)){
-              if(tVal < thrustMin) thrustMin = tVal;
-              if(tVal > thrustMax) thrustMax = tVal;
-              thrustSum += tVal;
-              thrustCount += 1;
-            }
-            if(isFinite(tNVal)){
-              if(tNVal < thrustNMin) thrustNMin = tNVal;
-              if(tNVal > thrustNMax) thrustNMax = tNVal;
-              thrustNSum += tNVal;
-              thrustNCount += 1;
-            }
-            if(isFinite(pVal)){
-              if(pVal < pressureMin) pressureMin = pVal;
-              if(pVal > pressureMax) pressureMax = pVal;
-              pressureSum += pVal;
-              pressureCount += 1;
-            }
-            const elapsedSec = (row.elapsed != null && isFinite(Number(row.elapsed))) ? (Number(row.elapsed) / 1000) : null;
-            let xVal = "";
-            if(elapsedSec != null && isFinite(elapsedSec)){
-              if(baseElapsedSec == null) baseElapsedSec = elapsedSec;
-              xVal = elapsedSec - baseElapsedSec;
-              if(isFinite(xVal)){
-                if(lastXVal != null){
-                  const d = xVal - lastXVal;
-                  if(isFinite(d) && d > 0){
-                    xDeltaSum += d;
-                    xDeltaCount += 1;
-                  }
-                }
-                lastXVal = xVal;
-                if(xMaxSec == null || xVal > xMaxSec) xMaxSec = xVal;
-              }else{
-                xVal = "";
-              }
-            }
-            const xNum = (xVal !== "" ? Number(xVal.toFixed(3)) : "");
-            const xLabel = (xNum !== "" && isFinite(xNum)) ? Number(xNum.toFixed(1)) : "";
-            summaryRows.push([
-              xNum,
-              exportMetric(tVal),
-              exportMetric(tNVal),
-              exportMetric(pVal),
-              xLabel
-            ]);
+          const elapsedSec = elapsedSecOf(row);
+          const inWindow = rowInIgnitionWindow(row, ms);
+          const thrustKgf = rowFiniteOrNaN(row.t);
+          const thrustN = thrustKgf * KGF_TO_N;
+          const pressure = rowFiniteOrNaN(row.p);
+          const metricCells = [exportMetric(thrustKgf), exportMetric(thrustN), exportMetric(pressure)];
+          if(inWindow){
+            thrustRange.add(thrustKgf);
+            thrustNRange.add(thrustN);
+            pressureRange.add(pressure);
+            if(elapsedSec != null && baseElapsedSec == null) baseElapsedSec = elapsedSec;
+            const windowSec = elapsedSec != null ? elapsedSec - baseElapsedSec : null;
+            if(windowSec != null) timeAxis.add(windowSec);
+            const timeCell = numberOrBlank(windowSec, 3);
+            summaryRows.push([timeCell, ...metricCells, timeCell === "" ? "" : numberOrBlank(timeCell, 1)]);
           }
           rawRows.push([
             row.time || "",
             dataOriginLabel(row.origin || currentDataOrigin),
-            exportMetric(tVal),
-            exportMetric(tNVal),
-            exportMetric(pVal),
-            (row.gps_lat != null && isFinite(Number(row.gps_lat))) ? Number(Number(row.gps_lat).toFixed(7)) : "",
-            (row.gps_lon != null && isFinite(Number(row.gps_lon))) ? Number(Number(row.gps_lon).toFixed(7)) : "",
-            (row.gps_alt != null && isFinite(Number(row.gps_alt))) ? Number(Number(row.gps_alt).toFixed(2)) : "",
-            (row.alt_m != null && isFinite(Number(row.alt_m))) ? Number(Number(row.alt_m).toFixed(2)) : "",
-            (row.speed_mps != null && isFinite(Number(row.speed_mps))) ? Number(Number(row.speed_mps).toFixed(2)) : "",
-            (row.ax != null && isFinite(Number(row.ax))) ? Number(Number(row.ax).toFixed(3)) : "",
-            (row.ay != null && isFinite(Number(row.ay))) ? Number(Number(row.ay).toFixed(3)) : "",
-            (row.az != null && isFinite(Number(row.az))) ? Number(Number(row.az).toFixed(3)) : "",
-            (row.gx != null && isFinite(Number(row.gx))) ? Number(Number(row.gx).toFixed(3)) : "",
-            (row.gy != null && isFinite(Number(row.gy))) ? Number(Number(row.gy).toFixed(3)) : "",
-            (row.gz != null && isFinite(Number(row.gz))) ? Number(Number(row.gz).toFixed(3)) : "",
+            ...metricCells,
+            ...reportGpsCells(row),
+            numberOrBlank(row.alt_m, 2),
+            numberOrBlank(row.speed_mps, 2),
+            ...reportMotionCells(row),
             (row.lt ?? ""),
-            (row.elapsed != null && isFinite(Number(row.elapsed)) ? Number(Number(row.elapsed).toFixed(0)) : ""),
+            numberOrBlank(row.elapsed, 0),
             (row.hz ?? ""),
             (row.ct ?? ""),
-            (row.s  ?? 0),
+            (row.s ?? 0),
             (row.ic ?? 0),
-            (row.r  ?? 0),
+            (row.r ?? 0),
             (row.gs ?? 0),
             (row.st ?? 0),
             (row.td ?? 0),
-            (rel !== "" ? Number(rel.toFixed(3)) : ""),
-            inWin
+            numberOrBlank(elapsedSec ?? ((ms - firstRowMs) / 1000), 3),
+            inWindow ? 1 : 0
           ]);
-        }
 
-        for(const row of exportRows){
-          const ms = Date.parse(row.time);
-          if(hasIgnitionWindow && !rowInIgnitionWindow(row, ms)){
-            continue;
-          }
-          const tVal = rowFiniteOrNaN(row.t);
-          if(!isFinite(tVal)) continue;
-          let sec = null;
-          if(row.elapsed != null && isFinite(Number(row.elapsed))){
-            const elapsedSec = Number(row.elapsed) / 1000;
+          if((hasIgnitionWindow && !inWindow) || !isFinite(thrustKgf)) continue;
+          if(elapsedSec != null){
             if(engBaseSec == null) engBaseSec = elapsedSec;
-            sec = elapsedSec - engBaseSec;
+            engRows.push([elapsedSec - engBaseSec, thrustN]);
           }else if(isFinite(ms)){
             if(engBaseMs == null) engBaseMs = ms;
-            sec = (ms - engBaseMs) / 1000;
+            engRows.push([(ms - engBaseMs) / 1000, thrustN]);
           }
-          if(sec == null || !isFinite(sec)) continue;
-          engRows.push([sec, tVal * KGF_TO_N]);
         }
 
-        const avgThrustVal = (thrustCount > 0) ? (thrustSum / thrustCount) : null;
-        const avgThrustNVal = (thrustNCount > 0) ? (thrustNSum / thrustNCount) : null;
-        const avgPressureVal = (pressureCount > 0) ? (pressureSum / pressureCount) : null;
-        summaryRows[1][6] = exportMetric(avgThrustVal);
-        summaryRows[1][7] = exportMetric((isFinite(thrustMax) && thrustMax !== -Infinity) ? thrustMax : null);
-        summaryRows[1][8] = exportMetric(avgThrustNVal);
-        summaryRows[1][9] = exportMetric((isFinite(thrustNMax) && thrustNMax !== -Infinity) ? thrustNMax : null);
-        summaryRows[1][10] = exportMetric(avgPressureVal);
-        summaryRows[1][11] = exportMetric((isFinite(pressureMax) && pressureMax !== -Infinity) ? pressureMax : null);
-
+        [thrustRange, thrustNRange, pressureRange].forEach((range, index)=>{
+          summaryRows[1][6 + (index * 2)] = exportMetric(range.average());
+          summaryRows[1][7 + (index * 2)] = exportMetric(range.maximum());
+        });
         if(summaryRows.length === 4){
           summaryRows.push(["","","","",""]);
         }
 
-        const thrustMajorUnit = calcNiceUnit(thrustMin, thrustMax, 6);
-        const thrustNMajorUnit = calcNiceUnit(thrustNMin, thrustNMax, 6);
-        const pressureMajorUnit = calcNiceUnit(pressureMin, pressureMax, 6);
-        const thrustAxis = axisMinMax(thrustMin, thrustMax, thrustMajorUnit || 1);
-        const thrustNAxis = axisMinMax(thrustNMin, thrustNMax, thrustNMajorUnit || 1);
-        const pressureAxis = axisMinMax(pressureMin, pressureMax, pressureMajorUnit || 1);
-        const xMajorUnit = 0.5;
-        const avgDelta = (xDeltaCount > 0) ? (xDeltaSum / xDeltaCount) : null;
-        const xTickSkip = (avgDelta && isFinite(avgDelta) && avgDelta > 0)
-          ? Math.max(1, Math.round(xMajorUnit / avgDelta))
-          : 1;
-        const xMax = (xMaxSec != null && isFinite(xMaxSec)) ? Math.max(xMajorUnit, Math.ceil(xMaxSec / xMajorUnit) * xMajorUnit) : null;
+        const thrustAxis = reportRangeAxis(thrustRange);
+        const thrustNAxis = reportRangeAxis(thrustNRange);
+        const pressureAxis = reportRangeAxis(pressureRange);
+        const xTickSkip = timeAxis.tickSkip(0.5);
+
 
         const chartStartRow = 5;
         const chartEndRow = summaryRows.length;
@@ -2994,14 +2785,11 @@
               axisTitleThrustN:t("hdrThrustN"),
               axisTitlePressure:t("hdrPressure"),
               axisTitleX:"time",
-              majorUnitThrust:thrustMajorUnit,
-              majorUnitThrustN:thrustNMajorUnit,
-              majorUnitPressure:pressureMajorUnit,
-              xMajorUnit:xMajorUnit,
+              majorUnitThrust:thrustAxis.unit,
+              majorUnitThrustN:thrustNAxis.unit,
+              majorUnitPressure:pressureAxis.unit,
               xNumFmt:"0.0",
               xTickSkip:xTickSkip,
-              xMin:(xMax != null ? 0 : null),
-              xMax:xMax,
               yMinThrust:thrustAxis.min,
               yMaxThrust:thrustAxis.max,
               yMinThrustN:thrustNAxis.min,
@@ -3015,12 +2803,12 @@
         const infoRows = [
           {cells:["INFO SUMMARY"], style:2},
           {cells:["모터 이름: " + (missionMotor || "-")], style:3},
-          {cells:["실험 회차: " + ((el.missionTestCount && el.missionTestCount.value) ? el.missionTestCount.value.trim() : "-")], style:3},
+          {cells:["실험 회차: " + reportTestCountText()], style:3},
           {cells:["실험 총 평가: -"], style:3},
-          {cells:["최대 추력 (kgf): " + exportMetricText((isFinite(thrustMax) && thrustMax !== -Infinity) ? thrustMax : null)], style:3},
-          {cells:["평균 추력 (kgf): " + exportMetricText(avgThrustVal)], style:3},
-          {cells:["최대 압력 (MPa): " + exportMetricText((isFinite(pressureMax) && pressureMax !== -Infinity) ? pressureMax : null)], style:3},
-          {cells:["평균 압력 (MPa): " + exportMetricText(avgPressureVal)], style:3},
+          {cells:["최대 추력 (kgf): " + exportMetricText(thrustRange.maximum())], style:3},
+          {cells:["평균 추력 (kgf): " + exportMetricText(thrustRange.average())], style:3},
+          {cells:["최대 압력 (MPa): " + exportMetricText(pressureRange.maximum())], style:3},
+          {cells:["평균 압력 (MPa): " + exportMetricText(pressureRange.average())], style:3},
           {cells:["점화 지연 (s): " + exportMetricText(delayRounded)], style:3},
           {cells:["연소 시간 (s): " + exportMetricText(durRounded)], style:3},
           {cells:["시험 날짜: " + now.toISOString()], style:3}

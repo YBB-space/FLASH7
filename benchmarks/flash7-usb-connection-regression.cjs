@@ -89,7 +89,7 @@ function serialFixture(){
  // stale telemetry after the user selects USB.
  const ping=deferred();let published=0,current=true;
  const probe=vm.createContext({Date,Promise,wifiConnectLastProbeError:'',isVerifiedBoardTransportConnected:()=>false,
-  getApiBaseCandidates:()=>['http://board'],createAbortControllerSafe:()=>null,shouldUseNativeBoardHttp:()=>false,
+  getApiBaseCandidates:()=>['http://board'],withRequestTimeout:(_ms,run)=>run({}),shouldUseNativeBoardHttp:()=>false,
   fetch:()=>ping.promise,fetchJsonTimeout:async()=>({}),decodeFlash7ProtocolFrame:x=>x,
   isSupportedBoardTelemetry:()=>true,setApiBaseOverride(){published++;},isLocalPreviewHost:()=>true,
   window:{},wsConnected:false,wsRetryTimer:null,scheduleWsReconnect(){published++;},onIncomingSample(){published++;}});
@@ -106,7 +106,7 @@ function serialFixture(){
  welcome.classList={contains:()=>hidden};
  const wizard={id:'serialConnectOverlay'},next={id:'next'};app.appendChild(wizard);app.appendChild(next);wizard.nextSibling=next;
  const surface=vm.createContext({el:{welcomeConnectScreen:welcome}});
- vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/welcome-screen.js'),'utf8'),surface);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/dom-helpers.js'),'utf8')+fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/welcome-screen.js'),'utf8'),surface);
  assert.equal(surface.mountWelcomeConnectionSurface(wizard),true);assert.equal(wizard.parentNode,welcome);
  surface.mountWelcomeConnectionSurface(wizard);surface.releaseWelcomeConnectionSurface(wizard);
  assert.equal(wizard.parentNode,app);assert.deepEqual(app.children,[wizard,next]);

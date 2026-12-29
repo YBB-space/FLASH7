@@ -67,147 +67,78 @@
         }
       }
     }
-	    async function sendCommand(cmd, logIt){
-	      if(simEnabled){
-	        handleSimCommand(cmd);
-	        if(logIt){
-	          addLogLine(t("cmdSentLog", {cmd:(cmd.http || cmd.ser || "?")}), "CMD");
-	        }
-	        return {ok:true, reason:"SIM"};
-	      }
+    // Text commands that map to one fixed board path.
+    const SERIAL_COMMAND_PATHS = new Map([
+      ["FORCE", "/force_ignite"],
+      ["COUNTDOWN", "/countdown_start"],
+      ["ABORT", "/abort"],
+      ["SEQUENCE_END", "/sequence_end"],
+      ["IGNITE", "/ignite"],
+      ["MISSION_FORCE_TIMED", "/mission_force_timed"],
+      ["MISSION_STANDBY", "/mission_standby"]
+    ]);
+    // Text commands that switch one board setting on (1) or off (0).
+    const SERIAL_SWITCH_PARAMS = new Map([["RS", "rs"], ["IGS", "igs"], ["SAFE", "safe"], ["ARMLOCK", "arm_lock"]]);
+    const CORE_CONFIG_PARAMS = Object.freeze([
+      "op_mode", "mode", "flash_link_role", "fl_role", "flash_link_node_id", "fl_node",
+      "flash_link_stage2_mode", "fl_stage2_mode", "flash_link_data_mode", "fl_data_mode", "data_mode"
+    ]);
+    const LOCKOUT_BYPASS_PATHS = Object.freeze([
+      "/abort", "/sequence_end", "/set?safe=", "/set?arm_lock=", "/set?roll_control=",
+      "/set?storage_logging=", "/set?flight_logging=", "/stage2_force_eject", "/reset"
+    ]);
+    // Sent over USB and HTTP at the same time, with a short HTTP time limit.
+    const CRITICAL_COMMAND_PATHS = Object.freeze([
+      "/countdown_start", "/ignite", "/force_ignite", "/mission_standby", "/mission_force_timed",
+      "/stage2_force_eject", "/pyro_test", "/abort", "/sequence_end"
+    ]);
+    const CMD_HTTP_TIMEOUT_CRITICAL_MS = 900;
+    const CMD_HTTP_TIMEOUT_DEFAULT_MS = 2200;
 
-	      let serLine = cmd.ser ? String(cmd.ser).trim() : "";
-	      if(serLine && serLine[0] !== "/"){
-	        const parts = serLine.split(/\s+/);
-	        const head = (parts[0] || "").toUpperCase();
-
-        if(head === "FORCE"){
-          serLine = "/force_ignite";
-        }else if(head === "COUNTDOWN"){
-          serLine = "/countdown_start";
-        }else if(head === "ABORT"){
-          serLine = "/abort";
-        }else if(head === "SEQUENCE_END"){
-          serLine = "/sequence_end";
-        }else if(head === "IGNITE"){
-          serLine = "/ignite";
-        }else if(head === "MISSION_FORCE_TIMED"){
-          serLine = "/mission_force_timed";
-        }else if(head === "MISSION_STANDBY"){
-          serLine = "/mission_standby";
-        }else if(head === "PRECOUNT"){
-          const uw = (parts[1] != null) ? Number(parts[1]) : 0;
-          const cd = (parts[2] != null) ? Number(parts[2]) : 0;
-          serLine = "/precount?uw=" + (uw ? 1 : 0) + "&cd=" + Math.max(0, Math.min(60000, cd|0));
-        }else if(head === "RS"){
-          const v = (parts[1] != null) ? (Number(parts[1]) ? 1 : 0) : 0;
-          serLine = "/set?rs=" + v;
-        }else if(head === "IGS"){
-          const v = (parts[1] != null) ? (Number(parts[1]) ? 1 : 0) : 0;
-          serLine = "/set?igs=" + v;
-        }else if(head === "SAFE"){
-          const v = (parts[1] != null) ? (Number(parts[1]) ? 1 : 0) : 0;
-          serLine = "/set?safe=" + v;
-        }else if(head === "ARMLOCK"){
-          const v = (parts[1] != null) ? (Number(parts[1]) ? 1 : 0) : 0;
-          serLine = "/set?arm_lock=" + v;
-        }else if(head === "IGNMS"){
-          const ms = (parts[1] != null) ? (Number(parts[1])|0) : 1000;
-          serLine = "/set?ign_ms=" + ms;
-        }else if(head === "CDMS"){
-          const ms = (parts[1] != null) ? (Number(parts[1])|0) : 10000;
-          serLine = "/set?cd_ms=" + ms;
-        }else if(head === "LAUNCHER"){
-          const dir = (parts[1] || "STOP").toUpperCase();
-          const dirValue = (dir === "UP" || dir === "DOWN") ? dir.toLowerCase() : "stop";
-          serLine = "/launcher?dir=" + dirValue;
-        }else if(head === "SERVO"){
-          const chRaw = (parts[1] != null) ? (Number(parts[1])|0) : 1;
-          const ch = Math.max(1, Math.min(SERVO_CHANNELS.length, chRaw));
-          const degRaw = (parts[2] != null) ? Number(parts[2]) : SERVO_DEFAULT_DEG;
-          const deg = clampServoAngle(degRaw);
-          serLine = "/servo?ch=" + ch + "&deg=" + deg;
-        }else if(head === "PYRO"){
-          const chRaw = (parts[1] != null) ? (Number(parts[1])|0) : 1;
-          const ch = normalizePyroChannel(chRaw, 1);
-          const msRaw = (parts[2] != null) ? (Number(parts[2])|0) : 500;
-          const ms = Math.max(10, Math.min(30000, msRaw));
-          serLine = "/pyro_test?ch=" + ch + "&ms=" + ms;
-	        }
-	      }
-
-      const normalizedPath = (cmd.http && String(cmd.http).trim())
-        ? String(cmd.http).trim()
-        : ((serLine && serLine[0] === "/") ? serLine : "");
-      const isCoreConfigCmd =
-        normalizedPath.startsWith("/set?op_mode=") ||
-        normalizedPath.startsWith("/set?mode=") ||
-        normalizedPath.startsWith("/set?flash_link_role=") ||
-        normalizedPath.startsWith("/set?fl_role=") ||
-        normalizedPath.startsWith("/set?flash_link_node_id=") ||
-        normalizedPath.startsWith("/set?fl_node=") ||
-        normalizedPath.startsWith("/set?flash_link_stage2_mode=") ||
-        normalizedPath.startsWith("/set?fl_stage2_mode=") ||
-        normalizedPath.startsWith("/set?flash_link_data_mode=") ||
-        normalizedPath.startsWith("/set?fl_data_mode=") ||
-        normalizedPath.startsWith("/set?data_mode=") ||
-        normalizedPath.indexOf("&op_mode=") >= 0 ||
-        normalizedPath.indexOf("&mode=") >= 0 ||
-        normalizedPath.indexOf("&flash_link_role=") >= 0 ||
-        normalizedPath.indexOf("&fl_role=") >= 0 ||
-        normalizedPath.indexOf("&flash_link_node_id=") >= 0 ||
-        normalizedPath.indexOf("&fl_node=") >= 0 ||
-        normalizedPath.indexOf("&flash_link_stage2_mode=") >= 0 ||
-        normalizedPath.indexOf("&fl_stage2_mode=") >= 0 ||
-        normalizedPath.indexOf("&flash_link_data_mode=") >= 0 ||
-        normalizedPath.indexOf("&fl_data_mode=") >= 0 ||
-        normalizedPath.indexOf("&data_mode=") >= 0;
-      const isLockoutBypassCmd =
-        normalizedPath.startsWith("/abort") ||
-        normalizedPath.startsWith("/sequence_end") ||
-        normalizedPath.startsWith("/set?safe=") ||
-        normalizedPath.startsWith("/set?arm_lock=") ||
-        normalizedPath.startsWith("/set?roll_control=") ||
-        normalizedPath.startsWith("/set?storage_logging=") ||
-        normalizedPath.startsWith("/set?flight_logging=") ||
-        normalizedPath.startsWith("/stage2_force_eject") ||
-        normalizedPath.startsWith("/reset");
-      if(lockoutLatched && !isLockoutBypassCmd && !isCoreConfigCmd){
-        const name = relayMaskName(lockoutRelayMask);
-        showToast(t("lockoutCmdDenied", {name}), "error");
-        return {ok:false, reason:"LOCKOUT"};
+    function isCoreConfigCommand(path){
+      return CORE_CONFIG_PARAMS.some((name)=>
+        path.startsWith("/set?" + name + "=") || path.indexOf("&" + name + "=") >= 0
+      );
+    }
+    function serialLineForCommand(text){
+      const line = text ? String(text).trim() : "";
+      if(!line || line[0] === "/") return line;
+      const parts = line.split(/\s+/);
+      const head = parts[0].toUpperCase();
+      const numberAt = (index, fallback)=>(parts[index] != null) ? Number(parts[index]) : fallback;
+      const integerAt = (index, fallback)=>numberAt(index, fallback) | 0;
+      if(SERIAL_COMMAND_PATHS.has(head)) return SERIAL_COMMAND_PATHS.get(head);
+      if(SERIAL_SWITCH_PARAMS.has(head)){
+        return "/set?" + SERIAL_SWITCH_PARAMS.get(head) + "=" + (numberAt(1, 0) ? 1 : 0);
       }
+      if(head === "PRECOUNT"){
+        return "/precount?uw=" + (numberAt(1, 0) ? 1 : 0) + "&cd=" + Math.max(0, Math.min(60000, integerAt(2, 0)));
+      }
+      if(head === "IGNMS") return "/set?ign_ms=" + integerAt(1, 1000);
+      if(head === "CDMS") return "/set?cd_ms=" + integerAt(1, 10000);
+      if(head === "LAUNCHER"){
+        const direction = (parts[1] || "STOP").toLowerCase();
+        return "/launcher?dir=" + ((direction === "up" || direction === "down") ? direction : "stop");
+      }
+      if(head === "SERVO"){
+        const channel = Math.max(1, Math.min(SERVO_CHANNELS.length, integerAt(1, 1)));
+        return "/servo?ch=" + channel + "&deg=" + clampServoAngle(numberAt(2, SERVO_DEFAULT_DEG));
+      }
+      if(head === "PYRO"){
+        const channel = normalizePyroChannel(integerAt(1, 1), 1);
+        return "/pyro_test?ch=" + channel + "&ms=" + Math.max(10, Math.min(30000, integerAt(2, 500)));
+      }
+      return line;
+    }
+    async function sendCommandHttp(apiBase, httpPath, emitTerminalLog, timeoutMs){
+      const url = (apiBase || "") + httpPath;
+      const isPostCommand = httpPath.indexOf("/storage/spi_flash/init") === 0;
+      const timeout = Math.max(250, Number(timeoutMs) || CMD_HTTP_TIMEOUT_DEFAULT_MS);
+      const opt = isPostCommand ? {method:"POST", cache:"no-cache"} : {cache:"no-cache"};
 
-      const canSerialTx = !!(serialEnabled && serialConnected && serLine && (serialTxEnabled || isCoreConfigCmd));
-      const API_BASE = getApiBaseForCommands();
-      const httpPath = cmd.http ? String(cmd.http).trim() : "";
-      const isResetCmd = normalizedPath.startsWith("/reset");
-      const isCriticalDualPathCmd =
-        normalizedPath.startsWith("/countdown_start") ||
-        normalizedPath.startsWith("/ignite") ||
-        normalizedPath.startsWith("/force_ignite") ||
-        normalizedPath.startsWith("/mission_standby") ||
-        normalizedPath.startsWith("/mission_force_timed") ||
-        normalizedPath.startsWith("/stage2_force_eject") ||
-        normalizedPath.startsWith("/pyro_test") ||
-        normalizedPath.startsWith("/abort") ||
-        normalizedPath.startsWith("/sequence_end");
-      const CMD_HTTP_TIMEOUT_CRITICAL_MS = 900;
-      const CMD_HTTP_TIMEOUT_DEFAULT_MS = 2200;
-
-      const sendHttpCommand = async (emitTerminalLog, timeoutMs)=>{
-        if(!httpPath) return {ok:false, status:0, reason:"NO_HTTP_PATH"};
-        const url = API_BASE ? (API_BASE + httpPath) : httpPath;
-        const isPostCommand = httpPath.indexOf("/storage/spi_flash/init") === 0;
-        const controller = createAbortControllerSafe();
-        const timeout = Math.max(250, Number(timeoutMs) || CMD_HTTP_TIMEOUT_DEFAULT_MS);
-        const timer = controller ? setTimeout(()=>{ try{ controller.abort(); }catch(_e){} }, timeout) : null;
-        const opt = isPostCommand
-          ? Object.assign({ method:"POST", cache:"no-cache" }, controller ? {signal:controller.signal} : {})
-          : Object.assign({ cache:"no-cache" }, controller ? {signal:controller.signal} : {});
-
-        try{
-          const res = await fetch(url, opt);
+      try{
+        return await withRequestTimeout(timeout, async (limit)=>{
+          const res = await fetch(url, Object.assign(opt, limit));
           let bodyText = "";
           try{ bodyText = await res.text(); }catch(_){}
           if(!res.ok){
@@ -222,22 +153,44 @@
             addLogLine("HTTP OK " + res.status + " " + httpPath + detail, "HTTP");
           }
           return {ok:true, status:res.status, reason:"OK"};
-        }catch(err){
-          const timedOut = !!(err && err.name === "AbortError");
-          const reason = timedOut
-            ? ("TIMEOUT(" + timeout + "ms)")
-            : ((err && err.message) ? err.message : String(err || "HTTP_FAILED"));
-          if(emitTerminalLog){
-            addLogLine("HTTP EXC " + httpPath + " :: " + reason, "ERR");
-          }else{
-            reportSilentException("cmd-http", err);
-          }
-          return {ok:false, status:0, reason};
-        }finally{
-          if(timer) clearTimeout(timer);
+        });
+      }catch(err){
+        const timedOut = !!(err && err.name === "AbortError");
+        const reason = timedOut
+          ? ("TIMEOUT(" + timeout + "ms)")
+          : ((err && err.message) ? err.message : String(err || "HTTP_FAILED"));
+        if(emitTerminalLog){
+          addLogLine("HTTP EXC " + httpPath + " :: " + reason, "ERR");
+        }else{
+          reportSilentException("cmd-http", err);
         }
-      };
+        return {ok:false, status:0, reason};
+      }
+    }
+    async function sendCommand(cmd, logIt){
+      if(simEnabled){
+        handleSimCommand(cmd);
+        if(logIt){
+          addLogLine(t("cmdSentLog", {cmd:(cmd.http || cmd.ser || "?")}), "CMD");
+        }
+        return {ok:true, reason:"SIM"};
+      }
 
+      const serLine = serialLineForCommand(cmd.ser);
+      const httpPath = cmd.http ? String(cmd.http).trim() : "";
+      const normalizedPath = httpPath || (serLine[0] === "/" ? serLine : "");
+      const startsWithAny = (paths)=>paths.some((path)=>normalizedPath.startsWith(path));
+      const isCoreConfigCmd = isCoreConfigCommand(normalizedPath);
+      if(lockoutLatched && !startsWithAny(LOCKOUT_BYPASS_PATHS) && !isCoreConfigCmd){
+        const name = relayMaskName(lockoutRelayMask);
+        showToast(t("lockoutCmdDenied", {name}), "error");
+        return {ok:false, reason:"LOCKOUT"};
+      }
+
+      const canSerialTx = !!(serialEnabled && serialConnected && serLine && (serialTxEnabled || isCoreConfigCmd));
+      const apiBase = getApiBaseForCommands();
+      const isResetCmd = normalizedPath.startsWith("/reset");
+      const isCriticalDualPathCmd = startsWithAny(CRITICAL_COMMAND_PATHS);
       let httpResult = null;
       let serialOk = false;
 
@@ -249,20 +202,20 @@
           serialOk = await serialWriteLine(serLine);
         }
         if(!serialOk && httpPath){
-          httpResult = await sendHttpCommand(!!logIt, CMD_HTTP_TIMEOUT_DEFAULT_MS);
+          httpResult = await sendCommandHttp(apiBase, httpPath, !!logIt, CMD_HTTP_TIMEOUT_DEFAULT_MS);
         }
       }else if(isCriticalDualPathCmd && canSerialTx){
         serialOk = await serialWriteLine(serLine);
         if(httpPath){
           if(serialOk){
-            sendHttpCommand(false, CMD_HTTP_TIMEOUT_CRITICAL_MS).then((assistResult)=>{
+            sendCommandHttp(apiBase, httpPath, false, CMD_HTTP_TIMEOUT_CRITICAL_MS).then((assistResult)=>{
               if(!assistResult.ok){
                 addLogLine("HTTP ASSIST FAIL " + httpPath + " :: " + assistResult.reason, "NET");
               }
             });
           }else{
             addLogLine("SER TX failed, HTTP fallback: " + httpPath, "SER");
-            httpResult = await sendHttpCommand(!!logIt, CMD_HTTP_TIMEOUT_CRITICAL_MS);
+            httpResult = await sendCommandHttp(apiBase, httpPath, !!logIt, CMD_HTTP_TIMEOUT_CRITICAL_MS);
           }
         }
       }else{
@@ -270,14 +223,14 @@
           const timeoutMs = isCriticalDualPathCmd
             ? CMD_HTTP_TIMEOUT_CRITICAL_MS
             : CMD_HTTP_TIMEOUT_DEFAULT_MS;
-          httpResult = await sendHttpCommand(!!logIt, timeoutMs);
+          httpResult = await sendCommandHttp(apiBase, httpPath, !!logIt, timeoutMs);
         }
 
         if(canSerialTx){
           serialOk = await serialWriteLine(serLine);
           if(!serialOk && httpPath && !isResetCmd && !isCriticalDualPathCmd){
             addLogLine("SER TX failed, HTTP fallback: " + httpPath, "SER");
-            httpResult = await sendHttpCommand(!!logIt, CMD_HTTP_TIMEOUT_DEFAULT_MS);
+            httpResult = await sendCommandHttp(apiBase, httpPath, !!logIt, CMD_HTTP_TIMEOUT_DEFAULT_MS);
           }
         }
       }
@@ -310,7 +263,7 @@
         if(!serialTxEnabled){
           return {ok:false, reason:"SERIAL_TX_DISABLED"};
         }
-        const waiter = createSerialAckWaiter((evt)=>{
+        const result = await requestSerialReply(path, (evt)=>{
           const message = String(evt.message || "").toUpperCase();
           if(message.indexOf("FLASH_LINK_COMMANDS_QUEUED") === 0 ||
              message.indexOf("FLASH_LINK_COMMAND_QUEUED") === 0){
@@ -330,12 +283,7 @@
             return new RegExp("\\b" + field + "=" + value + "(?:\\b|$)").test(message);
           }
           return false;
-        }, 1400);
-        const wrote = await serialWriteLine(path, {timeoutMs:700});
-        if(!wrote){
-          cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        }
-        const result = await waiter.promise;
+        }, 1400, {replyBeatsWriteError:true, write:{timeoutMs:700}});
         const message = String((result && result.message) || "").toUpperCase();
         const queued = !!(result && result.ok &&
           (message.indexOf("FLASH_LINK_COMMANDS_QUEUED") === 0 ||
@@ -360,34 +308,10 @@
         };
       }
 
-      const API_BASE = getApiBaseForCommands();
-      const controller = createAbortControllerSafe();
-      const timer = controller ? setTimeout(()=>{
-        try{ controller.abort(); }catch(_e){}
-      }, 2400) : null;
-      try{
-        const res = await fetch((API_BASE || "") + path, Object.assign(
-          {cache:"no-cache"},
-          controller ? {signal:controller.signal} : {}
-        ));
-        const body = await res.text().catch(()=>"");
-        const field = isSafety ? "SAFE" : "ARM_LOCK";
-        const confirmed = res.ok && new RegExp("\\b" + field + "=" + value + "(?:\\b|$)", "i").test(body);
-        return {
-          ok:res.ok,
-          confirmed,
-          reason:(body && body.trim()) || ("HTTP " + res.status)
-        };
-      }catch(err){
-        return {
-          ok:false,
-          reason:(err && err.name === "AbortError")
-            ? "HTTP_TIMEOUT"
-            : ((err && err.message) || "NETWORK_ERROR")
-        };
-      }finally{
-        if(timer) clearTimeout(timer);
-      }
+      const reply = await requestBoardCommandHttp(path, 2400);
+      const field = isSafety ? "SAFE" : "ARM_LOCK";
+      const confirmed = reply.ok && new RegExp("\\b" + field + "=" + value + "(?:\\b|$)", "i").test(reply.body);
+      return {ok:reply.ok, confirmed, reason:reply.reason};
     }
 
     function showTerminalHelp(){

@@ -1,4 +1,29 @@
 /* FLASH7 hardware status, calibration, and control features. */
+    let chipPerfUiLastUpdateMs = 0;
+    let chipTempUiDisplayText = "--°C";
+    let perfUiDisplayText = "--%";
+    let chipTempModalLastRenderMs = 0;
+    let perfModalLastRenderMs = 0;
+    const LOADCELL_STABILIZE_MIN_MS = 5000;
+    const LOADCELL_STABILIZE_WINDOW_MS = 5000;
+    const LOADCELL_STABILIZE_MIN_SAMPLES = 8;
+    let loadcellStabilitySamples = [];
+    let loadcellStabilityStartedMs = 0;
+    let loadcellStabilizedAtMs = 0;
+    const LOADCELL_SCALE_FALLBACK = 6510.0;
+
+    let pendingLoadcellWeight = null;
+    let pendingLoadcellZero = false;
+    const REBOOT_WAIT_AUTO_HIDE_MS = 5000;
+    const REBOOT_RECOVERY_POLL_MS = 650;
+    const REBOOT_RECOVERY_FIRST_PING_MS = 900;
+    const REBOOT_RECOVERY_PING_TIMEOUT_MS = 800;
+    const REBOOT_RECOVERY_HARD_RELOAD_MS = 10000;
+    let loadcellStabilityFailed = false;
+    const LOADCELL_SERIAL_REPLY_TIMEOUT_MS = 3000;
+    const GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS = 3200;
+    const LOADCELL_CALIBRATION_SUPPORTED = true;
+
     let hardwareControlTargetStage = 1;
     function hardwareControlUsesStageSelector(){
       const groundRole = typeof isFlashLinkGroundUi === "function"
@@ -38,11 +63,8 @@
       document.querySelectorAll("[data-hardware-target-selector]").forEach((selector)=>{
         selector.hidden = !visible;
         selector.setAttribute("aria-hidden", visible ? "false" : "true");
-        selector.querySelectorAll("[data-hardware-target-stage]").forEach((button)=>{
-          const active = Number(button.getAttribute("data-hardware-target-stage")) === stage;
-          button.classList.toggle("is-active", active);
-          button.setAttribute("aria-selected", active ? "true" : "false");
-        });
+        markActiveButtons(selector.querySelectorAll("[data-hardware-target-stage]"), (button)=>
+          Number(button.getAttribute("data-hardware-target-stage")) === stage);
       });
     }
     function setHardwareControlTargetStage(stage){
@@ -736,43 +758,16 @@
         if(!serialTxEnabled){
           return {ok:false, reason:"SERIAL_TX_DISABLED"};
         }
-        const waiter = createSerialAckWaiter((evt)=>{
-          if(evt.kind === "err") return true;
-          if(evt.kind !== "ack") return false;
-          const message = String(evt.message || "").toUpperCase();
-          // Direct avionics replies with GYRO_ZERO; a ground node only replies
-          // GYRO_ZERO_REMOTE after the vehicle has really executed the command.
-          return message.indexOf("GYRO_ZERO") === 0;
-        }, GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS);
-        try{
-          const wrote = await serialWriteLine(path);
-          if(!wrote){
-            cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-            return { ok:false, reason:"SERIAL_WRITE_FAIL" };
-          }
-          const reply = await waiter.promise;
-          if(reply.ok) return { ok:true, reason:reply.message || "SERIAL_ACK" };
-          return { ok:false, reason:reply.message || reply.kind || "SERIAL_FAIL" };
-        }catch(e){
-          cancelSerialAckWaiter(waiter, "SERIAL_ERROR");
-          return { ok:false, reason:(e && e.message) ? e.message : "SERIAL_ERROR" };
-        }
+        // Direct avionics replies with GYRO_ZERO; a ground node only replies
+        // GYRO_ZERO_REMOTE after the vehicle has really executed the command.
+        return await sendSerialCommandWithReply(
+          path,
+          matchSerialAck((message)=>message.toUpperCase().indexOf("GYRO_ZERO") === 0),
+          GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS
+        );
       }
 
-      const API_BASE = getApiBaseForCommands();
-      const url = (API_BASE ? API_BASE : "") + path;
-      const opt = { cache:"no-cache" };
-      try{
-        const res = await fetch(url, opt);
-        if(!res.ok){
-          let bodyText = "";
-          try{ bodyText = (await res.text()) || ""; }catch(_err){}
-          return { ok:false, reason:bodyText.trim() || ("HTTP " + res.status) };
-        }
-      }catch(e){
-        return { ok:false, reason:(e && e.message) ? e.message : "NETWORK_ERROR" };
-      }
-      return { ok:true, reason:"HTTP" };
+      return await sendBoardActionHttp(path);
     }
     async function sendCalibrationCommand(path, ackPrefix){
       if(serialEnabled){
@@ -783,19 +778,13 @@
           return {ok:false, reason:"SERIAL_TX_DISABLED"};
         }
         const queuedCode = String(ackPrefix || "").toUpperCase() === "BARO_REFERENCE" ? 20 : null;
-        const waiter = createSerialAckWaiter((evt)=>{
-          if(evt.kind === "err") return true;
-          if(evt.kind !== "ack") return false;
-          const message = String(evt.message || "").toUpperCase();
+        return await sendSerialCommandWithReply(path, matchSerialAck((text)=>{
+          const message = text.toUpperCase();
           if(message.indexOf(String(ackPrefix || "").toUpperCase()) === 0) return true;
           return queuedCode != null &&
             message.indexOf("FLASH_LINK_COMMAND_QUEUED") === 0 &&
             new RegExp("\\bCODE=" + queuedCode + "(?:\\b|$)").test(message);
-        }, GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS);
-        const wrote = await serialWriteLine(path);
-        if(!wrote){ cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL"); return {ok:false, reason:"SERIAL_WRITE_FAIL"}; }
-        const reply = await waiter.promise;
-        return {ok:!!reply.ok, reason:reply.message || reply.kind || "SERIAL_FAIL"};
+        }), GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS);
       }
       try{
         const base = getApiBaseForCommands();
@@ -855,39 +844,14 @@
       if(serialMode){
         if(!serialConnected) return { ok:false, reason:"SERIAL_DISCONNECTED" };
         if(!serialTxEnabled) return { ok:false, reason:"SERIAL_TX_DISABLED" };
-        const waiter = createSerialAckWaiter((evt)=>{
-          if(evt.kind === "err") return true;
-          return evt.kind === "ack" && String(evt.message || "").indexOf(ackPrefix) === 0;
-        }, LOADCELL_SERIAL_REPLY_TIMEOUT_MS);
-        try{
-          const wrote = await serialWriteLine(path);
-          if(!wrote){
-            cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-            return { ok:false, reason:"SERIAL_WRITE_FAIL" };
-          }
-          const reply = await waiter.promise;
-          if(reply.ok) return { ok:true, reason:reply.message || "SERIAL_ACK" };
-          return { ok:false, reason:reply.message || reply.kind || "SERIAL_FAIL" };
-        }catch(e){
-          cancelSerialAckWaiter(waiter, "SERIAL_ERROR");
-          return { ok:false, reason:(e && e.message) ? e.message : "SERIAL_ERROR" };
-        }
+        return await sendSerialCommandWithReply(
+          path,
+          matchSerialAck((message)=>message.indexOf(ackPrefix) === 0),
+          LOADCELL_SERIAL_REPLY_TIMEOUT_MS
+        );
       }
 
-      const API_BASE = getApiBaseForCommands();
-      const url = (API_BASE ? API_BASE : "") + path;
-      const opt = { cache:"no-cache" };
-      try{
-        const res = await fetch(url, opt);
-        if(!res.ok){
-          let bodyText = "";
-          try{ bodyText = (await res.text()) || ""; }catch(_err){}
-          return { ok:false, reason:bodyText.trim() || ("HTTP " + res.status) };
-        }
-      }catch(e){
-        return { ok:false, reason:(e && e.message) ? e.message : "NETWORK_ERROR" };
-      }
-      return { ok:true, reason:"HTTP" };
+      return await sendBoardActionHttp(path);
     }
     async function saveLoadcellCalibration(weight){
       lastLoadcellCalWeight = weight;
@@ -1097,11 +1061,8 @@
     let pyroControlSelectedChannel = 1;
     function syncPyroControlChannelUi(channel){
       pyroControlSelectedChannel = normalizePyroChannel(channel, pyroControlSelectedChannel || 1);
-      document.querySelectorAll("[data-pyro-modal-channel]").forEach((button)=>{
-        const active = normalizePyroChannel(button.getAttribute("data-pyro-modal-channel"), 1) === pyroControlSelectedChannel;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-pressed", active ? "true" : "false");
-      });
+      markActiveButtons(document.querySelectorAll("[data-pyro-modal-channel]"), (button)=>
+        normalizePyroChannel(button.getAttribute("data-pyro-modal-channel"), 1) === pyroControlSelectedChannel, "aria-pressed");
       const channelName = document.getElementById("pyroControlChannelName");
       if(channelName) channelName.textContent = "CH" + pyroControlSelectedChannel;
       if(el.pyroControlRunBtn){
@@ -1183,16 +1144,12 @@
       }
       if(launcherOverlayEl){
         setOverlayVisible(launcherOverlayEl, false);
-        launcherOverlayEl.classList.remove("auto-active");
       }
-      launcherAutoActive = false;
-      launcherPitchEst = null;
-      launcherPitchEstMs = 0;
       hideLauncherAutoConfirm();
-      stopLauncherHold("up");
-      stopLauncherHold("down");
+      stopLauncherAuto();
       updateNavActionState();
     }
+    const LAUNCHER_AUTO_STOP_DEG = 115;
     function launcherStep(dir){
       sendCommand({http:"/launcher?dir="+dir, ser:"LAUNCHER "+dir.toUpperCase()}, false);
     }
@@ -1235,6 +1192,33 @@
       }
     }
 
+    function stopLauncherAuto(){
+      launcherAutoActive = false;
+      launcherPitchEst = null;
+      launcherPitchEstMs = 0;
+      stopLauncherHold("up");
+      stopLauncherHold("down");
+      if(launcherOverlayEl) launcherOverlayEl.classList.remove("auto-active");
+    }
+    // Runs for every received sample. The stop must never wait for the screen to be drawn.
+    function updateLauncherAutoTilt(){
+      if(!launcherAutoActive) return;
+      const pitchDeg = getGyroDisplayPitchDeg();
+      const nowMs = Date.now();
+      if(launcherPitchEst == null){
+        launcherPitchEst = -pitchDeg;
+      }else{
+        // Use the whole time since the last sample: Wi-Fi polling delivers only about two per second,
+        // and counting less than that would stop the launcher too late.
+        const dt = Math.max(0, (nowMs - launcherPitchEstMs) / 1000);
+        launcherPitchEst += liveGyroLastRateY * dt;
+      }
+      launcherPitchEstMs = nowMs;
+      if(Math.abs(launcherPitchEst) < LAUNCHER_AUTO_STOP_DEG) return;
+      stopLauncherAuto();
+      showToast(t("launcherAutoStopToast"), "info");
+    }
+
     function startLauncherAuto(){
       if(launcherAutoActive) return;
       launcherAutoActive = true;
@@ -1273,18 +1257,13 @@
     async function pingBoardQuick(timeoutMs){
       const API_BASE = getApiBaseForCommands();
       const url = (API_BASE ? API_BASE : "") + "/ping?_ts=" + Date.now();
-      const ctrl = createAbortControllerSafe();
-      const timer = ctrl ? setTimeout(()=>{
-        try{ ctrl.abort(); }catch(_e){}
-      }, Math.max(250, Number(timeoutMs) || REBOOT_RECOVERY_PING_TIMEOUT_MS)) : null;
       try{
-        const opt = Object.assign({ cache:"no-cache" }, ctrl ? { signal: ctrl.signal } : {});
-        const res = await fetch(url, opt);
-        return !!(res && res.ok);
+        return await withRequestTimeout(Math.max(250, Number(timeoutMs) || REBOOT_RECOVERY_PING_TIMEOUT_MS), async (limit)=>{
+          const res = await fetch(url, Object.assign({cache:"no-cache"}, limit));
+          return !!(res && res.ok);
+        });
       }catch(_e){
         return false;
-      }finally{
-        if(timer) clearTimeout(timer);
       }
     }
     async function runRebootRecoveryLoop(){
@@ -1315,12 +1294,7 @@
           if(alive){
             const socketState = wsSocket ? wsSocket.readyState : WebSocket.CLOSED;
             if(socketState !== WebSocket.OPEN && socketState !== WebSocket.CONNECTING){
-              wsRetryMs = 300;
-              if(wsRetryTimer){
-                clearTimeout(wsRetryTimer);
-                wsRetryTimer = null;
-              }
-              openWebSocket();
+              reconnectWsNow();
             }
             updateData().catch(()=>{});
           }
@@ -1391,8 +1365,7 @@
       // In A.I LINK ground mode only the selected avionics node reboots.
       // Keep the ground WebSocket alive so the UI can observe link recovery.
       if(!rebootWaitForRemoteLink){
-        wsConnected = false;
-        closeWsSocketSafe(4003, "avionics reboot");
+        closeWsLink(4003, "avionics reboot");
         if(!wsRetryTimer) scheduleWsReconnect("avionics reboot");
         
       }

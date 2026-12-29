@@ -35,7 +35,7 @@ console.log('FLASH7 terrain: PASS (session GPS origin only, bounded tiles, metri
   window:{L:{latLngBounds:b=>b}},statusMapState:{lat:34.96601,lon:127.83238,hasLiveFix:true,tileLayer:{options:{}},
   map:{getZoom:()=>12,setView:p=>calls.push(['view',...p]),setMaxBounds:b=>calls.push(['bounds',b&&b[0][1]])}}});
  vm.runInContext(part(core,'const STATUS_MAP_DEFAULT','const STATUS_MAP_TILE_SOURCES').replace(/SIM_LAUNCH_SITE = SIM_LAUNCH_SITES\.\w+/,'SIM_LAUNCH_SITE = SIM_LAUNCH_SITES.irec')
-  +part(views,'function getStatusMapRegion(','function clearStatusMapTileProbeTimer')+part(views,'function statusMapSetMarker(','async function copyTextSafe'),m);
+  +views.match(/^ *const STATUS_MAP_KR_BOUNDS = .*$/m)[0]+'\n'+part(views,'const STATUS_MAP_REGIONS','const FLIGHT_PHASE_GRAVITY')+part(views,'function getStatusMapRegion(','function clearStatusMapTileProbeTimer')+part(views,'function statusMapSetMarker(','async function copyTextSafe'),m);
  m.simulated=true;vm.runInContext('resetStatusMapToHome()',m);
  assert.deepEqual([m.statusMapState.lat,m.statusMapState.lon,m.statusMapState.hasLiveFix],[31.04981,-103.54731,false]);
  assert.deepEqual(calls.map(call=>call[0]),['bounds','view','bounds'],'bounds are released before moving to another region');

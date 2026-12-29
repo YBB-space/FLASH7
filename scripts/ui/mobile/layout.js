@@ -1,4 +1,10 @@
 /* FLASH7 presentation: mobile/layout.js. Classic-script globals preserve the shared runtime contract. */
+    const mobileControlsPanelPortalState = {
+      homeParent: null,
+      homeNextSibling: null,
+      mounted: false
+    };
+
     let mobileControlsActive = false;
     let tabletControlsOpen = false;
     let intelligentMobileSessionActive = false;
@@ -124,29 +130,11 @@
     }
 
     function moveMobileControlsPanelToBody(){
-      if(!el.mobileControlsPanel || mobileControlsPanelPortalState.mountedToBody) return;
-      const parent = el.mobileControlsPanel.parentNode;
-      if(!parent) return;
-      mobileControlsPanelPortalState.homeParent = parent;
-      mobileControlsPanelPortalState.homeNextSibling = el.mobileControlsPanel.nextSibling;
-      document.body.appendChild(el.mobileControlsPanel);
-      mobileControlsPanelPortalState.mountedToBody = true;
+      moveToPortal(mobileControlsPanelPortalState, el.mobileControlsPanel, document.body);
     }
 
     function restoreMobileControlsPanelFromBody(){
-      if(!el.mobileControlsPanel || !mobileControlsPanelPortalState.mountedToBody) return;
-      const parent = mobileControlsPanelPortalState.homeParent;
-      const nextSibling = mobileControlsPanelPortalState.homeNextSibling;
-      if(parent){
-        if(nextSibling && nextSibling.parentNode === parent){
-          parent.insertBefore(el.mobileControlsPanel, nextSibling);
-        }else{
-          parent.appendChild(el.mobileControlsPanel);
-        }
-      }
-      mobileControlsPanelPortalState.homeParent = null;
-      mobileControlsPanelPortalState.homeNextSibling = null;
-      mobileControlsPanelPortalState.mountedToBody = false;
+      restoreFromPortal(mobileControlsPanelPortalState, el.mobileControlsPanel);
     }
 
     function isMobileLauncherPanelVisible(){

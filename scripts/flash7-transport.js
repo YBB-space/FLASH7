@@ -1,4 +1,40 @@
 /* FLASH7 runtime module: flash7-transport.js. Loaded in manifest order by flash7-loader.js. */
+    const SERIAL_BAUD_RATE = 921600;
+
+    let disconnectedLogged = false;
+    let serialPort = null;
+    let serialPreferredPort = null;
+    let serialReader = null;
+    let serialReadAbort = null;
+    let serialPortEventsBound = false;
+    let serialLineBuf = "";
+    let lastSerialActivityAt = 0;
+    let pendingSerialTelemetrySample = null;
+    let serialTelemetryFrameHandle = 0;
+    let serialRxDisabledWarned = false;
+    let serialGroundRequired = false;
+    const SERIAL_PARSE_ERROR_LOG_LIMIT = 3;
+    const SERIAL_LINK_STALE_MS = 6500;
+    let serialCurrentBaud = SERIAL_BAUD_RATE;
+    let serialParseErrorCount = 0;
+    let serialAckWaiters = [];
+    let serialStaleRecoveryBusy = false;
+    let serialAutoReconnectTimer = null;
+    let serialAutoReconnectAttempts = 0;
+    let failStreak = 0;                // 연속 실패 횟수
+    let unstableToastShown = false;
+    const FAIL_STREAK_LIMIT   = 20;    // 연속 실패가 이 이상이고, grace도 지났으면 DISCONNECTED
+    // ✅ 엔드포인트 “기억” (매번 3개 다 두드리지 않게)
+    let preferredEndpoint = "/stream";
+    const ENDPOINTS = ["/stream", "/data"];
+    let wsRetryMs = 300;
+    let wsConnectStartedMs = 0;
+    let wsLastOpenAttemptMs = 0;
+    const WS_RETRY_MAX_MS = 1600;
+    const WS_CONNECT_TIMEOUT_MS = 2800;
+    let wsBootOpenBeaconSent = false;
+    let wsBootErrorBeaconSent = false;
+
     // Protocol decoding is implemented in scripts/flash7-protocol.js.
 
     let wsBaseCandidateIndex = 0;
@@ -135,6 +171,40 @@
       if(reason){
         addWsLog(t("wsReconnect", {reason}));
       }
+    }
+
+    function clearWsRetryTimer(){
+      if(!wsRetryTimer) return;
+      clearTimeout(wsRetryTimer);
+      wsRetryTimer = null;
+    }
+    function reconnectWsNow(){
+      wsRetryMs = 300;
+      clearWsRetryTimer();
+      openWebSocket();
+    }
+    function closeWsLink(closeCode, closeReason){
+      closeWsSocketSafe(closeCode, closeReason);
+      wsConnected = false;
+      wsConnectStartedMs = 0;
+    }
+    function setBoardLinkDown(){
+      connOk = false;
+      updateConnectionUI(false);
+    }
+    // Returns true when this data ended a disconnected period.
+    function markBoardLinkUp(nowMs){
+      lastOkMs = nowMs;
+      failStreak = 0;
+      if(connOk) return false;
+      connOk = true;
+      unstableToastShown = false;
+      disconnectedLogged = false;
+      return true;
+    }
+    function noteBoardRequestFailed(reason){
+      failStreak++;
+      markDisconnectedIfNeeded(reason);
     }
 
     function closeWsSocketSafe(closeCode, closeReason){
@@ -321,8 +391,7 @@
         serialConnectedRole = "";
         flushSerialAckWaiters("SERIAL_STALE");
         updateSerialPill();
-        connOk = false;
-        updateConnectionUI(false);
+        setBoardLinkDown();
         return closeSerialHandles({closePort:true}).then(()=>{
           serialPort = null;
           scheduleSerialAutoReconnect("stale link");
@@ -336,9 +405,7 @@
     // 통신: Wi-Fi 폴링
     // =====================
     async function fetchJsonTimeout(url, timeoutMs){
-      const ctrl = createAbortControllerSafe();
-      const t = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(e){} }, timeoutMs) : null;
-      try{
+      return await withRequestTimeout(timeoutMs, async (limit)=>{
         const sep = String(url || "").indexOf("?") >= 0 ? "&" : "?";
         const requestUrl = String(url || "") + sep + "_ts=" + Date.now();
         if(shouldUseNativeBoardHttp(requestUrl)){
@@ -348,11 +415,44 @@
           }
           return data;
         }
-        const resp = await fetch(requestUrl, ctrl ? { signal: ctrl.signal } : {});
+        const resp = await fetch(requestUrl, limit);
         if(!resp.ok) throw new Error("HTTP " + resp.status);
         return await resp.json();
-      }finally{
-        if(t) clearTimeout(t);
+      });
+    }
+
+    // Board command that answers with text. Never throws; body is empty when nothing arrived.
+    async function requestBoardCommandHttp(path, timeoutMs){
+      const url = (getApiBaseForCommands() || "") + path;
+      try{
+        return await withRequestTimeout(timeoutMs, async (limit)=>{
+          const res = await fetch(url, Object.assign({cache:"no-cache"}, limit));
+          const body = await res.text().catch(()=>"");
+          return {ok:res.ok, body, reason:(body && body.trim()) || ("HTTP " + res.status)};
+        });
+      }catch(err){
+        return {
+          ok:false,
+          body:"",
+          reason:(err && err.name === "AbortError")
+            ? "HTTP_TIMEOUT"
+            : ((err && err.message) || "NETWORK_ERROR")
+        };
+      }
+    }
+
+    // Actuator and calibration commands: no time limit, and an accepted request reports "HTTP"
+    // without waiting for its body. A network failure also returns the caught error.
+    async function sendBoardActionHttp(path){
+      const url = (getApiBaseForCommands() || "") + path;
+      try{
+        const res = await fetch(url, {cache:"no-cache"});
+        if(res.ok) return {ok:true, reason:"HTTP"};
+        let bodyText = "";
+        try{ bodyText = (await res.text()) || ""; }catch(_err){}
+        return {ok:false, reason:bodyText.trim() || ("HTTP " + res.status)};
+      }catch(error){
+        return {ok:false, reason:(error && error.message) ? error.message : "NETWORK_ERROR", error};
       }
     }
 
@@ -399,8 +499,7 @@
 
       if(sinceOk > DISCONNECT_GRACE_MS && failStreak >= FAIL_STREAK_LIMIT){
         if(connOk){
-          connOk = false;
-          updateConnectionUI(false);
+          setBoardLinkDown();
         }
         if(typeof window !== "undefined" && window.Flash7 && window.Flash7.telemetryStore){
           window.Flash7.telemetryStore.patch({
@@ -453,8 +552,7 @@
           serialConnectedRole = "";
           flushSerialAckWaiters("SERIAL_DISCONNECTED");
           updateSerialPill();
-          connOk = false;
-          updateConnectionUI(false);
+          setBoardLinkDown();
         }
         if(serialEnabled){
           showDisconnectOverlay();
@@ -573,6 +671,40 @@
       return waiter;
     }
 
+    // Any board error ends the wait; an acknowledgement does only when `accepts` recognizes its text.
+    function matchSerialAck(accepts){
+      return (evt)=>evt.kind === "err" || (evt.kind === "ack" && !!accepts(String(evt.message || "")));
+    }
+
+    // Send one line and wait for its reply. Every command brings its own match rule and time limit.
+    // A write can time out after the board has already answered: replyBeatsWriteError lets that answer count.
+    async function requestSerialReply(line, match, timeoutMs, opts){
+      const options = opts || {};
+      const waiter = createSerialAckWaiter(match, timeoutMs);
+      try{
+        const wrote = await serialWriteLine(line, options.write);
+        if(!wrote){
+          cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
+          if(!options.replyBeatsWriteError) return {ok:false, kind:"cancel", message:"SERIAL_WRITE_FAIL"};
+        }
+      }catch(e){
+        cancelSerialAckWaiter(waiter, "SERIAL_ERROR");
+        throw e;
+      }
+      return await waiter.promise;
+    }
+
+    // The same exchange reduced to {ok, reason} for operator commands. Never throws.
+    async function sendSerialCommandWithReply(line, match, timeoutMs){
+      try{
+        const reply = await requestSerialReply(line, match, timeoutMs);
+        if(reply.ok) return {ok:true, reason:reply.message || "SERIAL_ACK"};
+        return {ok:false, reason:reply.message || reply.kind || "SERIAL_FAIL"};
+      }catch(e){
+        return {ok:false, reason:(e && e.message) ? e.message : "SERIAL_ERROR"};
+      }
+    }
+
     function dispatchSerialAck(kind, message, rawLine){
       if(!serialAckWaiters.length) return;
       const waiters = serialAckWaiters.slice();
@@ -669,7 +801,7 @@
       const timeoutMs = Math.max(250, Number(options.timeoutMs) || 1000);
       const writeTimeoutMs = Math.max(250, Number(options.writeTimeoutMs) || 1200);
       const safeMatch = (typeof matchFn === "function") ? matchFn : (()=>true);
-      const waiter = createSerialAckWaiter((evt)=>{
+      return await requestSerialReply(command, (evt)=>{
         if(evt.kind === "err") return true;
         if(evt.kind !== "ack") return false;
         try{
@@ -678,15 +810,10 @@
           reportSilentException("serial-command-ack-match", e);
           return false;
         }
-      }, timeoutMs);
-      const wrote = await serialWriteLine(command, {
-        timeoutMs:writeTimeoutMs,
-        firmwareUpdate:options.firmwareUpdate === true
+      }, timeoutMs, {
+        replyBeatsWriteError:true,
+        write:{timeoutMs:writeTimeoutMs, firmwareUpdate:options.firmwareUpdate === true}
       });
-      if(!wrote){
-        cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-      }
-      return await waiter.promise;
     }
 
     async function requestSerialSettingsAck(timeoutMs){
@@ -775,17 +902,9 @@
 
     function markSerialControlLinkReady(hasTelemetrySample){
       const now = Date.now();
-      lastOkMs = now;
       lastSerialActivityAt = now;
-      failStreak = 0;
-      unstableToastShown = false;
-      disconnectedLogged = false;
-      if(!connOk){
-        connOk = true;
-        updateConnectionUI(true);
-      }else{
-        updateConnectionUI(true);
-      }
+      markBoardLinkUp(now);
+      updateConnectionUI(true);
       if(!hasTelemetrySample){
         syncMobileBoardHeader();
         syncMobileSequenceStatus();
@@ -1300,8 +1419,7 @@
             serialConnectedRole = "";
             updateSerialPill();
             if(serialEnabled){
-              connOk = false;
-              updateConnectionUI(false);
+              setBoardLinkDown();
             }
             addLogLine(t("webserialDisconnected"), "SER");
             if(serialEnabled){

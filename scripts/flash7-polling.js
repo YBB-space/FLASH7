@@ -1,4 +1,12 @@
 /* FLASH7 Wi-Fi fallback polling and periodic data acquisition. */
+    const WS_FRESH_MS = 1800;
+
+    // HTTP polling is only a fallback; WebSocket carries the high-rate stream.
+    const POLL_INTERVAL      = 500;
+    const SIM_SAMPLE_INTERVAL_MS = 1000 / SIM_SAMPLE_HZ;
+    let wifiInfo = null;
+    let wifiInfoLastMs = 0;
+
     async function updateData(){
       if(isReplayDataSourceActive) return;
       if(simEnabled){
@@ -28,8 +36,7 @@
         try{
           data = await fetchJsonWithFallback(UPDATE_DATA_SOFT_TIMEOUT_MS);
         }catch(err){
-          failStreak++;
-          markDisconnectedIfNeeded(t("noResponse"));
+          noteBoardRequestFailed(t("noResponse"));
           if((err && err.name) === "AbortError" && !wsConnected && !wsRetryTimer){
             scheduleWsReconnect("poll timeout");
           }

@@ -38,7 +38,7 @@ const document={activeElement:trigger,getElementById:id=>nodes.get(id)};
 let open=false;
 const context=vm.createContext({document,el:{controlCenterPanel:panel},controlCenterIsOpen:()=>open,
   isDesktopLayout:()=>true,setSideModalIcon(){},hideStatusDetail(){},setControlCenterOpen:value=>{open=value;}});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/control-center.js'),'utf8')+
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/dom-helpers.js'),'utf8')+fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/control-center.js'),'utf8')+
   '\nglobalThis.api={mountControlCenterSurface,releaseControlCenterSurface,dismissControlCenterSurface,dismissAllControlCenterSurfaces,closeControlCenterSurface,hasControlCenterSurface,controlCenterSurfaceStack};',context);
 const api=context.api;
 function surface(id,closeId){

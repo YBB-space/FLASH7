@@ -1,4 +1,10 @@
 /* FLASH7 presentation: desktop/layout.js. Classic-script globals preserve the shared runtime contract. */
+    const desktopGyroPreviewPortalState = {
+      homeParent: null,
+      homeNextSibling: null,
+      mounted: false
+    };
+
     const desktopSystemClockFormatter = new Intl.DateTimeFormat("ko-KR", {
       timeZone:"Asia/Seoul", month:"numeric", day:"numeric", weekday:"short",
       hour:"numeric", minute:"2-digit", second:"2-digit", hour12:true
@@ -31,7 +37,7 @@
         });
       }else if(!active){
         desktopMapFlightHudPortal.splice(0).reverse().forEach(({node, parent, next})=>{
-          parent.insertBefore(node, next && next.parentNode === parent ? next : null);
+          returnNodeHome(node, parent, next);
         });
       }
       if(mount) mount.hidden = !active;
@@ -39,20 +45,9 @@
 
     let dashboardDrawerHideTimer = 0;
     function restoreGyroViewportFromDesktopPreview(){
-      if(!el.gyro3dViewport || !desktopGyroPreviewPortalState.mounted) return;
-      const parent = desktopGyroPreviewPortalState.homeParent;
-      const nextSibling = desktopGyroPreviewPortalState.homeNextSibling;
-      if(parent){
-        if(nextSibling && nextSibling.parentNode === parent){
-          parent.insertBefore(el.gyro3dViewport, nextSibling);
-        }else{
-          parent.appendChild(el.gyro3dViewport);
-        }
+      if(restoreFromPortal(desktopGyroPreviewPortalState, el.gyro3dViewport)){
+        el.gyro3dViewport.classList.remove("is-desktop-preview-mounted");
       }
-      el.gyro3dViewport.classList.remove("is-desktop-preview-mounted");
-      desktopGyroPreviewPortalState.homeParent = null;
-      desktopGyroPreviewPortalState.homeNextSibling = null;
-      desktopGyroPreviewPortalState.mounted = false;
     }
 
     function syncDesktopGyroPreviewMount(){
@@ -104,11 +99,7 @@
       const next = !!open && !isMobileLayout();
       if(el.controlsOverlay && !el.controlsOverlay.classList.contains("hidden") && controlsCardParent){
         el.controlsOverlay.classList.add("hidden");
-        if(controlsCardNext && controlsCardNext.parentNode === controlsCardParent){
-          controlsCardParent.insertBefore(el.controlsCard, controlsCardNext);
-        }else if(el.controlsCard){
-          controlsCardParent.appendChild(el.controlsCard);
-        }
+        if(el.controlsCard) returnNodeHome(el.controlsCard, controlsCardParent, controlsCardNext);
         if(el.controlsOverlayClose) el.controlsOverlay.appendChild(el.controlsOverlayClose);
       }
       if(next && el.desktopControlDrawerMount && el.controlsCard &&

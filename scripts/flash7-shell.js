@@ -1,4 +1,40 @@
 /* FLASH7 runtime module: flash7-shell.js. Loaded in manifest order by flash7-loader.js. */
+    let cameraStageSeparationFallbackAt = 0;
+    let cameraStageSeparationAutoRaf = 0;
+    let cameraStageSeparationManualRaf = 0;
+    let cameraStageSeparationCountdownUntil = 0;
+    let cameraStageSeparationTriggerAt = 0;
+    let cameraStageSeparationCountdownTimer = 0;
+    let cameraEventStateText = "";
+    let cameraEventStateUntil = 0;
+    let cameraLastEventStateKey = "";
+    const PARACHUTE_STATUS_HOLD_MS = 18000;
+    const BOARD_CONTROL_CONFIRM_TIMEOUT_MS = 5000;
+    let parachuteDeployAtMs = 0;
+    let lastRelayMaskForParachute = 0;
+    // ✅ LOCKOUT modal
+    let lockoutModalShown = false;
+    let wifiConnectWaitTimer = null;
+    let wifiConnectWaitUntilMs = 0;
+    let wifiConnectLastProbeError = "";
+    let autoWifiConnectBusy = false;
+    let autoWifiConnectTimer = null;
+    let serialConnectRequireGround = false;
+    let lastAutoSerialScanMs = 0;
+    let welcomeConnectCompleted = false;
+    let welcomeConnectionVerifiedAtMs = 0;
+    let groundStationConnectionEstablished = false;
+    let groundStationWaitStartedAt = 0;
+    let groundStationWaitTimer = null;
+    const WIFI_CONNECT_WAIT_TIMEOUT_MS = 20000;
+    const GROUND_STATION_WAIT_MIN_MS = 2000;
+    const STAGE_TELEMETRY_HISTORY_MAX = 1100;
+    const PRESSURE_LEGACY_VOLT_FULL_SCALE = 3.3;
+    let webcamRequestGeneration = 0;
+    let selectedWebcamDeviceId = "";
+    const CAMERA_SIM_SOURCE_ID = "__flash7_sim__";
+    let lastWsAlertActive = false;
+
     // =====================
     // ✅ SPLASH / PRELOAD
     // =====================
@@ -1339,6 +1375,7 @@
       if(applied){
         state.gyroAppliedRevision = state.attitudeRevision;
         scheduleLiveGyroRender(Number(data.gy) || 0);
+        updateLauncherAutoTilt();
       }
       return applied;
     }
@@ -2648,13 +2685,8 @@
     }
     function setConnectionGuideTab(tab){
       connectionGuideTab = tab === "serial" ? "serial" : "wifi";
-      if(el.connectionGuideTabs){
-        el.connectionGuideTabs.forEach((button)=>{
-          const active = button.getAttribute("data-connection-guide-tab") === connectionGuideTab;
-          button.classList.toggle("is-active", active);
-          button.setAttribute("aria-selected", active ? "true" : "false");
-        });
-      }
+      markActiveButtons(el.connectionGuideTabs, (button)=>
+        button.getAttribute("data-connection-guide-tab") === connectionGuideTab);
       if(el.connectionGuidePanels){
         el.connectionGuidePanels.forEach((panel)=>{
           const active = panel.getAttribute("data-connection-guide-panel") === connectionGuideTab;
@@ -3157,20 +3189,17 @@
       let lastErr = null;
       for(const base of bases){
         const url = (base ? base : "") + "/ping?_ts=" + Date.now();
-        const ctrl = createAbortControllerSafe();
-        const timer = ctrl ? setTimeout(()=>{
-          try{ ctrl.abort(); }catch(_e){}
-        }, timeoutMs || 1800) : null;
         try{
-          let ok = false;
-          if(shouldUseNativeBoardHttp(url)){
-            await nativeBoardHttpGet(url, timeoutMs || 1800, "text");
-            ok = true;
-          }else{
-            const res = await fetch(url, ctrl ? {signal:ctrl.signal} : {});
-            ok = !!(res && res.ok);
-            if(!ok) lastErr = new Error("HTTP " + (res ? res.status : 0));
-          }
+          const ok = await withRequestTimeout(timeoutMs || 1800, async (limit)=>{
+            if(shouldUseNativeBoardHttp(url)){
+              await nativeBoardHttpGet(url, timeoutMs || 1800, "text");
+              return true;
+            }
+            const res = await fetch(url, limit);
+            if(res && res.ok) return true;
+            lastErr = new Error("HTTP " + (res ? res.status : 0));
+            return false;
+          });
           if(ok){
             if(base){
               setApiBaseOverride(base, isLocalPreviewHost());
@@ -3182,8 +3211,6 @@
           }
         }catch(e){
           lastErr = e;
-        }finally{
-          if(timer) clearTimeout(timer);
         }
       }
       if(typeof window !== "undefined"){
@@ -3206,21 +3233,17 @@
       const bases = getApiBaseCandidates();
       const attempts = bases.map(async (base)=>{
         const url = (base ? base : "") + "/ping?_ts=" + Date.now();
-        const ctrl = createAbortControllerSafe();
-        const timer = ctrl ? setTimeout(()=>{
-          try{ ctrl.abort(); }catch(_e){}
-        }, timeoutMs) : null;
         try{
-          if(shouldUseNativeBoardHttp(url)){
-            await nativeBoardHttpGet(url, timeoutMs, "text");
-            return {ok:true, base, url};
-          }
-          const res = await fetch(url, ctrl ? {signal:ctrl.signal, cache:"no-store"} : {cache:"no-store"});
-          return {ok:!!(res && res.ok), base, url};
+          return await withRequestTimeout(timeoutMs, async (limit)=>{
+            if(shouldUseNativeBoardHttp(url)){
+              await nativeBoardHttpGet(url, timeoutMs, "text");
+              return {ok:true, base, url};
+            }
+            const res = await fetch(url, Object.assign({cache:"no-store"}, limit));
+            return {ok:!!(res && res.ok), base, url};
+          });
         }catch(error){
           return {ok:false, base, url, error};
-        }finally{
-          if(timer) clearTimeout(timer);
         }
       });
       const results = await Promise.all(attempts);
@@ -3439,17 +3462,10 @@
       }
 
       if(mode === "serial"){
-        if(wsRetryTimer){
-          clearTimeout(wsRetryTimer);
-          wsRetryTimer = null;
-        }
-        closeWsSocketSafe(1000, "serial mode");
-        wsConnected = false;
-        wsConnectStartedMs = 0;
-        connOk = false;
+        clearWsRetryTimer();
+        closeWsLink(1000, "serial mode");
         setAlarmActive("WS_DISCONNECTED", false);
-        
-        updateConnectionUI(false);
+        setBoardLinkDown();
       }
 
       if(mode === "wifi" && serialConnected){
@@ -3483,16 +3499,9 @@
         showToast("USB 연결을 끊었습니다", "info", {key:"mobile-disconnect"});
         return;
       }
-      if(wsRetryTimer){
-        clearTimeout(wsRetryTimer);
-        wsRetryTimer = null;
-      }
-      closeWsSocketSafe(1000, "manual disconnect");
-      wsConnected = false;
-      wsConnectStartedMs = 0;
-      connOk = false;
-      updateConnectionUI(false);
-      
+      clearWsRetryTimer();
+      closeWsLink(1000, "manual disconnect");
+      setBoardLinkDown();
       syncMobileBoardHeader();
       showToast("보드 연결을 끊었습니다", "info", {key:"mobile-disconnect"});
     }
@@ -3719,7 +3728,8 @@
     function resetSimState(){
       simState = createSimState();
       simState.flightProfile = normalizeSelectedMission(uiSettings && uiSettings.selectedMission);
-      localTplusActive=false;localTplusStartMs=null;tplusUiActive=false;sequenceActive=false;
+      resetSequenceState();
+      tplusUiActive = false;
       resetCameraStageSeparation(false);
     }
     function buildSimImuSpecificForce(accEastMps2, accUpMps2, accNorthMps2, rollDeg, pitchDeg, yawDeg){
@@ -3740,8 +3750,21 @@
         az:localRenderG[1]
       };
     }
+    // No sample follows the end of a simulation, so its last screen is cleared here.
+    function showSimulationEnded(){
+      lastStatusCode = setStatusFromState(0, !!(latestTelemetry && latestTelemetry.ic), false, false, false, false);
+      showSequenceIdle();
+      syncCountdownInlineStatus();
+      syncCameraHud({st:0, td:0, deploymentState:0, deploymentFlags:0});
+      if(el.quickState){
+        el.quickState.innerHTML = '<span class="num">--</span>';
+        el.quickState.classList.remove("is-not-armed");
+        setQuickItemStatus(el.quickState, null);
+      }
+    }
     function setSimEnabled(enabled, opts){
       const silent = !!(opts && opts.silent);
+      const wasEnabled = simEnabled;
       simEnabled = !!enabled;
       if(!simEnabled) stopCountdownAudio();
       document.documentElement.classList.toggle("sim-active", simEnabled);
@@ -3773,8 +3796,8 @@
         resetGyroPathTracking();
         resetGyroAttitudeState();
         resetInspectionUI();
-        connOk = false;
-        updateConnectionUI(false);
+        if(wasEnabled) clearSequenceWaiting();
+        setBoardLinkDown();
         if(!silent) showToast(t("simDisabledToast"), "info", {key:"sim-toggle"});
         devRelay1Locked = false;
         devRelay2Locked = false;
@@ -3783,19 +3806,15 @@
         lockoutLatched = false;
         lockoutRelayMask = 0;
         setLockoutVisual(false);
-        
-        setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+        if(wasEnabled) showSimulationEnded();
+        else setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         setDevToolsVisible(false);
       }
       
       updateWsAlert();
       evaluateRuntimeAlarms(Date.now());
     }
-    function buildSimSample(){
-      const now = Date.now();
-      const parachuteMode = !!devParachuteDrop;
-      const araeaFlight = isAraeaFlightSimulation();
-      if(araeaFlight && !simState.araeaFlight) simState.araeaFlight = createAraeaFlightController();
+    function updateSimSequence(now, parachuteMode, araeaFlight){
       if(!parachuteMode && simState.st === 1){
         if(!simState.countdownStartMs) simState.countdownStartMs = now;
         const total = (simState.countdownTotalMs != null)
@@ -3831,406 +3850,425 @@
         simState.countdownTotalMs = null;
         simState.ignStartMs = null;
       }
-
-      const tSec = now / 1000;
-      const baseLat = SIM_LAUNCH_SITE.lat;
-      const baseLon = SIM_LAUNCH_SITE.lon;
-      const baseAlt = SIM_LAUNCH_SITE.altM;
-      const metersPerLon = 111320 * Math.cos(baseLat * DEG_TO_RAD);
+    }
+    // Fixed values of the simulated flight that the user selected.
+    function getSimFlightProfile(parachuteMode, araeaFlight){
       const burnSec = parachuteMode
         ? 0
         : araeaFlight ? ARAEA_FLIGHT_SIM.burnSec : clampLocal(Number((uiSettings ? uiSettings.ignDurationMs : 1000) || 1000) / 1000, 0.1, 3);
-      const parachuteDropAltM = 18; // 6-floor building equivalent (~3 m/floor)
-      let hasFlight = (simState.flightStartMs != null);
-      const padHeadingDeg = 34;
-      const padPitchDeg = araeaFlight ? GYRO_LAUNCH_RAIL.pitchDeg : 88.6;
-      const mainDeployAltM = araeaFlight ? 500 : 120;
-      const simTargetApogeeM = 500;
+      const targetApogeeM = 500;
       const coastGravityMps2 = 9.7;
       const burnSecSq = Math.max(0.6, burnSec * burnSec);
-      const verticalDragCoeff = 0.0018;
       const boostMeanAccTarget = Math.max(
         10,
         (
           -coastGravityMps2 +
-          Math.sqrt((coastGravityMps2 * coastGravityMps2) + ((8 * coastGravityMps2 * simTargetApogeeM) / burnSecSq))
+          Math.sqrt((coastGravityMps2 * coastGravityMps2) + ((8 * coastGravityMps2 * targetApogeeM) / burnSecSq))
         ) * 0.5
       ) * 1.41;
-      if(parachuteMode && simState.flightStartMs == null){
-        simState.flightStartMs = now; // T-0 release point
-        simState.physicsLastMs = 0;
-        hasFlight = true;
+      return {
+        parachuteMode,
+        araeaFlight,
+        burnSec,
+        boostMeanAccTarget,
+        padHeadingDeg:34,
+        padPitchDeg:araeaFlight ? GYRO_LAUNCH_RAIL.pitchDeg : 88.6,
+        mainDeployAltM:araeaFlight ? 500 : 120,
+        parachuteDropAltM:18 // 6-floor building equivalent (~3 m/floor)
+      };
+    }
+    function startSimFlightPhysics(now, {parachuteMode, parachuteDropAltM, padPitchDeg, padHeadingDeg}){
+      simState.physicsLastMs = Math.min(now, simState.flightStartMs);
+      simState.posE = 0;
+      simState.posN = 0;
+      simState.altM = parachuteMode ? parachuteDropAltM : Math.max(0, simState.altM || 0);
+      simState.velE = 0;
+      simState.velN = 0;
+      simState.velU = parachuteMode ? -0.1 : 0;
+      simState.accE = 0;
+      simState.accN = 0;
+      simState.accU = 0;
+      simState.apogeeMs = parachuteMode ? now : null;
+      simState.drogueDeployed = !!parachuteMode;
+      simState.mainDeployed = !!parachuteMode;
+      simState.drogueDeployedMs = simState.mainDeployedMs = parachuteMode ? now : null;
+      simState.landed = false;
+      simState.landedMs = null;
+      simState.gpsNextMs = 0;
+      simState.gpsLat = null;
+      simState.gpsLon = null;
+      simState.gpsAlt = null;
+      simState.gpsPhase = 0;
+      simState.apogeeM = simState.altM;
+      simState.flightPhase = parachuteMode ? "DESCENT" : "POWERED_FLIGHT";
+      simState.flightPhaseStartedMs = now;
+      simState.stageSeparated = false;
+      simState.stageSeparationStartedMs = null;
+      simState.stageSeparationAltitudeM = null;
+      simState.stageSeparationAnnounced = false;
+      simState.rollDeg = 0;
+      simState.pitchDeg = parachuteMode ? 84.6 : padPitchDeg;
+      simState.yawDeg = parachuteMode ? (padHeadingDeg + 2.5) : padHeadingDeg;
+    }
+    function getSimForwardSpeedTarget(tFlight, burnSec){
+      const burnActive = tFlight < burnSec;
+      let targetForwardMps = 0;
+      if(simState.landed){
+        targetForwardMps = 0;
+      }else if(burnActive){
+        // A model rocket leaves the rail nearly vertical, then develops a
+        // small flight-path angle as the fins weathercock into the airflow.
+        // Use a smooth curve so the trail bends instead of stepping sideways.
+        const curveStartSec = 0.18;
+        const curveRatio = clampLocal(
+          (tFlight - curveStartSec) /
+            Math.max(0.2, Math.max(0.55, burnSec) - curveStartSec),
+          0,
+          1
+        );
+        const launchCurve = curveRatio * curveRatio * (3 - (2 * curveRatio));
+        targetForwardMps = 2.2 * launchCurve;
+      }else if(!simState.drogueDeployed){
+        targetForwardMps = 1.55;
+      }else if(!simState.mainDeployed){
+        targetForwardMps = 0.32;
+      }else{
+        targetForwardMps = 0.10;
+      }
+      return targetForwardMps;
+    }
+    function getSimWind(tFlight){
+      const altFactor = clampLocal(simState.altM / 600, 0, 1);
+      let windE = 0;
+      let windN = 0;
+      if(!simState.landed){
+        const windScale = simState.mainDeployed ? 1 :
+          (simState.drogueDeployed ? 0.55 : 0.1);
+        windE = windScale * (
+          0.25 + (0.18 * altFactor) +
+          (0.08 * Math.sin((tFlight * 0.08) + 0.8))
+        );
+        windN = windScale * (
+          0.1 + (0.12 * altFactor) +
+          (0.06 * Math.cos((tFlight * 0.07) + 1.6))
+        );
+        if(tFlight < 1.2){
+          windE *= 0.2;
+          windN *= 0.2;
+        }
+      }
+      return {windE, windN};
+    }
+    function getSimVerticalAcceleration(tFlight, araeaAcceleration, {araeaFlight, burnSec, boostMeanAccTarget}){
+      const burnActive = tFlight < burnSec;
+      const verticalDragCoeff = 0.0018;
+      const dragUp = verticalDragCoeff * simState.velU * Math.abs(simState.velU);
+      let accU = 0;
+      if(simState.landed){
+        accU = 0;
+      }else if(araeaFlight && (burnActive || !simState.drogueDeployed)){
+        accU = araeaAcceleration;
+      }else if(burnActive){
+        const u = clampLocal(tFlight / Math.max(0.5, burnSec), 0, 1);
+        const boostShape = Math.sin(Math.PI * Math.pow(u, 0.92));
+        const boostAcc = clampLocal(
+          boostMeanAccTarget * (0.74 + (0.42 * Math.max(0, boostShape))),
+          10,
+          148
+        );
+        accU = boostAcc - dragUp;
+      }else if(!simState.drogueDeployed){
+        accU = -9.72 - (dragUp * 0.65);
+      }else if(!simState.mainDeployed){
+        accU = ((araeaFlight ? -28 : -14.5) - simState.velU) / 1.5;
+      }else{
+        const targetFall = araeaFlight ? -5.5 : -3.2;
+        const tau = (simState.altM < 40) ? 0.85 : 1.1;
+        accU = (targetFall - simState.velU) / tau;
+        if(simState.altM < 7){
+          const flare = clampLocal((7 - simState.altM) / 7, 0, 1);
+          accU += 3.2 * flare;
+        }
+      }
+      return accU;
+    }
+    function getSimPitchTarget(tFlight, {burnSec, padPitchDeg}){
+      const burnActive = tFlight < burnSec;
+      const speedH = Math.hypot(simState.velE, simState.velN);
+      const pathPitchDeg = Math.atan2(simState.velU, Math.max(0.1, speedH)) * RAD_TO_DEG;
+      let pitchTarget = 0;
+      if(simState.landed){
+        pitchTarget = 88.8;
+      }else if(burnActive){
+        const u = clampLocal(tFlight / Math.max(0.5, burnSec), 0, 1);
+        pitchTarget = padPitchDeg - (0.35 * Math.pow(u, 1.05));
+      }else if(!simState.mainDeployed){
+        pitchTarget = clampLocal(pathPitchDeg + (simState.velU > 0 ? 0.4 : -0.2), 78, 89.2);
+      }else{
+        pitchTarget = 84.5;
+      }
+      return pitchTarget;
+    }
+    function getSimRollRate(tFlight, burnSec){
+      const burnActive = tFlight < burnSec;
+      let rollRateDps = 0;
+      if(simState.landed){
+        rollRateDps = 0;
+      }else if(burnActive){
+        rollRateDps = 0.12 + (0.08 * Math.sin((tFlight * 3.0) + 0.8));
+      }else if(!simState.drogueDeployed){
+        rollRateDps = 0.08 + (0.06 * Math.sin((tFlight * 2.4) + 0.4));
+      }else if(!simState.mainDeployed){
+        rollRateDps = 0.05 + (0.04 * Math.sin((tFlight * 1.6) + 1.1));
+      }else{
+        rollRateDps = 0.03 + (0.03 * Math.sin((tFlight * 0.8) + 0.2));
+      }
+      return rollRateDps;
+    }
+    // Moves the simulated vehicle forward by one short time step.
+    function stepSimFlight(stepMs, stepDt, profile){
+      const {parachuteMode, araeaFlight, burnSec, padHeadingDeg, mainDeployAltM} = profile;
+      const tFlight = Math.max(0, (stepMs - simState.flightStartMs) / 1000);
+      const burnActive = tFlight < burnSec;
+      const previousAltitude=simState.altM,previousVerticalVelocity=simState.velU;
+
+      if(!simState.apogeeMs && tFlight > Math.max(1.2, burnSec * 0.45) && simState.velU <= 0){
+        simState.apogeeMs = stepMs;
+      }
+      if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= 900){
+        simState.drogueDeployed = true;
+        simState.drogueDeployedMs = stepMs;
+      }
+      if(simState.drogueDeployed && !simState.mainDeployed && simState.altM <= mainDeployAltM){
+        simState.mainDeployed = true;
+        simState.mainDeployedMs = stepMs;
       }
 
-      let simLat = baseLat;
-      let simLon = baseLon;
-      let simAlt = baseAlt;
-      let ax = 0;
-      let ay = 0;
-      let az = 1;
-      let gx = 0;
-      let gy = 0;
-      let gz = 0;
-      let thrust = 0.12 + (0.02 * Math.sin((tSec * 1.9) + 0.4));
-      let pressure = 0.22 + (0.03 * Math.sin((tSec * 1.3) + 0.2));
-      let simBurnActive = false;
+      const headingTarget = padHeadingDeg;
+      const yawSmooth = simState.landed ? 5.2 : (burnActive ? 7.6 : (simState.mainDeployed ? 3.6 : 4.6));
+      simState.yawDeg = lerpAngleDeg(simState.yawDeg, headingTarget, clampLocal(stepDt * yawSmooth, 0, 1));
 
-      if(hasFlight){
-        if(simState.physicsLastMs <= 0){
-          simState.physicsLastMs = Math.min(now, simState.flightStartMs);
-          simState.posE = 0;
-          simState.posN = 0;
-          simState.altM = parachuteMode ? parachuteDropAltM : Math.max(0, simState.altM || 0);
+      const targetForwardMps = getSimForwardSpeedTarget(tFlight, burnSec);
+      const {windE, windN} = getSimWind(tFlight);
+      const yawRadVel = simState.yawDeg * DEG_TO_RAD;
+      const targetVelE = (Math.sin(yawRadVel) * targetForwardMps) + windE;
+      const targetVelN = (Math.cos(yawRadVel) * targetForwardMps) + windN;
+      const horizTau = simState.landed ? 0.52 :
+        (simState.mainDeployed ? 1.8 :
+          (simState.drogueDeployed ? 2.5 : (burnActive ? 0.62 : 8)));
+      const accE = (targetVelE - simState.velE) / horizTau;
+      const accN = (targetVelN - simState.velN) / horizTau;
+
+      const araeaAcceleration = araeaFlight
+        ? stepAraeaFlightController(simState.araeaFlight,simState.altM,simState.velU,tFlight,stepDt,!!simState.apogeeMs || simState.landed)
+        : 0;
+      const accU = getSimVerticalAcceleration(tFlight, araeaAcceleration, profile);
+
+      simState.velE += accE * stepDt;
+      simState.velN += accN * stepDt;
+      simState.velU += accU * stepDt;
+      simState.posE += simState.velE * stepDt;
+      simState.posN += simState.velN * stepDt;
+      simState.altM += simState.velU * stepDt;
+      simState.accE = accE;
+      simState.accN = accN;
+      simState.accU = accU;
+      simState.apogeeM = Math.max(simState.apogeeM || 0, simState.altM);
+
+      if(!parachuteMode && !araeaFlight && !simState.stageSeparated &&
+         tFlight >= 2.0 && simState.velU > 0){
+        simState.stageSeparated = true;
+        simState.stageSeparationStartedMs = stepMs;
+        simState.stageSeparationAltitudeM = simState.altM;
+        // A short lateral/vertical impulse makes the event visible in the
+        // flight path and IMU data without destabilizing the trajectory.
+        simState.velE += 0.72;
+        simState.velN -= 0.38;
+        simState.velU -= 0.32;
+      }
+
+      if(simState.altM <= 0){
+        simState.altM = 0;
+        if(tFlight > (burnSec + 1.8) && simState.velU <= 0){
+          simState.landed = true;
+          if(!simState.landedMs) simState.landedMs = stepMs;
+          simState.velU = 0;
+        }
+      }
+      if(simState.landed){
+        simState.velU = 0;
+        simState.accU = 0;
+        const groundDamp = Math.exp(-stepDt * 6.2);
+        simState.velE *= groundDamp;
+        simState.velN *= groundDamp;
+        if(Math.hypot(simState.velE, simState.velN) < 0.01){
           simState.velE = 0;
           simState.velN = 0;
-          simState.velU = parachuteMode ? -0.1 : 0;
-          simState.accE = 0;
-          simState.accN = 0;
-          simState.accU = 0;
-          simState.apogeeMs = parachuteMode ? now : null;
-          simState.drogueDeployed = !!parachuteMode;
-          simState.mainDeployed = !!parachuteMode;
-          simState.drogueDeployedMs = simState.mainDeployedMs = parachuteMode ? now : null;
-          simState.landed = false;
-          simState.landedMs = null;
-          simState.gpsNextMs = 0;
-          simState.gpsLat = null;
-          simState.gpsLon = null;
-          simState.gpsAlt = null;
-          simState.gpsPhase = 0;
-          simState.apogeeM = simState.altM;
-          simState.flightPhase = parachuteMode ? "DESCENT" : "POWERED_FLIGHT";
-          simState.flightPhaseStartedMs = now;
-          simState.stageSeparated = false;
-          simState.stageSeparationStartedMs = null;
-          simState.stageSeparationAltitudeM = null;
-          simState.stageSeparationAnnounced = false;
-          simState.rollDeg = 0;
-          simState.pitchDeg = parachuteMode ? 84.6 : padPitchDeg;
-          simState.yawDeg = parachuteMode ? (padHeadingDeg + 2.5) : padHeadingDeg;
         }
-        const prevPhysicsMs = simState.physicsLastMs || now;
-        const rawDtSec = (now - prevPhysicsMs) / 1000;
-        // Browsers slow the timers of a background tab to one tick per second or per minute. Integrate the whole
-        // gap in the same 20 ms steps, or the vehicle would hang in the air while T+ keeps counting.
-        const dtSec = clampLocal(isFinite(rawDtSec) ? rawDtSec : 0.02, 0.005, 600);
-        const steps = Math.max(1, Math.ceil(dtSec / 0.02));
-        const stepDt = dtSec / steps;
-        const rollStart = simState.rollDeg;
-        const pitchStart = simState.pitchDeg;
-        const yawStart = simState.yawDeg;
-
-        for(let i=0;i<steps;i++){
-          const stepMs = prevPhysicsMs + Math.round((i + 1) * stepDt * 1000);
-          const tFlight = Math.max(0, (stepMs - simState.flightStartMs) / 1000);
-          const burnActive = tFlight < burnSec;
-          const previousAltitude=simState.altM,previousVerticalVelocity=simState.velU;
-
-          if(!simState.apogeeMs && tFlight > Math.max(1.2, burnSec * 0.45) && simState.velU <= 0){
-            simState.apogeeMs = stepMs;
-          }
-          if(simState.apogeeMs && !simState.drogueDeployed && (stepMs - simState.apogeeMs) >= 900){
-            simState.drogueDeployed = true;
-            simState.drogueDeployedMs = stepMs;
-          }
-          if(simState.drogueDeployed && !simState.mainDeployed && simState.altM <= mainDeployAltM){
-            simState.mainDeployed = true;
-            simState.mainDeployedMs = stepMs;
-          }
-
-          const headingTarget = padHeadingDeg;
-          const yawSmooth = simState.landed ? 5.2 : (burnActive ? 7.6 : (simState.mainDeployed ? 3.6 : 4.6));
-          simState.yawDeg = lerpAngleDeg(simState.yawDeg, headingTarget, clampLocal(stepDt * yawSmooth, 0, 1));
-
-          let targetForwardMps = 0;
-          if(simState.landed){
-            targetForwardMps = 0;
-          }else if(burnActive){
-            // A model rocket leaves the rail nearly vertical, then develops a
-            // small flight-path angle as the fins weathercock into the airflow.
-            // Use a smooth curve so the trail bends instead of stepping sideways.
-            const curveStartSec = 0.18;
-            const curveRatio = clampLocal(
-              (tFlight - curveStartSec) /
-                Math.max(0.2, Math.max(0.55, burnSec) - curveStartSec),
-              0,
-              1
-            );
-            const launchCurve = curveRatio * curveRatio * (3 - (2 * curveRatio));
-            targetForwardMps = 2.2 * launchCurve;
-          }else if(!simState.drogueDeployed){
-            targetForwardMps = 1.55;
-          }else if(!simState.mainDeployed){
-            targetForwardMps = 0.32;
-          }else{
-            targetForwardMps = 0.10;
-          }
-
-          const altFactor = clampLocal(simState.altM / 600, 0, 1);
-          let windE = 0;
-          let windN = 0;
-          if(!simState.landed){
-            const windScale = simState.mainDeployed ? 1 :
-              (simState.drogueDeployed ? 0.55 : 0.1);
-            windE = windScale * (
-              0.25 + (0.18 * altFactor) +
-              (0.08 * Math.sin((tFlight * 0.08) + 0.8))
-            );
-            windN = windScale * (
-              0.1 + (0.12 * altFactor) +
-              (0.06 * Math.cos((tFlight * 0.07) + 1.6))
-            );
-            if(tFlight < 1.2){
-              windE *= 0.2;
-              windN *= 0.2;
-            }
-          }
-          const yawRadVel = simState.yawDeg * DEG_TO_RAD;
-          const targetVelE = (Math.sin(yawRadVel) * targetForwardMps) + windE;
-          const targetVelN = (Math.cos(yawRadVel) * targetForwardMps) + windN;
-          const horizTau = simState.landed ? 0.52 :
-            (simState.mainDeployed ? 1.8 :
-              (simState.drogueDeployed ? 2.5 : (burnActive ? 0.62 : 8)));
-          const accE = (targetVelE - simState.velE) / horizTau;
-          const accN = (targetVelN - simState.velN) / horizTau;
-
-          const araeaAcceleration = araeaFlight
-            ? stepAraeaFlightController(simState.araeaFlight,simState.altM,simState.velU,tFlight,stepDt,!!simState.apogeeMs || simState.landed)
-            : 0;
-          const dragUp = verticalDragCoeff * simState.velU * Math.abs(simState.velU);
-          let accU = 0;
-          if(simState.landed){
-            accU = 0;
-          }else if(araeaFlight && (burnActive || !simState.drogueDeployed)){
-            accU = araeaAcceleration;
-          }else if(burnActive){
-            const u = clampLocal(tFlight / Math.max(0.5, burnSec), 0, 1);
-            const boostShape = Math.sin(Math.PI * Math.pow(u, 0.92));
-            const boostAcc = clampLocal(
-              boostMeanAccTarget * (0.74 + (0.42 * Math.max(0, boostShape))),
-              10,
-              148
-            );
-            accU = boostAcc - dragUp;
-          }else if(!simState.drogueDeployed){
-            accU = -9.72 - (dragUp * 0.65);
-          }else if(!simState.mainDeployed){
-            accU = ((araeaFlight ? -28 : -14.5) - simState.velU) / 1.5;
-          }else{
-            const targetFall = araeaFlight ? -5.5 : -3.2;
-            const tau = (simState.altM < 40) ? 0.85 : 1.1;
-            accU = (targetFall - simState.velU) / tau;
-            if(simState.altM < 7){
-              const flare = clampLocal((7 - simState.altM) / 7, 0, 1);
-              accU += 3.2 * flare;
-            }
-          }
-
-          simState.velE += accE * stepDt;
-          simState.velN += accN * stepDt;
-          simState.velU += accU * stepDt;
-          simState.posE += simState.velE * stepDt;
-          simState.posN += simState.velN * stepDt;
-          simState.altM += simState.velU * stepDt;
-          simState.accE = accE;
-          simState.accN = accN;
-          simState.accU = accU;
-          simState.apogeeM = Math.max(simState.apogeeM || 0, simState.altM);
-
-          if(!parachuteMode && !araeaFlight && !simState.stageSeparated &&
-             tFlight >= 2.0 && simState.velU > 0){
-            simState.stageSeparated = true;
-            simState.stageSeparationStartedMs = stepMs;
-            simState.stageSeparationAltitudeM = simState.altM;
-            // A short lateral/vertical impulse makes the event visible in the
-            // flight path and IMU data without destabilizing the trajectory.
-            simState.velE += 0.72;
-            simState.velN -= 0.38;
-            simState.velU -= 0.32;
-          }
-
-          if(simState.altM <= 0){
-            simState.altM = 0;
-            if(tFlight > (burnSec + 1.8) && simState.velU <= 0){
-              simState.landed = true;
-              if(!simState.landedMs) simState.landedMs = stepMs;
-              simState.velU = 0;
-            }
-          }
-          if(simState.landed){
-            simState.velU = 0;
-            simState.accU = 0;
-            const groundDamp = Math.exp(-stepDt * 6.2);
-            simState.velE *= groundDamp;
-            simState.velN *= groundDamp;
-            if(Math.hypot(simState.velE, simState.velN) < 0.01){
-              simState.velE = 0;
-              simState.velN = 0;
-            }
-          }
-
-          const speedH = Math.hypot(simState.velE, simState.velN);
-          const pathPitchDeg = Math.atan2(simState.velU, Math.max(0.1, speedH)) * RAD_TO_DEG;
-          let pitchTarget = 0;
-          if(simState.landed){
-            pitchTarget = 88.8;
-          }else if(burnActive){
-            const u = clampLocal(tFlight / Math.max(0.5, burnSec), 0, 1);
-            pitchTarget = padPitchDeg - (0.35 * Math.pow(u, 1.05));
-          }else if(!simState.mainDeployed){
-            pitchTarget = clampLocal(pathPitchDeg + (simState.velU > 0 ? 0.4 : -0.2), 78, 89.2);
-          }else{
-            pitchTarget = 84.5;
-          }
-          const pitchSmooth = simState.mainDeployed ? 2.6 : 3.2;
-          simState.pitchDeg += (pitchTarget - simState.pitchDeg) * clampLocal(stepDt * pitchSmooth, 0, 1);
-
-          let rollRateDps = 0;
-          if(simState.landed){
-            rollRateDps = 0;
-          }else if(burnActive){
-            rollRateDps = 0.12 + (0.08 * Math.sin((tFlight * 3.0) + 0.8));
-          }else if(!simState.drogueDeployed){
-            rollRateDps = 0.08 + (0.06 * Math.sin((tFlight * 2.4) + 0.4));
-          }else if(!simState.mainDeployed){
-            rollRateDps = 0.05 + (0.04 * Math.sin((tFlight * 1.6) + 1.1));
-          }else{
-            rollRateDps = 0.03 + (0.03 * Math.sin((tFlight * 0.8) + 0.2));
-          }
-          if(simState.landed){
-            simState.rollDeg = lerpAngleDeg(simState.rollDeg, 0, clampLocal(stepDt * 6.0, 0, 1));
-          }else{
-            simState.rollDeg = normalizeAngleDeg(simState.rollDeg + (rollRateDps * stepDt));
-          }
-          if(araeaFlight)constrainAraeaLaunchRail(simState,stepMs,stepDt,previousAltitude,previousVerticalVelocity);
-          const track = simState.groundTrack;
-          if(!track.length || stepMs - track[track.length - 1].ms >= 40){
-            track.push({ms:stepMs, east:simState.posE, north:simState.posN});
-            if(track.length > 12000) track.shift();
-          }
-        }
-        simState.physicsLastMs = now;
-
-        const dtRate = Math.max(0.001, (now - prevPhysicsMs) / 1000);
-        const tFlightNow = Math.max(0, (now - simState.flightStartMs) / 1000);
-        const burnNow = tFlightNow < burnSec;
-        simBurnActive = burnNow;
-        const separationElapsedSec = simState.stageSeparationStartedMs
-          ? Math.max(0, (now - simState.stageSeparationStartedMs) / 1000)
-          : Infinity;
-        const separationPulse = isFinite(separationElapsedSec)
-          ? Math.exp(-separationElapsedSec / 0.22)
-          : 0;
-        const gyroNoiseAmp = burnNow ? 0.7 : (simState.mainDeployed ? 0.16 : 0.3);
-        gx = angleDeltaDeg(rollStart, simState.rollDeg) / dtRate;
-        gy = (simState.pitchDeg - pitchStart) / dtRate;
-        gz = angleDeltaDeg(yawStart, simState.yawDeg) / dtRate;
-        gx += gyroNoiseAmp * Math.sin((tSec * 18.0) + 0.2);
-        gy += (gyroNoiseAmp * 0.5) * Math.cos((tSec * 16.0) + 0.7);
-        gz += (gyroNoiseAmp * 0.45) * Math.sin((tSec * 15.0) + 1.1);
-        gx += 18 * separationPulse;
-        gy -= 7 * separationPulse;
-        gz += 5 * separationPulse;
-        gx = clampLocal(gx, -140, 140);
-        gy = clampLocal(gy, -140, 140);
-        gz = clampLocal(gz, -140, 140);
-
-        const specificForce = buildSimImuSpecificForce(
-          simState.accE,
-          simState.accU,
-          simState.accN,
-          simState.rollDeg,
-          simState.pitchDeg,
-          simState.yawDeg
-        );
-        const vibeAmp = burnNow ? 0.012 : (simState.mainDeployed ? 0.002 : 0.005);
-        const vibe = vibeAmp * (
-          Math.sin((tSec * 34) + 0.4) +
-          (0.6 * Math.sin((tSec * 47) + 0.9)) +
-          (0.3 * Math.sin((tSec * 68) + 1.4))
-        );
-        ax = specificForce.ax + vibe;
-        ay = specificForce.ay + (vibe * 0.56);
-        az = specificForce.az + (vibe * 0.32);
-        ax += 0.22 * separationPulse;
-        ay -= 0.12 * separationPulse;
-        az += 0.16 * separationPulse;
-        const imuRange = araeaFlight ? 16 : 4;
-        ax = clampLocal(ax, -imuRange, imuRange);
-        ay = clampLocal(ay, -imuRange, imuRange);
-        az = clampLocal(az, -imuRange, imuRange);
-
-        const trueLat = baseLat + (simState.posN / 111320);
-        const trueLon = baseLon + (simState.posE / (Math.abs(metersPerLon) > 1 ? metersPerLon : 1));
-        const trueAlt = baseAlt + simState.altM;
-        if(simState.gpsNextMs <= 0 || now >= simState.gpsNextMs){
-          simState.gpsPhase += 1;
-          const phase = simState.gpsPhase;
-          const noiseH = simState.landed ? 0.03 : (simState.mainDeployed ? 0.05 : (burnNow ? 0.035 : 0.045));
-          const noiseV = simState.landed ? 0.02 : (simState.mainDeployed ? 0.05 : 0.035);
-          const noiseE = noiseH * Math.sin((phase * 1.37) + (tSec * 0.53));
-          const noiseN = noiseH * 0.8 * Math.cos((phase * 0.91) + (tSec * 0.31));
-          const noiseA = noiseV * Math.sin((phase * 1.11) + 0.4);
-          simState.gpsLat = baseLat + ((simState.posN + noiseN) / 111320);
-          simState.gpsLon = baseLon + ((simState.posE + noiseE) / (Math.abs(metersPerLon) > 1 ? metersPerLon : 1));
-          simState.gpsAlt = baseAlt + Math.max(0, simState.altM + noiseA);
-          const jitter = Math.floor((Math.sin((phase * 0.77) + 0.9) + 1) * 12);
-          simState.gpsNextMs = now + 220 + jitter;
-        }
-        simLat = simState.gpsLat != null ? simState.gpsLat : trueLat;
-        simLon = simState.gpsLon != null ? simState.gpsLon : trueLon;
-        simAlt = simState.gpsAlt != null ? simState.gpsAlt : trueAlt;
-
-        const u = clampLocal(tFlightNow / Math.max(0.5, burnSec), 0, 1);
-        const thrustShape = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.85)), 1.08);
-        if(burnNow){
-          thrust = araeaFlight ? 16 + 28*Math.max(0,thrustShape)
-            : Math.max(0, 0.28 + (7.4 * Math.max(0, thrustShape)) + (0.25 * Math.sin((tSec * 41) + 0.3)));
-        }else if(!simState.landed){
-          thrust = 0.08 + (0.03 * Math.sin((tSec * 4.4) + 0.2));
-        }else{
-          thrust = 0.06 + (0.01 * Math.sin((tSec * 1.3) + 0.1));
-        }
-        const altNorm = clampLocal(simState.altM / 600, 0, 1);
-        if(burnNow){
-          pressure = 0.9 + (1.85 * Math.max(0, thrustShape)) + (0.08 * Math.sin((tSec * 18) + 0.4));
-        }else if(!simState.landed){
-          pressure = 0.24 + (0.16 * altNorm) + (simState.mainDeployed ? 0.02 : 0.06) + (0.04 * Math.sin((tSec * 2.4) + 0.9));
-        }else{
-          pressure = 0.22 + (0.02 * Math.sin((tSec * 1.4) + 0.2));
-        }
-        pressure = clampLocal(pressure, 0.1, 3.1);
-      }else{
-        const padPitchNow = padPitchDeg;
-        const padRollNow = 0;
-        simState.rollDeg = padRollNow;
-        simState.pitchDeg = padPitchNow;
-        simState.yawDeg = padHeadingDeg;
-        const padSpecificForce = buildSimImuSpecificForce(
-          0,
-          0,
-          0,
-          padRollNow,
-          padPitchNow,
-          simState.yawDeg
-        );
-        ax = padSpecificForce.ax;
-        ay = padSpecificForce.ay;
-        az = padSpecificForce.az;
-        gx = 0;
-        gy = 0;
-        gz = 0;
-        simLat = baseLat;
-        simLon = baseLon;
-        simAlt = baseAlt;
-        pressure = 0.22 + (0.01 * Math.sin((tSec * 1.3) + 0.2));
-        thrust = 0.12 + (0.005 * Math.sin((tSec * 1.9) + 0.4));
       }
+
+      const pitchTarget = getSimPitchTarget(tFlight, profile);
+      const pitchSmooth = simState.mainDeployed ? 2.6 : 3.2;
+      simState.pitchDeg += (pitchTarget - simState.pitchDeg) * clampLocal(stepDt * pitchSmooth, 0, 1);
+
+      if(simState.landed){
+        simState.rollDeg = lerpAngleDeg(simState.rollDeg, 0, clampLocal(stepDt * 6.0, 0, 1));
+      }else{
+        simState.rollDeg = normalizeAngleDeg(simState.rollDeg + (getSimRollRate(tFlight, burnSec) * stepDt));
+      }
+      if(araeaFlight)constrainAraeaLaunchRail(simState,stepMs,stepDt,previousAltitude,previousVerticalVelocity);
+      const track = simState.groundTrack;
+      if(!track.length || stepMs - track[track.length - 1].ms >= 40){
+        track.push({ms:stepMs, east:simState.posE, north:simState.posN});
+        if(track.length > 12000) track.shift();
+      }
+    }
+    // Rate gyro and accelerometer values, with vibration and the separation impulse.
+    function readSimMotionSensors(now, tSec, burnNow, araeaFlight, {prevPhysicsMs, rollStart, pitchStart, yawStart}){
+      const dtRate = Math.max(0.001, (now - prevPhysicsMs) / 1000);
+      const separationElapsedSec = simState.stageSeparationStartedMs
+        ? Math.max(0, (now - simState.stageSeparationStartedMs) / 1000)
+        : Infinity;
+      const separationPulse = isFinite(separationElapsedSec)
+        ? Math.exp(-separationElapsedSec / 0.22)
+        : 0;
+      const gyroNoiseAmp = burnNow ? 0.7 : (simState.mainDeployed ? 0.16 : 0.3);
+      let gx = angleDeltaDeg(rollStart, simState.rollDeg) / dtRate;
+      let gy = (simState.pitchDeg - pitchStart) / dtRate;
+      let gz = angleDeltaDeg(yawStart, simState.yawDeg) / dtRate;
+      gx += gyroNoiseAmp * Math.sin((tSec * 18.0) + 0.2);
+      gy += (gyroNoiseAmp * 0.5) * Math.cos((tSec * 16.0) + 0.7);
+      gz += (gyroNoiseAmp * 0.45) * Math.sin((tSec * 15.0) + 1.1);
+      gx += 18 * separationPulse;
+      gy -= 7 * separationPulse;
+      gz += 5 * separationPulse;
+      gx = clampLocal(gx, -140, 140);
+      gy = clampLocal(gy, -140, 140);
+      gz = clampLocal(gz, -140, 140);
+
+      const specificForce = buildSimImuSpecificForce(
+        simState.accE,
+        simState.accU,
+        simState.accN,
+        simState.rollDeg,
+        simState.pitchDeg,
+        simState.yawDeg
+      );
+      const vibeAmp = burnNow ? 0.012 : (simState.mainDeployed ? 0.002 : 0.005);
+      const vibe = vibeAmp * (
+        Math.sin((tSec * 34) + 0.4) +
+        (0.6 * Math.sin((tSec * 47) + 0.9)) +
+        (0.3 * Math.sin((tSec * 68) + 1.4))
+      );
+      let ax = specificForce.ax + vibe;
+      let ay = specificForce.ay + (vibe * 0.56);
+      let az = specificForce.az + (vibe * 0.32);
+      ax += 0.22 * separationPulse;
+      ay -= 0.12 * separationPulse;
+      az += 0.16 * separationPulse;
+      const imuRange = araeaFlight ? 16 : 4;
+      ax = clampLocal(ax, -imuRange, imuRange);
+      ay = clampLocal(ay, -imuRange, imuRange);
+      az = clampLocal(az, -imuRange, imuRange);
+      return {ax, ay, az, gx, gy, gz};
+    }
+    // GPS updates about four times a second and carries a little noise.
+    function readSimGps(now, tSec, burnNow){
+      const {lat:baseLat, lon:baseLon, altM:baseAlt} = SIM_LAUNCH_SITE;
+      const metersPerLon = 111320 * Math.cos(baseLat * DEG_TO_RAD);
+      const trueLat = baseLat + (simState.posN / 111320);
+      const trueLon = baseLon + (simState.posE / (Math.abs(metersPerLon) > 1 ? metersPerLon : 1));
+      const trueAlt = baseAlt + simState.altM;
+      if(simState.gpsNextMs <= 0 || now >= simState.gpsNextMs){
+        simState.gpsPhase += 1;
+        const phase = simState.gpsPhase;
+        const noiseH = simState.landed ? 0.03 : (simState.mainDeployed ? 0.05 : (burnNow ? 0.035 : 0.045));
+        const noiseV = simState.landed ? 0.02 : (simState.mainDeployed ? 0.05 : 0.035);
+        const noiseE = noiseH * Math.sin((phase * 1.37) + (tSec * 0.53));
+        const noiseN = noiseH * 0.8 * Math.cos((phase * 0.91) + (tSec * 0.31));
+        const noiseA = noiseV * Math.sin((phase * 1.11) + 0.4);
+        simState.gpsLat = baseLat + ((simState.posN + noiseN) / 111320);
+        simState.gpsLon = baseLon + ((simState.posE + noiseE) / (Math.abs(metersPerLon) > 1 ? metersPerLon : 1));
+        simState.gpsAlt = baseAlt + Math.max(0, simState.altM + noiseA);
+        const jitter = Math.floor((Math.sin((phase * 0.77) + 0.9) + 1) * 12);
+        simState.gpsNextMs = now + 220 + jitter;
+      }
+      return {
+        lat:simState.gpsLat != null ? simState.gpsLat : trueLat,
+        lon:simState.gpsLon != null ? simState.gpsLon : trueLon,
+        alt:simState.gpsAlt != null ? simState.gpsAlt : trueAlt
+      };
+    }
+    function readSimMotorSensors(tFlightNow, tSec, burnNow, {burnSec, araeaFlight}){
+      let thrust = 0;
+      let pressure = 0;
+      const u = clampLocal(tFlightNow / Math.max(0.5, burnSec), 0, 1);
+      const thrustShape = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.85)), 1.08);
+      if(burnNow){
+        thrust = araeaFlight ? 16 + 28*Math.max(0,thrustShape)
+          : Math.max(0, 0.28 + (7.4 * Math.max(0, thrustShape)) + (0.25 * Math.sin((tSec * 41) + 0.3)));
+      }else if(!simState.landed){
+        thrust = 0.08 + (0.03 * Math.sin((tSec * 4.4) + 0.2));
+      }else{
+        thrust = 0.06 + (0.01 * Math.sin((tSec * 1.3) + 0.1));
+      }
+      const altNorm = clampLocal(simState.altM / 600, 0, 1);
+      if(burnNow){
+        pressure = 0.9 + (1.85 * Math.max(0, thrustShape)) + (0.08 * Math.sin((tSec * 18) + 0.4));
+      }else if(!simState.landed){
+        pressure = 0.24 + (0.16 * altNorm) + (simState.mainDeployed ? 0.02 : 0.06) + (0.04 * Math.sin((tSec * 2.4) + 0.9));
+      }else{
+        pressure = 0.22 + (0.02 * Math.sin((tSec * 1.4) + 0.2));
+      }
+      return {thrust, pressure:clampLocal(pressure, 0.1, 3.1)};
+    }
+    // Catches the flight up to now and reads its sensors.
+    function runSimFlight(now, tSec, profile){
+      if(simState.physicsLastMs <= 0) startSimFlightPhysics(now, profile);
+      const prevPhysicsMs = simState.physicsLastMs || now;
+      const rawDtSec = (now - prevPhysicsMs) / 1000;
+      // Browsers slow the timers of a background tab to one tick per second or per minute. Integrate the whole
+      // gap in the same 20 ms steps, or the vehicle would hang in the air while T+ keeps counting.
+      const dtSec = clampLocal(isFinite(rawDtSec) ? rawDtSec : 0.02, 0.005, 600);
+      const steps = Math.max(1, Math.ceil(dtSec / 0.02));
+      const stepDt = dtSec / steps;
+      const rollStart = simState.rollDeg;
+      const pitchStart = simState.pitchDeg;
+      const yawStart = simState.yawDeg;
+      for(let i=0;i<steps;i++){
+        stepSimFlight(prevPhysicsMs + Math.round((i + 1) * stepDt * 1000), stepDt, profile);
+      }
+      simState.physicsLastMs = now;
+
+      const tFlightNow = Math.max(0, (now - simState.flightStartMs) / 1000);
+      const burnNow = tFlightNow < profile.burnSec;
+      return Object.assign(
+        {burnNow, gps:readSimGps(now, tSec, burnNow)},
+        readSimMotionSensors(now, tSec, burnNow, profile.araeaFlight, {prevPhysicsMs, rollStart, pitchStart, yawStart}),
+        readSimMotorSensors(tFlightNow, tSec, burnNow, profile)
+      );
+    }
+    function readSimPadSensors(tSec, {padPitchDeg, padHeadingDeg}){
+      simState.rollDeg = 0;
+      simState.pitchDeg = padPitchDeg;
+      simState.yawDeg = padHeadingDeg;
+      const {lat, lon, altM} = SIM_LAUNCH_SITE;
+      return Object.assign({
+        burnNow:false,
+        gps:{lat, lon, alt:altM},
+        gx:0,
+        gy:0,
+        gz:0,
+        pressure:0.22 + (0.01 * Math.sin((tSec * 1.3) + 0.2)),
+        thrust:0.12 + (0.005 * Math.sin((tSec * 1.9) + 0.4))
+      }, buildSimImuSpecificForce(0, 0, 0, 0, padPitchDeg, padHeadingDeg));
+    }
+    function updateSimFlightPhase(now, hasFlight, burnNow){
       if(hasFlight){
         let nextPhase = "COASTING";
         if(simState.landed) nextPhase = "LANDED";
         else if(simState.apogeeMs || simState.velU < -0.5) nextPhase = "DESCENT";
-        else if(simBurnActive) nextPhase = "POWERED_FLIGHT";
+        else if(burnNow) nextPhase = "POWERED_FLIGHT";
         if(nextPhase !== simState.flightPhase){
           simState.flightPhase = nextPhase;
           simState.flightPhaseStartedMs = now;
@@ -4239,6 +4277,8 @@
         simState.flightPhase = "PRE_FLIGHT";
         simState.flightPhaseStartedMs = now;
       }
+    }
+    function updateSimStageSeparation(now){
       if(simState.stageSeparationStartedMs){
         const separationElapsedMs = Math.max(0, now - simState.stageSeparationStartedMs);
         cameraStageSeparationProgress = clampLocal(separationElapsedMs / 1800, 0, 1);
@@ -4252,7 +4292,25 @@
         cameraStageSeparationProgress = 0;
         setCameraStageSeparating(false);
       }
-      simState.lastGeo = {lat:simLat, lon:simLon, alt:simAlt, ms:now};
+    }
+    function buildSimSample(){
+      const now = Date.now();
+      const parachuteMode = !!devParachuteDrop;
+      const araeaFlight = isAraeaFlightSimulation();
+      if(araeaFlight && !simState.araeaFlight) simState.araeaFlight = createAraeaFlightController();
+      updateSimSequence(now, parachuteMode, araeaFlight);
+
+      const tSec = now / 1000;
+      const profile = getSimFlightProfile(parachuteMode, araeaFlight);
+      if(parachuteMode && simState.flightStartMs == null){
+        simState.flightStartMs = now; // T-0 release point
+        simState.physicsLastMs = 0;
+      }
+      const hasFlight = (simState.flightStartMs != null);
+      const sensors = hasFlight ? runSimFlight(now, tSec, profile) : readSimPadSensors(tSec, profile);
+      updateSimFlightPhase(now, hasFlight, sensors.burnNow);
+      updateSimStageSeparation(now);
+      simState.lastGeo = {lat:sensors.gps.lat, lon:sensors.gps.lon, alt:sensors.gps.alt, ms:now};
 
       const simTd = (simState.st === 1)
         ? -Math.max(0, simState.cdMs)
@@ -4272,7 +4330,6 @@
       const flightAgeSec = simState.flightStartMs ? Math.max(0, (now - simState.flightStartMs) / 1000) : 0;
       const batteryV = clampLocal(4.18 - (flightAgeSec * 0.00045), 3.72, 4.18);
       const batteryPct = Math.round(clampLocal(((batteryV - 3.55) / 0.65) * 100, 0, 100));
-      const motorPressureMpa = pressure;
       const atmosphereRatio = Math.max(0.01, 1 - (Math.max(0, simState.altM) / 44330));
       const baroPressureMpa = clampLocal(
         (0.101325 * Math.pow(atmosphereRatio, 5.255)) +
@@ -4283,12 +4340,12 @@
       return {
         op_mode:getSettingsOperationModeValue(),
         data_mode:normalizeDataModeValue(getSettingsOperationModeValue(), "daq"),
-        t: thrust,
+        t: sensors.thrust,
         p:baroPressureMpa,
         p_mpa:baroPressureMpa,
         baro_pressure_mpa:baroPressureMpa,
-        dp:motorPressureMpa,
-        motor_pressure_mpa:motorPressureMpa,
+        dp:sensors.pressure,
+        motor_pressure_mpa:sensors.pressure,
         alt_m:simState.altM,
         altitude_m:simState.altM,
         speed_mps:speedMps,
@@ -4296,12 +4353,12 @@
         velocity_e_mps:simState.velE,
         velocity_n_mps:simState.velN,
         velocity_u_mps:simState.velU,
-        ax,
-        ay,
-        az,
-        gx,
-        gy,
-        gz,
+        ax: sensors.ax,
+        ay: sensors.ay,
+        az: sensors.az,
+        gx: sensors.gx,
+        gy: sensors.gy,
+        gz: sensors.gz,
         gr:simState.rollDeg,
         gp:simState.pitchDeg,
         gyw:simState.yawDeg,
@@ -4310,7 +4367,7 @@
         lt: 10,
         hz: SIM_SAMPLE_HZ,
         ct: 2000,
-        chip_temp_c:31.5 + (simBurnActive ? 1.8 : 0.4 * Math.sin(tSec * 0.12)),
+        chip_temp_c:31.5 + (sensors.burnNow ? 1.8 : 0.4 * Math.sin(tSec * 0.12)),
         chip_temp_ok:1,
         s: araeaFlight ? 1 : (hasFlight ? 0 : 1),
         ic: 1,
@@ -4325,7 +4382,7 @@
         ip:1,
         bo:1,
         sr:1,
-        lc_raw:Math.round(thrust * 6510),
+        lc_raw:Math.round(sensors.thrust * 6510),
         lc_raw_ok:1,
         lc_ready:1,
         lc_sat:0,
@@ -4339,9 +4396,9 @@
         gps_seen:1,
         gps_age_ms:0,
         gps_time_valid:1,
-        gps_lat: simLat,
-        gps_lon: simLon,
-        gps_alt: simAlt,
+        gps_lat: sensors.gps.lat,
+        gps_lon: sensors.gps.lon,
+        gps_alt: sensors.gps.alt,
         flight_phase:simState.flightPhase,
         flight_phase_code:phaseCode,
         apogee_m:simState.apogeeM,

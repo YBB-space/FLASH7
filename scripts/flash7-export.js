@@ -305,41 +305,21 @@
       areaAlpha:flightCard ? 22000 : 32000
     };
   }
-  function buildChartXml(sheetName, startRow, endRow, chartTitle, seriesCol, seriesNameCell, axisYTitle, lineColor, majorUnit, xMajorUnit, xNumFmt, axisXTitle, xMin, xMax, yMin, yMax, xTickSkip, xLabelCol, hideXGridlines, cardStyle, chartSubtitle){
-    const xCol = xLabelCol || "A";
-    const xRange = sheetName + "!$" + xCol + "$" + startRow + ":$" + xCol + "$" + endRow;
-    const seriesRange = sheetName + "!$" + seriesCol + "$" + startRow + ":$" + seriesCol + "$" + endRow;
-    const titleText = escapeXmlText(chartTitle || "");
-    const yTitleText = escapeXmlText(axisYTitle || "");
-    const xTitleText = escapeXmlText(axisXTitle || "time");
-    const lineHex = escapeXmlText(lineColor || "3B82F6");
-    const unitVal = (majorUnit && isFinite(majorUnit) && majorUnit > 0) ? Number(majorUnit.toFixed(6)) : null;
-    const xUnitVal = (xMajorUnit && isFinite(xMajorUnit) && xMajorUnit > 0) ? Number(xMajorUnit.toFixed(6)) : null;
-    const xMinVal = (xMin != null && isFinite(xMin)) ? Number(xMin.toFixed(6)) : null;
-    const xMaxVal = (xMax != null && isFinite(xMax)) ? Number(xMax.toFixed(6)) : null;
-    const yMinVal = (yMin != null && isFinite(yMin)) ? Number(yMin.toFixed(6)) : null;
-    const yMaxVal = (yMax != null && isFinite(yMax)) ? Number(yMax.toFixed(6)) : null;
-    const xFmt = escapeXmlText(xNumFmt || "0.0");
-    const theme = buildChartVisualTheme(cardStyle, chartSubtitle);
-    const xGridlineXml = hideXGridlines ? "" : theme.majorGridlinesXml;
-    const axisBase = 120000 + (seriesCol.charCodeAt(0) - 64) * 10;
-    const xAxisId = axisBase + 1;
-    const yAxisId = axisBase + 2;
-    return '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ' +
-      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
-      (theme.flightCard ? '<c:lang val="en-US"/><c:roundedCorners val="0"/>' : '') +
-      '<c:chart>' +
-      theme.chartTitleXml(titleText) +
-      '<c:autoTitleDeleted val="0"/>' +
-      '<c:plotArea>' +
-      theme.plotAreaLayout +
-      '<c:areaChart>' +
-      '<c:grouping val="standard"/>' +
-      '<c:ser>' +
-      '<c:idx val="0"/><c:order val="0"/>' +
-      '<c:tx><c:strRef><c:f>' + seriesNameCell + '</c:f></c:strRef></c:tx>' +
-      '<c:spPr>' +
+  function buildChartSeriesXml(index, nameCell, shapeXml, xRange, valueRange){
+    return '<c:ser>' +
+      '<c:idx val="' + index + '"/><c:order val="' + index + '"/>' +
+      '<c:tx><c:strRef><c:f>' + nameCell + '</c:f></c:strRef></c:tx>' +
+      shapeXml +
+      '<c:cat><c:numRef><c:f>' + xRange + '</c:f></c:numRef></c:cat>' +
+      '<c:val><c:numRef><c:f>' + valueRange + '</c:f></c:numRef></c:val>' +
+      '</c:ser>';
+  }
+  function buildChartLineShapeXml(theme, lineHex){
+    return '<c:spPr><a:ln w="' + theme.lineWidth + '" cap="rnd"><a:solidFill><a:srgbClr val="' + lineHex + '"/></a:solidFill><a:round/></a:ln></c:spPr>' +
+      '<c:marker><c:symbol val="none"/></c:marker>';
+  }
+  function buildChartAreaShapeXml(theme, lineHex){
+    return '<c:spPr>' +
       '<a:gradFill rotWithShape="1">' +
       '<a:gsLst>' +
       '<a:gs pos="0"><a:srgbClr val="' + lineHex + '"><a:alpha val="' + theme.areaAlpha + '"/></a:srgbClr></a:gs>' +
@@ -348,99 +328,49 @@
       '<a:lin ang="5400000" scaled="1"/>' +
       '</a:gradFill>' +
       '<a:ln><a:noFill/></a:ln>' +
-      '</c:spPr>' +
-      '<c:cat><c:numRef><c:f>' + xRange + '</c:f></c:numRef></c:cat>' +
-      '<c:val><c:numRef><c:f>' + seriesRange + '</c:f></c:numRef></c:val>' +
-      '</c:ser>' +
-      '<c:dLbls><c:delete val="1"/></c:dLbls>' +
-      '<c:axId val="' + xAxisId + '"/><c:axId val="' + yAxisId + '"/>' +
-      '</c:areaChart>' +
-      '<c:lineChart>' +
-      '<c:grouping val="standard"/>' +
-      '<c:ser>' +
-      '<c:idx val="1"/><c:order val="1"/>' +
-      '<c:tx><c:strRef><c:f>' + seriesNameCell + '</c:f></c:strRef></c:tx>' +
-      '<c:spPr><a:ln w="' + theme.lineWidth + '" cap="rnd"><a:solidFill><a:srgbClr val="' + lineHex + '"/></a:solidFill><a:round/></a:ln></c:spPr>' +
-      '<c:marker><c:symbol val="none"/></c:marker>' +
-      '<c:cat><c:numRef><c:f>' + xRange + '</c:f></c:numRef></c:cat>' +
-      '<c:val><c:numRef><c:f>' + seriesRange + '</c:f></c:numRef></c:val>' +
-      '</c:ser>' +
-      '<c:dLbls><c:delete val="1"/></c:dLbls>' +
-      '<c:axId val="' + xAxisId + '"/><c:axId val="' + yAxisId + '"/>' +
-      '</c:lineChart>' +
-      '<c:catAx>' +
-      '<c:axId val="' + xAxisId + '"/>' +
-      '<c:scaling><c:orientation val="minMax"/></c:scaling>' +
-      '<c:delete val="0"/>' +
-      '<c:axPos val="b"/>' +
-      xGridlineXml +
-      theme.axisTitleXml(xTitleText) +
-      '<c:numFmt formatCode="' + xFmt + '" sourceLinked="0"/>' +
-      '<c:majorTickMark val="out"/>' +
-      '<c:minorTickMark val="none"/>' +
-      '<c:tickLblPos val="nextTo"/>' +
-      theme.axisShapeXml + theme.axisTextXml +
-      '<c:crossAx val="' + yAxisId + '"/>' +
-      '<c:crosses val="autoZero"/>' +
-      (xTickSkip && xTickSkip > 1 ? ('<c:tickLblSkip val="' + xTickSkip + '"/><c:tickMarkSkip val="' + xTickSkip + '"/>') : '') +
-      '</c:catAx>' +
-      '<c:valAx>' +
-      '<c:axId val="' + yAxisId + '"/>' +
-      '<c:scaling><c:orientation val="minMax"/>' +
-      (yMinVal != null ? ('<c:min val="' + yMinVal + '"/>') : '') +
-      (yMaxVal != null ? ('<c:max val="' + yMaxVal + '"/>') : '') +
-      '</c:scaling>' +
-      '<c:delete val="0"/>' +
-      '<c:axPos val="l"/>' +
-      theme.majorGridlinesXml +
-      theme.axisTitleXml(yTitleText) +
-      '<c:numFmt formatCode="General" sourceLinked="1"/>' +
-      '<c:majorTickMark val="out"/>' +
-      '<c:minorTickMark val="none"/>' +
-      '<c:tickLblPos val="nextTo"/>' +
-      theme.axisShapeXml + theme.axisTextXml +
-      '<c:crossAx val="' + xAxisId + '"/>' +
-      '<c:crosses val="autoZero"/>' +
-      (unitVal ? ('<c:majorUnit val="' + unitVal + '"/>') : '') +
-      '</c:valAx>' + theme.plotAreaShapeXml +
-      '</c:plotArea>' +
-      '<c:plotVisOnly val="1"/>' +
-      '<c:dispBlanksAs val="gap"/>' +
-      '</c:chart>' + theme.chartSpaceShapeXml +
-      '</c:chartSpace>';
+      '</c:spPr>';
   }
-  function buildChartXmlMultiSeries(sheetName, startRow, endRow, chartTitle, seriesDefs, axisYTitle, majorUnit, xMajorUnit, xNumFmt, axisXTitle, xMin, xMax, yMin, yMax, xTickSkip, xLabelCol, hideXGridlines, cardStyle, chartSubtitle){
-    const xCol = xLabelCol || "A";
-    const xRange = sheetName + "!$" + xCol + "$" + startRow + ":$" + xCol + "$" + endRow;
-    const titleText = escapeXmlText(chartTitle || "");
-    const yTitleText = escapeXmlText(axisYTitle || "");
-    const xTitleText = escapeXmlText(axisXTitle || "time");
+  // One series is drawn as a line over a faded area, several series as plain lines with a legend.
+  function buildChartXml(sheet, conf, seriesDefs){
+    const xCol = sheet.xLabelCol || "A";
+    const rangeOf = (col)=>sheet.sheetName + "!$" + col + "$" + sheet.startRow + ":$" + col + "$" + sheet.endRow;
+    const xRange = rangeOf(xCol);
+    const titleText = escapeXmlText(conf.title || "");
+    const yTitleText = escapeXmlText(conf.axisYTitle || "");
+    const xTitleText = escapeXmlText(sheet.axisTitleX || "time");
+    const {majorUnit, yMin, yMax} = conf;
+    const {xTickSkip} = sheet;
     const unitVal = (majorUnit && isFinite(majorUnit) && majorUnit > 0) ? Number(majorUnit.toFixed(6)) : null;
     const yMinVal = (yMin != null && isFinite(yMin)) ? Number(yMin.toFixed(6)) : null;
     const yMaxVal = (yMax != null && isFinite(yMax)) ? Number(yMax.toFixed(6)) : null;
-    const xFmt = escapeXmlText(xNumFmt || "0.0");
-    const theme = buildChartVisualTheme(cardStyle, chartSubtitle);
-    const xGridlineXml = hideXGridlines ? "" : theme.majorGridlinesXml;
-    const list = Array.isArray(seriesDefs) ? seriesDefs.filter((s)=>s && s.col && s.nameCell) : [];
+    const xFmt = escapeXmlText(sheet.xNumFmt || "0.0");
+    const theme = buildChartVisualTheme(conf.cardStyle || sheet.cardStyle || "", conf.subtitle || "");
+    const xGridlineXml = (conf.hideXGridlines || sheet.hideXGridlines) ? "" : theme.majorGridlinesXml;
+    const multiple = seriesDefs.length > 1;
+    const list = multiple ? seriesDefs.filter((s)=>s && s.col && s.nameCell) : seriesDefs;
     const firstCol = list.length ? list[0].col : "B";
-    const axisBase = 130000 + (firstCol.charCodeAt(0) - 64) * 10;
+    const axisBase = (multiple ? 130000 : 120000) + (firstCol.charCodeAt(0) - 64) * 10;
     const xAxisId = axisBase + 1;
     const yAxisId = axisBase + 2;
-    let seriesXml = "";
-    for(let i = 0; i < list.length; i++){
-      const def = list[i];
-      const lineHex = escapeXmlText(def.color || "3B82F6");
-      const seriesRange = sheetName + "!$" + def.col + "$" + startRow + ":$" + def.col + "$" + endRow;
-      seriesXml +=
-        '<c:ser>' +
-        '<c:idx val="' + i + '"/><c:order val="' + i + '"/>' +
-        '<c:tx><c:strRef><c:f>' + def.nameCell + '</c:f></c:strRef></c:tx>' +
-        '<c:spPr><a:ln w="' + theme.lineWidth + '" cap="rnd"><a:solidFill><a:srgbClr val="' + lineHex + '"/></a:solidFill><a:round/></a:ln></c:spPr>' +
-        '<c:marker><c:symbol val="none"/></c:marker>' +
-        '<c:cat><c:numRef><c:f>' + xRange + '</c:f></c:numRef></c:cat>' +
-        '<c:val><c:numRef><c:f>' + seriesRange + '</c:f></c:numRef></c:val>' +
-        '</c:ser>';
-    }
+    const plotEndXml = '<c:dLbls><c:delete val="1"/></c:dLbls>' +
+      '<c:axId val="' + xAxisId + '"/><c:axId val="' + yAxisId + '"/>';
+    const lineOf = (def, index)=>buildChartSeriesXml(
+      index, def.nameCell, buildChartLineShapeXml(theme, escapeXmlText(def.color || "3B82F6")), xRange, rangeOf(def.col));
+    const plotXml = multiple
+      ? '<c:lineChart>' +
+        '<c:grouping val="standard"/>' +
+        '<c:varyColors val="0"/>' +
+        list.map(lineOf).join("") + plotEndXml +
+        '</c:lineChart>'
+      : '<c:areaChart>' +
+        '<c:grouping val="standard"/>' +
+        buildChartSeriesXml(0, list[0].nameCell, buildChartAreaShapeXml(theme, escapeXmlText(list[0].color || "3B82F6")), xRange, rangeOf(list[0].col)) +
+        plotEndXml +
+        '</c:areaChart>' +
+        '<c:lineChart>' +
+        '<c:grouping val="standard"/>' +
+        lineOf(list[0], 1) + plotEndXml +
+        '</c:lineChart>';
     return '<?xml version="1.0" encoding="UTF-8"?>' +
       '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ' +
       'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
@@ -450,13 +380,7 @@
       '<c:autoTitleDeleted val="0"/>' +
       '<c:plotArea>' +
       theme.plotAreaLayout +
-      '<c:lineChart>' +
-      '<c:grouping val="standard"/>' +
-      '<c:varyColors val="0"/>' +
-      seriesXml +
-      '<c:dLbls><c:delete val="1"/></c:dLbls>' +
-      '<c:axId val="' + xAxisId + '"/><c:axId val="' + yAxisId + '"/>' +
-      '</c:lineChart>' +
+      plotXml +
       '<c:catAx>' +
       '<c:axId val="' + xAxisId + '"/>' +
       '<c:scaling><c:orientation val="minMax"/></c:scaling>' +
@@ -493,7 +417,7 @@
       (unitVal ? ('<c:majorUnit val="' + unitVal + '"/>') : '') +
       '</c:valAx>' + theme.plotAreaShapeXml +
       '</c:plotArea>' +
-      theme.legendXml +
+      (multiple ? theme.legendXml : "") +
       '<c:plotVisOnly val="1"/>' +
       '<c:dispBlanksAs val="gap"/>' +
       '</c:chart>' + theme.chartSpaceShapeXml +
@@ -703,27 +627,14 @@
       const chart5 = chart && chart.chart5 ? chart.chart5 : null;
       const chart6 = chart && chart.chart6 ? chart.chart6 : null;
       const buildChartFile = (conf)=>{
-        const hideXGridlines = !!((conf && conf.hideXGridlines) || (chart && chart.hideXGridlines));
-        const cardStyle = (conf && conf.cardStyle) || (chart && chart.cardStyle) || "";
-        const subtitle = (conf && conf.subtitle) || "";
-        if(conf && Array.isArray(conf.series) && conf.series.length > 1){
-          return buildChartXmlMultiSeries(
-            chart.sheetName, chart.startRow, chart.endRow, conf.title, conf.series, conf.axisYTitle,
-            conf.majorUnit, chart.xMajorUnit, chart.xNumFmt, chart.axisTitleX,
-            chart.xMin, chart.xMax, conf.yMin, conf.yMax, chart.xTickSkip, chart.xLabelCol, hideXGridlines,
-            cardStyle, subtitle
-          );
-        }
-        const one = (conf && Array.isArray(conf.series) && conf.series.length) ? conf.series[0] : null;
-        const col = one && one.col ? one.col : "B";
-        const nameCell = one && one.nameCell ? one.nameCell : (chart.sheetName + "!$" + col + "$1");
-        const color = one && one.color ? one.color : "3B82F6";
-        return buildChartXml(
-          chart.sheetName, chart.startRow, chart.endRow, conf ? conf.title : "", col, nameCell, conf ? conf.axisYTitle : "", color,
-          conf ? conf.majorUnit : null, chart.xMajorUnit, chart.xNumFmt, chart.axisTitleX, chart.xMin, chart.xMax,
-          conf ? conf.yMin : null, conf ? conf.yMax : null, chart.xTickSkip, chart.xLabelCol, hideXGridlines,
-          cardStyle, subtitle
-        );
+        if(Array.isArray(conf.series) && conf.series.length > 1) return buildChartXml(chart, conf, conf.series);
+        const one = (Array.isArray(conf.series) && conf.series[0]) || {};
+        const col = one.col || "B";
+        return buildChartXml(chart, conf, [{
+          col,
+          nameCell:one.nameCell || (chart.sheetName + "!$" + col + "$1"),
+          color:one.color
+        }]);
       };
       files.push({name:"xl/charts/chart1.xml", data:buildChartFile(chart1)});
       files.push({name:"xl/charts/chart2.xml", data:buildChartFile(chart2)});

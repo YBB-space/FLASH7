@@ -1,3 +1,28 @@
+    const APP_DATA_DB_NAME = "altis_flash7_app_data";
+    const APP_DATA_DB_VERSION = 1;
+    const APP_DATA_SESSION_GAP_MS = 5000;
+    const APP_DATA_CHUNK_SAMPLES = 200;
+    let appDataDbPromise = null;
+    let appDataSession = null;
+    let appDataPendingSamples = [];
+    let appDataLastStoredAtMs = 0;
+    let appDataFlushPromise = Promise.resolve();
+    let flightDataLoggingEnabled = false;
+    let flightDataLoggingPending = false;
+    let flightDataLoggingKnown = false;
+    let flightDataLoggingDesired = null;
+    // Ground/dual-stage telemetry carries an independent logging flag for
+    // each avionics board. Keep those flags separate so mission guards do not
+    // accidentally accept stage 1 logging as proof that stage 2 is logging.
+    const flightDataLoggingByStage = {1:null, 2:null};
+    let spiFlashProbePending = false;
+    let spiFlashProbeLastMs = 0;
+    let storagePreviewLastText = "";
+    let storagePreviewLastUiMs = 0;
+    let lastSequenceStorageGuardLevel = "unknown";
+
+    let flightLoggingGuardCheckPromise = null;
+
 
     function normalizeDataOrigin(data){
       const settingsMode = getSettingsOperationModeValue();
@@ -1230,14 +1255,8 @@
         stageNodes.length > 1;
       if(selector) selector.hidden = !visible;
       const selected = selectedRemoteStorageStage(overlay);
-      overlay.querySelectorAll("[data-storage-stage]").forEach((button)=>{
-        const stageNode = normalizeStorageStageNode(
-          button.getAttribute("data-storage-stage")
-        );
-        const active = visible && stageNode === selected;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-selected", active ? "true" : "false");
-      });
+      markActiveButtons(overlay.querySelectorAll("[data-storage-stage]"), (button)=>
+        visible && normalizeStorageStageNode(button.getAttribute("data-storage-stage")) === selected);
     }
 
     function updateRemoteSpiFlashInfo(info, requestedNodeId){
@@ -1293,6 +1312,16 @@
       return normalized;
     }
 
+    // read(response) runs inside the time limit, so downloads are limited as a whole.
+    function requestStorageHttp(path, timeoutMs, read, {base = getApiBaseForCommands(), init = {cache:"no-store"}} = {}){
+      return withRequestTimeout(timeoutMs, async (limit)=>
+        read(await fetch((base || "") + path, Object.assign({}, init, base ? {mode:"cors"} : {}, limit))));
+    }
+
+    async function storageHttpError(res){
+      return new Error((await res.text()) || ("HTTP " + res.status));
+    }
+
     async function fetchSpiFlashRemoteDataList(requestedNodeId){
       if(!isFlashLinkGroundStorageUi()){
         throw new Error("FLASH_LINK_REMOTE_NOT_ACTIVE");
@@ -1309,16 +1338,8 @@
         if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
         throw new Error("SERIAL_NOT_READY");
       }
-      const API_BASE = getApiBaseForCommands();
       const nodeQuery = stageNode ? ("?node=" + stageNode) : "";
-      const url = (API_BASE ? API_BASE : "") + "/storage/spi_flash/remote/list" + nodeQuery;
-      const ctrl = createAbortControllerSafe();
-      const timer = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, 12000) : null;
-      const opt = API_BASE
-        ? Object.assign({cache:"no-store", mode:"cors"}, ctrl ? {signal:ctrl.signal} : {})
-        : Object.assign({cache:"no-store"}, ctrl ? {signal:ctrl.signal} : {});
-      try{
-        const res = await fetch(url, opt);
+      return await requestStorageHttp("/storage/spi_flash/remote/list" + nodeQuery, 12000, async (res)=>{
         if(!res.ok) throw new Error("HTTP " + res.status);
         const info = await res.json();
         if(Number(info.list_available) === 0 || Number(info.list_complete) === 0){
@@ -1330,11 +1351,14 @@
           stage_node:stageNode || normalizeStorageStageNode(info.stage_node),
           items
         });
-      }catch(err){
-        throw err;
-      }finally{
-        if(timer) clearTimeout(timer);
-      }
+      });
+    }
+
+    async function readSpiFlashInfoReply(res){
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const info = await res.json();
+      updateSpiFlashStatusUi(info, null);
+      return info;
     }
 
     async function fetchSpiFlashDataList(){
@@ -1349,27 +1373,14 @@
         if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
         throw new Error("SERIAL_NOT_READY");
       }
-      const API_BASE = getApiBaseForCommands();
-      const url = (API_BASE ? API_BASE : "") + "/storage/spi_flash/list";
-      const ctrl = createAbortControllerSafe();
-      const timer = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, 3500) : null;
-      const opt = API_BASE
-        ? Object.assign({cache:"no-store", mode:"cors"}, ctrl ? {signal:ctrl.signal} : {})
-        : Object.assign({cache:"no-store"}, ctrl ? {signal:ctrl.signal} : {});
       try{
-        const res = await fetch(url, opt);
-        if(!res.ok) throw new Error("HTTP " + res.status);
-        const info = await res.json();
-        updateSpiFlashStatusUi(info, null);
-        return info;
+        return await requestStorageHttp("/storage/spi_flash/list", 3500, readSpiFlashInfoReply);
       }catch(err){
         const status = await fetchSpiFlashStatus().catch(()=>null);
         if(status && status.ready){
           return Object.assign({}, status, {items:[], list_unavailable:true});
         }
         throw err;
-      }finally{
-        if(timer) clearTimeout(timer);
       }
     }
 
@@ -2277,12 +2288,8 @@
         : '<p class="data-storage-empty">APP BIN이 없습니다.</p>';
       body.innerHTML = selectedView === "app" ? appHtml : boardHtml;
 
-      overlay.querySelectorAll("[data-data-origin-filter]").forEach((button)=>{
-        const active =
-          getDataListView(button.getAttribute("data-data-origin-filter")) === selectedView;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-selected", active ? "true" : "false");
-      });
+      markActiveButtons(overlay.querySelectorAll("[data-data-origin-filter]"), (button)=>
+        getDataListView(button.getAttribute("data-data-origin-filter")) === selectedView);
       syncRemoteStorageStageSelector(overlay);
       syncDataStorageActionButtons();
     }
@@ -2651,26 +2658,31 @@
 
     const SPI_FLASH_SERIAL_CHUNK_BYTES = 8192;
 
-    function parseSpiFlashStatusAckMessage(message){
+    // Storage replies are "<prefix> key=value ...". Returns readers for the fields, or null for another reply.
+    function readSpiFlashAckFields(message, prefix){
       const raw = String(message || "").trim();
-      const prefix = "SPI_FLASH_STATUS";
       if(raw.indexOf(prefix) !== 0) return null;
-
       const fields = {};
-      const tail = raw.slice(prefix.length).trim();
       const kvRegex = /([A-Za-z0-9_]+)=([^\s]+)/g;
       let match;
-      while((match = kvRegex.exec(tail))){
-        const key = String(match[1] || "").toLowerCase();
-        const value = String(match[2] || "");
-        fields[key] = value;
+      while((match = kvRegex.exec(raw.slice(prefix.length)))){
+        fields[match[1].toLowerCase()] = match[2];
       }
-      const parseNumber = (key, fallback)=>{
-        const v = fields[key];
-        if(v == null || v === "") return fallback;
-        const n = Number(v);
-        return isFinite(n) ? n : fallback;
+      const number = (key, fallback)=>{
+        const value = Number(fields[key]);
+        return isFinite(value) ? value : fallback;
       };
+      return {
+        number,
+        count:(key, fallback)=>Math.max(0, Math.floor(number(key, fallback || 0))),
+        text:(key, fallback)=>String(fields[key] || fallback)
+      };
+    }
+
+    function parseSpiFlashStatusAckMessage(message){
+      const fields = readSpiFlashAckFields(message, "SPI_FLASH_STATUS");
+      if(!fields) return null;
+      const parseNumber = fields.number;
 
       return {
         ok: 1,
@@ -2684,8 +2696,8 @@
         },
         capacity_bytes: parseNumber("capacity", 0),
         chip_capacity_bytes: parseNumber("chip_capacity", 0),
-        model: String(fields.model || "W25Q256JVEIQ"),
-        storage_kind: String(fields.kind || "external_spi_nor"),
+        model: fields.text("model", "W25Q256JVEIQ"),
+        storage_kind: fields.text("kind", "external_spi_nor"),
         used_bytes: parseNumber("used", 0),
         queue_bytes: parseNumber("queue", 0),
         record_count: parseNumber("records", 0),
@@ -2693,7 +2705,7 @@
         flush_count: parseNumber("flush", 0),
         session_count: parseNumber("sessions", 0),
         current_session_id: parseNumber("current_session", 0),
-        current_file: String(fields.current_file || ""),
+        current_file: fields.text("current_file", ""),
         record_hz: parseNumber("record_hz", 0),
         current_record_version: parseNumber("record_ver", 3),
         current_record_bytes: parseNumber("record_bytes", 68),
@@ -2701,113 +2713,72 @@
       };
     }
 
-    function parseSpiFlashItemAckMessage(message){
-      const raw = String(message || "").trim();
-      const prefix = "SPI_FLASH_ITEM";
-      if(raw.indexOf(prefix) !== 0) return null;
-      const fields = {};
-      const kvRegex = /([A-Za-z0-9_]+)=([^\s]+)/g;
-      let match;
-      while((match = kvRegex.exec(raw.slice(prefix.length)))){
-        fields[String(match[1] || "").toLowerCase()] = String(match[2] || "");
-      }
-      const num = (key, fallback)=>{
-        const value = Number(fields[key]);
-        return isFinite(value) ? value : fallback;
+    function readSpiFlashSessionItem(fields, fallbackName){
+      return {
+        name:fields.text("name", fallbackName),
+        offset:fields.count("off"),
+        bytes:fields.count("bytes"),
+        records:fields.count("records"),
+        session_id:fields.count("session"),
+        current:fields.number("current", 0) ? 1 : 0,
+        protocol:fields.count("protocol"),
+        timebase:fields.count("timebase"),
+        meta:fields.count("meta"),
+        build:fields.count("build"),
+        started_at_ms:fields.count("started"),
+        sync_id:fields.count("sync_id"),
+        sync_anchor_ms:fields.count("sync_anchor"),
+        stage_node:fields.count("stage_node"),
+        sync_version:fields.count("sync_version"),
+        sync_flags:fields.count("sync_flags")
       };
-      const count = Math.max(0, Math.floor(num("count", 0)));
+    }
+
+    function parseSpiFlashItemAckMessage(message){
+      const fields = readSpiFlashAckFields(message, "SPI_FLASH_ITEM");
+      if(!fields) return null;
+      const count = fields.count("count");
       if(count === 0) return {count, idx:0, item:null};
-      const idx = Math.max(0, Math.floor(num("idx", 0)));
+      const idx = fields.count("idx");
       return {
         count,
         idx,
-        item:{
-          name:String(fields.name || ("DATA-" + String(idx + 1).padStart(4, "0"))),
-          offset:Math.max(0, Math.floor(num("off", 0))),
-          bytes:Math.max(0, Math.floor(num("bytes", 0))),
-          records:Math.max(0, Math.floor(num("records", 0))),
-          session_id:Math.max(0, Math.floor(num("session", 0))),
-          current:num("current", 0) ? 1 : 0,
-          protocol:Math.max(0, Math.floor(num("protocol", 0))),
-          timebase:Math.max(0, Math.floor(num("timebase", 0))),
-          meta:Math.max(0, Math.floor(num("meta", 0))),
-          build:Math.max(0, Math.floor(num("build", 0))),
-          started_at_ms:Math.max(0, Math.floor(num("started", 0))),
-          sync_id:Math.max(0, Math.floor(num("sync_id", 0))),
-          sync_anchor_ms:Math.max(0, Math.floor(num("sync_anchor", 0))),
-          stage_node:Math.max(0, Math.floor(num("stage_node", 0))),
-          sync_version:Math.max(0, Math.floor(num("sync_version", 0))),
-          sync_flags:Math.max(0, Math.floor(num("sync_flags", 0)))
-        }
+        item:readSpiFlashSessionItem(fields, "DATA-" + String(idx + 1).padStart(4, "0"))
       };
     }
 
     function parseSpiFlashRemoteItemAckMessage(message){
-      const raw = String(message || "").trim();
-      const prefix = "SPI_FLASH_REMOTE_ITEM";
-      if(raw.indexOf(prefix) !== 0) return null;
-      const fields = {};
-      const kvRegex = /([A-Za-z0-9_]+)=([^\s]+)/g;
-      let match;
-      while((match = kvRegex.exec(raw.slice(prefix.length)))){
-        fields[String(match[1] || "").toLowerCase()] = String(match[2] || "");
-      }
-      const num = (key, fallback)=>{
-        const value = Number(fields[key]);
-        return isFinite(value) ? value : fallback;
-      };
-      const count = Math.max(0, Math.floor(num("count", 0)));
-      const idx = Math.max(0, Math.floor(num("idx", 0)));
+      const fields = readSpiFlashAckFields(message, "SPI_FLASH_REMOTE_ITEM");
+      if(!fields) return null;
+      const count = fields.count("count");
+      const idx = fields.count("idx");
       const status = {
-        stage_node:Math.max(0, Math.floor(num("node", 0))),
-        ready:num("ready", 0) ? 1 : 0,
-        capacity_bytes:Math.max(0, Math.floor(num("capacity", 0))),
-        chip_capacity_bytes:Math.max(0, Math.floor(num("capacity", 0))),
-        used_bytes:Math.max(0, Math.floor(num("used", 0))),
-        record_count:Math.max(0, Math.floor(num("total_records", num("records", 0)))),
-        record_hz:Math.max(1, Math.floor(num("record_hz", 200)))
+        stage_node:fields.count("node"),
+        ready:fields.number("ready", 0) ? 1 : 0,
+        capacity_bytes:fields.count("capacity"),
+        chip_capacity_bytes:fields.count("capacity"),
+        used_bytes:fields.count("used"),
+        record_count:fields.count("total_records", fields.number("records", 0)),
+        record_hz:Math.max(1, fields.count("record_hz", 200))
       };
       if(count === 0) return {count, idx:0, item:null, status};
       return {
         count,
         idx,
         status,
-        item:{
-          name:String(fields.name || ("FLASH7_REMOTE_" + String(idx + 1).padStart(4, "0"))),
-          offset:Math.max(0, Math.floor(num("off", 0))),
-          bytes:Math.max(0, Math.floor(num("bytes", 0))),
-          records:Math.max(0, Math.floor(num("records", 0))),
-          session_id:Math.max(0, Math.floor(num("session", 0))),
-          current:num("current", 0) ? 1 : 0,
-          protocol:Math.max(0, Math.floor(num("protocol", 0))),
-          timebase:Math.max(0, Math.floor(num("timebase", 0))),
-          meta:Math.max(0, Math.floor(num("meta", 0))),
-          build:Math.max(0, Math.floor(num("build", 0))),
-          started_at_ms:Math.max(0, Math.floor(num("started", 0))),
-          sync_id:Math.max(0, Math.floor(num("sync_id", 0))),
-          sync_anchor_ms:Math.max(0, Math.floor(num("sync_anchor", 0))),
-          stage_node:Math.max(0, Math.floor(num("stage_node", 0))),
-          sync_version:Math.max(0, Math.floor(num("sync_version", 0))),
-          sync_flags:Math.max(0, Math.floor(num("sync_flags", 0))),
-          remote:true
-        }
+        item:Object.assign(
+          readSpiFlashSessionItem(fields, "FLASH7_REMOTE_" + String(idx + 1).padStart(4, "0")),
+          {remote:true}
+        )
       };
     }
 
     async function fetchSpiFlashItemViaSerial(idx){
       const wantedIdx = Math.max(0, Math.floor(Number(idx) || 0));
-      const waiter = createSerialAckWaiter((evt)=>{
-        if(evt.kind === "err") return true;
-        if(evt.kind !== "ack") return false;
-        const parsed = parseSpiFlashItemAckMessage(evt.message);
+      const reply = await requestSerialReply("/storage/spi_flash/list?idx=" + wantedIdx, matchSerialAck((message)=>{
+        const parsed = parseSpiFlashItemAckMessage(message);
         return !!parsed && (parsed.count === 0 || parsed.idx === wantedIdx);
-      }, 2000);
-      const wrote = await serialWriteLine("/storage/spi_flash/list?idx=" + wantedIdx);
-      if(!wrote){
-        cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        throw new Error("SERIAL_WRITE_FAIL");
-      }
-      const reply = await waiter.promise;
+      }), 2000);
       if(!reply.ok) throw new Error(reply.message || "SERIAL_LIST_FAIL");
       const parsed = parseSpiFlashItemAckMessage(reply.message);
       if(!parsed) throw new Error("SERIAL_LIST_PARSE_FAIL");
@@ -2831,23 +2802,14 @@
     async function fetchSpiFlashRemoteItemViaSerial(idx, requestedNodeId){
       const wantedIdx = Math.max(0, Math.floor(Number(idx) || 0));
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      const waiter = createSerialAckWaiter((evt)=>{
-        if(evt.kind === "err") return true;
-        if(evt.kind !== "ack") return false;
-        const parsed = parseSpiFlashRemoteItemAckMessage(evt.message);
+      const command = "/storage/spi_flash/remote/list?idx=" + wantedIdx +
+        (stageNode ? ("&node=" + stageNode) : "");
+      const reply = await requestSerialReply(command, matchSerialAck((message)=>{
+        const parsed = parseSpiFlashRemoteItemAckMessage(message);
         return !!parsed &&
           (!stageNode || Number(parsed.status && parsed.status.stage_node || 0) === stageNode) &&
           (parsed.count === 0 || parsed.idx === wantedIdx);
-      }, 4200);
-      const wrote = await serialWriteLine(
-        "/storage/spi_flash/remote/list?idx=" + wantedIdx +
-        (stageNode ? ("&node=" + stageNode) : "")
-      );
-      if(!wrote){
-        cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        throw new Error("SERIAL_WRITE_FAIL");
-      }
-      const reply = await waiter.promise;
+      }), 4200);
       if(!reply.ok) throw new Error(reply.message || "SERIAL_REMOTE_LIST_FAIL");
       const parsed = parseSpiFlashRemoteItemAckMessage(reply.message);
       if(!parsed) throw new Error("SERIAL_REMOTE_LIST_PARSE_FAIL");
@@ -3027,16 +2989,11 @@
       if(!canUseSerialForSpiFlash()){
         throw new Error("SERIAL_NOT_READY");
       }
-      const waiter = createSerialAckWaiter((evt)=>{
-        if(evt.kind === "err") return true;
-        return evt.kind === "ack" && String(evt.message || "").indexOf("SPI_FLASH_STATUS") === 0;
-      }, 1600);
-      const wrote = await serialWriteLine("/storage/spi_flash/status");
-      if(!wrote){
-        cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        throw new Error("SERIAL_WRITE_FAIL");
-      }
-      const reply = await waiter.promise;
+      const reply = await requestSerialReply(
+        "/storage/spi_flash/status",
+        matchSerialAck((message)=>message.indexOf("SPI_FLASH_STATUS") === 0),
+        1600
+      );
       if(!reply.ok){
         throw new Error(reply.message || reply.kind || "SERIAL_FAIL");
       }
@@ -3057,19 +3014,14 @@
       const cmd = "/storage/spi_flash/read?off=" + offInt + "&len=" + lenInt;
       let lastErr = null;
       for(let attempt = 0; attempt < 4; attempt++){
-        const waiter = createSerialAckWaiter((evt)=>{
+        const reply = await requestSerialReply(cmd, (evt)=>{
           const message = String(evt.message || "");
           if(evt.kind === "err"){
             return message.indexOf("SPI_FLASH_READ") === 0 ||
               message.indexOf("SPI_FLASH_CHUNK") === 0;
           }
           return evt.kind === "ack" && message.indexOf("SPI_FLASH_CHUNK") === 0;
-        }, 6500);
-        const wrote = await serialWriteLine(cmd, {log:false, timeoutMs:2400});
-        if(!wrote){
-          cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        }
-        const reply = await waiter.promise;
+        }, 6500, {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
         try{
           if(!reply.ok){
             throw new Error(reply.message || reply.kind || "SERIAL_CHUNK_FAIL");
@@ -3110,19 +3062,14 @@
         (stageNode ? ("&node=" + stageNode) : "");
       let lastErr = null;
       for(let attempt = 0; attempt < 4; attempt++){
-        const waiter = createSerialAckWaiter((evt)=>{
+        const reply = await requestSerialReply(cmd, (evt)=>{
           const message = String(evt.message || "");
           if(evt.kind === "err"){
             return message.indexOf("SPI_FLASH_REMOTE_CHUNK") === 0;
           }
           return evt.kind === "ack" &&
             message.indexOf("SPI_FLASH_REMOTE_CHUNK") === 0;
-        }, 6500);
-        const wrote = await serialWriteLine(cmd, {log:false, timeoutMs:2400});
-        if(!wrote){
-          cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        }
-        const reply = await waiter.promise;
+        }, 6500, {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
         try{
           if(!reply.ok){
             throw new Error(reply.message || reply.kind || "SERIAL_REMOTE_CHUNK_FAIL");
@@ -3203,37 +3150,27 @@
         if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
         throw new Error("SERIAL_NOT_READY");
       }
-      const API_BASE = getApiBaseForCommands();
+      const base = getApiBaseForCommands();
       const offInt = Math.max(0, Math.floor(Number(off) || 0));
       const lenInt = Math.max(1, Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, Math.floor(Number(len) || 0)));
-      const url = (API_BASE ? API_BASE : "") + "/storage/spi_flash/remote/read?off=" + offInt +
+      const path = "/storage/spi_flash/remote/read?off=" + offInt +
         "&len=" + lenInt + (stageNode ? ("&node=" + stageNode) : "");
       let lastErr = null;
       for(let attempt = 0; attempt < 4; attempt++){
-        const ctrl = createAbortControllerSafe();
-        const timer = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, 5500) : null;
-        const opt = API_BASE
-          ? Object.assign({cache:"no-store", mode:"cors"}, ctrl ? {signal:ctrl.signal} : {})
-          : Object.assign({cache:"no-store"}, ctrl ? {signal:ctrl.signal} : {});
         try{
-          const res = await fetch(url, opt);
-          if(!res.ok){
-            const text = await res.text();
-            throw new Error(text || ("HTTP " + res.status));
-          }
-          const json = await res.json();
-          const gotOff = Math.max(0, Number(json && json.off || 0));
-          const gotLen = Math.max(0, Number(json && json.len || 0));
-          if(gotOff !== offInt || gotLen <= 0 || gotLen > lenInt || !json.b64){
-            throw new Error("REMOTE_CHUNK_MISMATCH");
-          }
-          const bytes = decodeBase64ToBytes(json.b64, gotLen);
-          return bytes;
+          return await requestStorageHttp(path, 5500, async (res)=>{
+            if(!res.ok) throw await storageHttpError(res);
+            const json = await res.json();
+            const gotOff = Math.max(0, Number(json && json.off || 0));
+            const gotLen = Math.max(0, Number(json && json.len || 0));
+            if(gotOff !== offInt || gotLen <= 0 || gotLen > lenInt || !json.b64){
+              throw new Error("REMOTE_CHUNK_MISMATCH");
+            }
+            return decodeBase64ToBytes(json.b64, gotLen);
+          }, {base});
         }catch(err){
           lastErr = err;
           await delay(60 + attempt * 120);
-        }finally{
-          if(timer) clearTimeout(timer);
         }
       }
       throw (lastErr || new Error("REMOTE_CHUNK_FAIL"));
@@ -3311,21 +3248,8 @@
           serialReason = (err && err.message) ? err.message : String(err || "SERIAL_ERROR");
         }
       }
-      const API_BASE = getApiBaseForCommands();
-      const url = (API_BASE ? API_BASE : "") + "/storage/spi_flash/status";
-      const ctrl = createAbortControllerSafe();
-      const timer = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, 3500) : null;
-      const opt = API_BASE
-        ? Object.assign({cache:"no-store", mode:"cors"}, ctrl ? {signal:ctrl.signal} : {})
-        : Object.assign({cache:"no-store"}, ctrl ? {signal:ctrl.signal} : {});
       try{
-        const res = await fetch(url, opt);
-        if(!res.ok){
-          throw new Error("HTTP " + res.status);
-        }
-        const info = await res.json();
-        updateSpiFlashStatusUi(info, null);
-        return info;
+        return await requestStorageHttp("/storage/spi_flash/status", 3500, readSpiFlashInfoReply);
       }catch(err){
         const httpReason = (err && err.name === "AbortError")
           ? "TIMEOUT(3.5s)"
@@ -3333,8 +3257,6 @@
         const reason = serialReason ? ("SERIAL " + serialReason + " / HTTP " + httpReason) : httpReason;
         updateSpiFlashStatusUi(null, reason);
         return null;
-      }finally{
-        if(timer) clearTimeout(timer);
       }
     }
 
@@ -3359,32 +3281,12 @@
 
     async function refreshRemoteSpiFlashStatus(stageNode){
       const node = normalizeStorageStageNode(stageNode);
-      const API_BASE = getApiBaseForCommands();
       const nodeQuery = node ? ("?node=" + node) : "";
-      const url = (API_BASE ? API_BASE : "") +
-        "/storage/spi_flash/remote/status" + nodeQuery;
-      const ctrl = createAbortControllerSafe();
-      const timer = ctrl
-        ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, 3000)
-        : null;
-      const opt = API_BASE
-        ? Object.assign(
-            {cache:"no-store", mode:"cors"},
-            ctrl ? {signal:ctrl.signal} : {}
-          )
-        : Object.assign(
-            {cache:"no-store"},
-            ctrl ? {signal:ctrl.signal} : {}
-          );
       try{
-        const res = await fetch(url, opt);
-        if(!res.ok) return null;
-        const info = await res.json();
-        return updateRemoteSpiFlashInfo(info, node);
+        return await requestStorageHttp("/storage/spi_flash/remote/status" + nodeQuery, 3000, async (res)=>
+          res.ok ? updateRemoteSpiFlashInfo(await res.json(), node) : null);
       }catch(_err){
         return null;
-      }finally{
-        if(timer) clearTimeout(timer);
       }
     }
 
@@ -3411,25 +3313,14 @@
     }
 
     async function sendSpiFlashResetSerial(target){
-      const waiter = createSerialAckWaiter((evt)=>{
-        if(evt.kind === "err") return true;
-        if(evt.kind !== "ack") return false;
-        const message = String(evt.message || "");
-        if(message.indexOf("SPI_FLASH_INIT_OK") === 0) return true;
-        return target.remote &&
-          message.indexOf("FLASH_LINK_COMMAND_QUEUED") === 0;
-      }, target.remote ? 5500 : 180000);
       const nodeQuery = target.remote && target.stageNode
         ? ("?node=" + target.stageNode)
         : "";
-      const wrote = await serialWriteLine(
-        "/storage/spi_flash/init" + nodeQuery
-      );
-      if(!wrote){
-        cancelSerialAckWaiter(waiter, "SERIAL_WRITE_FAIL");
-        throw new Error("SERIAL_WRITE_FAIL");
-      }
-      const reply = await waiter.promise;
+      const reply = await requestSerialReply("/storage/spi_flash/init" + nodeQuery, matchSerialAck((message)=>{
+        if(message.indexOf("SPI_FLASH_INIT_OK") === 0) return true;
+        return target.remote &&
+          message.indexOf("FLASH_LINK_COMMAND_QUEUED") === 0;
+      }), target.remote ? 5500 : 180000);
       if(!reply.ok){
         throw new Error(reply.message || reply.kind || "SERIAL_FAIL");
       }
@@ -3437,36 +3328,13 @@
     }
 
     async function sendSpiFlashResetHttp(target){
-      const API_BASE = getApiBaseForCommands();
       const nodeQuery = target.remote && target.stageNode
         ? ("?node=" + target.stageNode)
         : "";
-      const url = (API_BASE ? API_BASE : "") +
-        "/storage/spi_flash/init" + nodeQuery;
-      const ctrl = createAbortControllerSafe();
-      const timeoutMs = target.remote ? 6500 : 180000;
-      const timer = ctrl
-        ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, timeoutMs)
-        : null;
-      const opt = API_BASE
-        ? Object.assign(
-            {method:"POST", mode:"cors"},
-            ctrl ? {signal:ctrl.signal} : {}
-          )
-        : Object.assign(
-            {method:"POST"},
-            ctrl ? {signal:ctrl.signal} : {}
-          );
-      try{
-        const res = await fetch(url, opt);
-        if(!res.ok){
-          const text = await res.text();
-          throw new Error(text || ("HTTP " + res.status));
-        }
+      return await requestStorageHttp("/storage/spi_flash/init" + nodeQuery, target.remote ? 6500 : 180000, async (res)=>{
+        if(!res.ok) throw await storageHttpError(res);
         return true;
-      }finally{
-        if(timer) clearTimeout(timer);
-      }
+      }, {init:{method:"POST"}});
     }
 
     async function resetSpiFlashStorage(opts){
@@ -3643,27 +3511,17 @@
         }
       }
 
-      const API_BASE = getApiBaseForCommands();
       const selectedOffset = Math.max(0, Math.floor(Number(selectedItem.offset) || 0));
       const selectedBytes = Math.max(0, Math.floor(Number(selectedItem.bytes) || 0));
-      const url = (API_BASE ? API_BASE : "") + "/storage/spi_flash/export.bin?off=" + selectedOffset + "&len=" + selectedBytes;
-      const ctrl = createAbortControllerSafe();
-      const timeoutMs = 180000;
-      const timer = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(_e){} }, timeoutMs) : null;
-      const opt = API_BASE
-        ? Object.assign({cache:"no-store", mode:"cors"}, ctrl ? {signal:ctrl.signal} : {})
-        : Object.assign({cache:"no-store"}, ctrl ? {signal:ctrl.signal} : {});
+      const path = "/storage/spi_flash/export.bin?off=" + selectedOffset + "&len=" + selectedBytes;
       try{
 
         const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
         if(dataDownloadBtn) dataDownloadBtn.textContent = "다운로드 중…";
-        const res = await fetch(url, opt);
-        if(!res.ok){
-          const text = await res.text();
-          throw new Error(text || ("HTTP " + res.status));
-        }
-        
-        const blob = await readStorageDownloadResponseBlob(res, selectedBytes);
+        const blob = await requestStorageHttp(path, 180000, async (res)=>{
+          if(!res.ok) throw await storageHttpError(res);
+          return await readStorageDownloadResponseBlob(res, selectedBytes);
+        });
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
         const safeName = String(selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
         downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
@@ -3678,8 +3536,5 @@
         showToast("비행 기록을 내려받지 못했습니다\n" + noticeReason(reason), "error", {key:"spi-flash-dump-fail"});
         
         return false;
-      }finally{
-        if(timer) clearTimeout(timer);
-        
       }
     }

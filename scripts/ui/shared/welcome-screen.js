@@ -31,7 +31,7 @@ function mountWelcomeConnectionSurface(node){
 function releaseWelcomeConnectionSurface(node){
   const origin=welcomeConnectionSurfaces.get(node);
   if(!origin) return;
-  if(origin.parent) origin.parent.insertBefore(node,origin.next && origin.next.parentNode===origin.parent ? origin.next : null);
+  returnNodeHome(node,origin.parent,origin.next);
   welcomeConnectionSurfaces.delete(node);
 }
 function setWelcomeStartView(view){
@@ -62,7 +62,7 @@ function restoreWelcomeVehiclePreview(){
   if(!viewport || !welcomeVehiclePortal) return;
   const {parent,next}=welcomeVehiclePortal;
   welcomeVehiclePortal=null;
-  parent.insertBefore(viewport,next?.parentNode===parent?next:null);
+  returnNodeHome(viewport,parent,next);
   viewport.classList.remove("is-welcome-preview-mounted");
 }
 function syncWelcomeVehiclePreview(){
@@ -240,8 +240,7 @@ function finishWelcomeMissionSettings(){
   const state=welcomeMissionSettingsState;
   if(!state) return;
   welcomeMissionSettingsState=null;
-  if(state.next && state.next.parentNode===state.parent) state.parent.insertBefore(state.node,state.next);
-  else state.parent.appendChild(state.node);
+  returnNodeHome(state.node,state.parent,state.next);
   state.node.classList.toggle("active",state.active);
   if(el.welcomeConnectScreen.dataset.welcomeView==="mission"){
     setWelcomeStartView("flight");document.getElementById("welcomeMissionBtn")?.focus({preventScroll:true});
@@ -266,8 +265,7 @@ function unmountWelcomeReplayPicker(){
   state.node.classList.remove("is-welcome-inline");
   if(state.style==null) state.node.removeAttribute("style");else state.node.setAttribute("style",state.style);
   state.node.style.setProperty("display","none","important");
-  if(state.next && state.next.parentNode===state.parent) state.parent.insertBefore(state.node,state.next);
-  else state.parent.appendChild(state.node);
+  returnNodeHome(state.node,state.parent,state.next);
   if(state.dialog){
     for(const [key,value] of [["role",state.role],["aria-modal",state.modal]]){
       if(value==null) state.dialog.removeAttribute(key);else state.dialog.setAttribute(key,value);

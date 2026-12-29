@@ -1,4 +1,11 @@
 /* FLASH7 runtime module: flash7-bootstrap.js. Loaded in manifest order by flash7-loader.js. */
+    // UI channel label -> board servo channel remap.
+    const SERVO_UI_TO_HW_CHANNEL = [0, 1, 2, 3, 4, 5];
+
+    let replayLinkChartResizeObserver = null;
+    let replayFileSelectionMode = "single";
+    const SERVO_AUTO_APPLY_DELAY_MS = 140;
+
     // =====================
     // DOM Ready
     // =====================
@@ -585,29 +592,7 @@
       });
     }
 
-    const bootAfterDomReady = async ()=>{
-      bootBeacon("dom_ready_start");
-      try{
-        const appScope = (typeof window !== "undefined" && window.Flash7)
-          ? window.Flash7.appScope
-          : null;
-        const listenApp = (target, type, listener, options)=>{
-          if(appScope) return appScope.listen(target, type, listener, options);
-          target.addEventListener(type, listener, options);
-          return listener;
-        };
-        const intervalApp = (callback, delay)=>{
-          return appScope ? appScope.interval(callback, delay) : setInterval(callback, delay);
-        };
-        // ✅ 스플래시 + 프리로드 먼저
-        await runSplashAndPreload();
-        bootBeacon("dom_ready_after_preload");
-        removeLegacyLuceText();
-        setTimeout(removeLegacyLuceText, 400);
-        setTimeout(removeLegacyLuceText, 1200);
-
-      initializeNotificationAndControlElements();
-      
+    function cacheCameraAndMapElements(){
       el.webcamPanel = document.getElementById("webcamPanel");
       el.webcamVideo = document.getElementById("webcamVideo");
       el.webcamSimImage = document.getElementById("webcamSimImage");
@@ -664,7 +649,9 @@
 
       el.countdownHeader = document.querySelector(".countdown-header");
       el.countdownLabel = document.getElementById("countdownLabel");
+    }
 
+    function cacheMobileBoardAndSequenceElements(){
       el.lockoutBg = document.getElementById("lockoutBg");
 
       el.mobileBoardHeader = document.getElementById("mobileBoardHeader");
@@ -700,7 +687,9 @@
       el.mobileSequencePauseBtn = document.getElementById("mobileSequencePauseBtn");
       el.mobileSequenceStopBtn = document.getElementById("mobileSequenceStopBtn");
       updateMobileSequenceCardButtons(currentSt);
+    }
 
+    function cacheDashboardViewElements(){
       el.flightDashboardView = document.getElementById("flightDashboardView");
       el.cameraHud = el.flightDashboardView ? el.flightDashboardView.querySelector(".camera-hud") : null;
       el.cameraGyroPlusStage = document.getElementById("cameraGyroPlusStage");
@@ -767,7 +756,9 @@
       el.cameraMenuDeviceSelect = document.getElementById("cameraMenuDeviceSelect");
 
       cacheFlightDashboardStatusElements();
+    }
 
+    function cacheQuickMetricAndHardwareElements(){
       initDesktopSplitEntry();
       el.cameraGyroPreviewMount = document.getElementById("cameraGyroPreviewMount");
       el.cameraGyroPlusMount = document.getElementById("cameraGyroPlusMount");
@@ -851,7 +842,9 @@
       el.quickNull2Value = document.getElementById("quick-null-2-value");
       el.quickNull3Label = document.getElementById("quick-null-3-label");
       el.quickNull3Value = document.getElementById("quick-null-3-value");
+    }
 
+    function cacheSequenceControlElements(){
       el.igniteBtn = document.getElementById("igniteBtn");
       el.abortBtn = document.getElementById("abortBtn");
       el.desktopNavAbortBtn = document.getElementById("desktopNavAbortBtn");
@@ -905,6 +898,9 @@
 
       el.controlsSettingsBtns = document.querySelectorAll(".js-controls-settings");
       el.sidebarSettingsBtns = document.querySelectorAll(".js-sidebar-settings");
+    }
+
+    function cacheSettingsAndMissionElements(){
       el.settingsOverlay = document.getElementById("settingsOverlay");
       el.settingsClose = el.settingsOverlay ? el.settingsOverlay.querySelector("#settingsClose") : null;
       el.settingsSave = el.settingsOverlay ? el.settingsOverlay.querySelector("#settingsSave") : null;
@@ -994,7 +990,9 @@
       el.missionReviewS2Ejection = document.getElementById("missionReviewS2Ejection");
       el.ignTimeSave = document.getElementById("ignTimeSave");
       el.countdownSave = document.getElementById("countdownSave");
+    }
 
+    function cacheFlashLinkAndFirmwareElements(){
       el.flashLinkEnabledPill = document.getElementById("flashLinkEnabledPill");
       el.flashLinkRoleAccessBtn = document.getElementById("flashLinkRoleAccessBtn");
       el.flashLinkRoleAccessHint = document.getElementById("flashLinkRoleAccessHint");
@@ -1096,7 +1094,9 @@
       el.flashLinkReportCancel = document.getElementById("flashLinkReportCancel");
       initFlashLinkQualityChart();
       updateFlashLinkReportUi();
+    }
 
+    function cacheGyroViewAndToggleElements(){
       el.gyro3dViewport = document.getElementById("gyro3dViewport");
 
       el.gyro3dMapCloseBtn = document.getElementById("gyro3dMapCloseBtn");
@@ -1131,7 +1131,9 @@
       el.pyroControlTile = document.getElementById("pyroControlTile");
       el.safetyModeTile = document.getElementById("safetyModeTile");
       el.armLockTile = document.getElementById("armLockTile");
+    }
 
+    function cachePanelAndReplayElements(){
       el.controlsCard = document.getElementById("controlsCard");
 
       el.tabletControlsClose = document.getElementById("tabletControlsClose");
@@ -1235,6 +1237,9 @@
       el.serialStatus = document.getElementById("serialStatus");
       el.serialStatusText = document.getElementById("serialStatusText");
       el.hwBoardName = document.getElementById("hwBoardName");
+    }
+
+    function cacheSystemAndLoadcellElements(){
       syncMobileBoardHeader();
       el.hwFirmwareName = document.getElementById("hwFirmwareName");
       el.hwProtocolName = document.getElementById("hwProtocolName");
@@ -1289,7 +1294,9 @@
       el.perfMaxValue = document.getElementById("perfMaxValue");
       el.perfAvgValue = document.getElementById("perfAvgValue");
       el.perfStateValue = document.getElementById("perfStateValue");
+    }
 
+    function cacheNoticeAndInspectionElements(){
       el.perfChartNote = document.getElementById("perfChartNote");
       el.missionRequiredOverlay = document.getElementById("missionRequiredOverlay");
       el.missionRequiredOk = document.getElementById("missionRequiredOk");
@@ -1331,7 +1338,9 @@
         controlsCardParent = el.controlsCard.parentNode || null;
         controlsCardNext = el.controlsCard.nextSibling || null;
       }
+    }
 
+    function cacheMobileControlElements(){
       el.igniteLabel = document.getElementById("igniteBtnLabel");
       el.sequenceStatusDesktop = document.getElementById("sequenceStatusDesktop");
       el.mobileControlsPanel = document.getElementById("mobileControlsPanel");
@@ -1368,7 +1377,9 @@
         safety: el.mobileControlsPanel ? el.mobileControlsPanel.querySelector("[data-mobile-pill=\"safety\"]") : null,
       };
       el.sequenceStatusLabel = el.mobileControlsPanel ? el.mobileControlsPanel.querySelector("[data-mobile-status=\"sequence\"]") : null;
+    }
 
+    function cacheConnectionDialogElements(){
       // ✅ LOCKOUT modal elements
       el.lockoutOverlay = document.getElementById("lockoutOverlay");
 
@@ -1432,20 +1443,9 @@
       el.agentIssueImageWrap = document.getElementById("agentIssueImageWrap");
       el.agentIssueImageTrack = document.getElementById("agentIssueImageTrack");
       el.agentIssueImageDots = document.getElementById("agentIssueImageDots");
+    }
 
-      bindReplayFileAndPlaybackControls();
-      if(el.exportDocxBtn){
-        el.exportDocxBtn.addEventListener("click",()=>{
-          if(!el.exportXlsxBtn) return;
-          el.exportXlsxBtn.dataset.reportFormat = "docx";
-          el.exportXlsxBtn.click();
-        });
-      }
-      bindReplaySeekAndSpeedControls();
-      updateReplayModeUi();
-
-      fetchSpiFlashStatus({force:true});
-
+    function bindDevToolsAndTerminal(){
       if(el.devToolsClose){
         el.devToolsClose.addEventListener("click",()=>setDevToolsVisible(false));
       }
@@ -1525,40 +1525,18 @@
           showToast(devParachuteDrop ? t("devParachuteOnToast") : t("devParachuteOffToast"), "info", {key:"dev-parachute-toggle"});
         });
       }
+    }
 
-      loadSettings();
-      applySettingsToUI();
-      refreshPrecisionSensitiveUi();
-      initStatusMap();
-      addLogLine(t("systemReadyLog"),"READY");
-      showToast(t("dashboardStartToast", {safety:safetyLineSuffix()}),"info");
-      setLockoutVisual(false);
-      if(!simEnabled) resetInspectionUI();
-      setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
-
+    function cacheConfirmDialogElements(){
       confirmOverlayEl=document.getElementById("confirmOverlay");
       longPressSpinnerEl=document.querySelector("#longPressBtn .longpress-spinner");
       confirmTitleEl=document.querySelector("#confirmOverlay .confirm-title");
-      const confirmCancelBtn=document.getElementById("confirmCancel");
 
       forceOverlayEl=document.getElementById("forceOverlay");
       forceSlideEl=document.getElementById("forceSlide");
       forceSlideThumbEl=document.getElementById("forceSlideThumb");
       launcherOverlayEl=document.getElementById("launcherOverlay");
 
-      const launcherCloseBtn=document.getElementById("launcherClose");
-      const launcherUpBtn=document.getElementById("launcherUpModalBtn");
-      const launcherDownBtn=document.getElementById("launcherDownModalBtn");
-      const launcherAutoBtn=document.getElementById("launcherAutoBtn");
-      const launcherUpPanelBtn=document.getElementById("launcherUpPanelBtn");
-      const launcherDownPanelBtn=document.getElementById("launcherDownPanelBtn");
-      const launcherAutoPanelBtn=document.getElementById("launcherAutoPanelBtn");
-      const launcherUpMobileBtn=document.getElementById("launcherUpMobileBtn");
-      const launcherDownMobileBtn=document.getElementById("launcherDownMobileBtn");
-      const launcherAutoMobileBtn=document.getElementById("launcherAutoMobileBtn");
-      const mobileLauncherBackBtn=document.getElementById("mobileLauncherBackBtn");
-      const mobileMissionBackBtn=document.getElementById("mobileMissionBackBtn");
-      const mobileInspectionBackBtn=document.getElementById("mobileInspectionBackBtn");
       launcherAutoOverlayEl = el.launcherAutoOverlay || document.getElementById("launcherAutoOverlay");
       launcherAutoConfirmBtn = el.launcherAutoConfirm || document.getElementById("launcherAutoConfirm");
       launcherAutoCancelBtn = el.launcherAutoCancel || document.getElementById("launcherAutoCancel");
@@ -1577,9 +1555,9 @@
       pyroConfirmOkBtnEl = document.getElementById("pyroConfirmOkBtn");
       pyroConfirmCancelBtnEl = document.getElementById("pyroConfirmCancelBtn");
       updateRebootConfirmUi();
-      const launcherManualBtn=document.getElementById("launcherManualBtn");
-      const launcherManualControls=document.getElementById("launcherManualControls");
+    }
 
+    function bindSafetyAndSerialToggles(){
       if(el.relaySafeToggle){
         el.relaySafeToggle.addEventListener("change",()=>{
           relaySafeEnabled = !!el.relaySafeToggle.checked;
@@ -1750,6 +1728,9 @@
           );
         });
       }
+    }
+
+    function bindMissionProfileAndDisplaySettings(){
       if(el.missionProfileSelect){
         el.missionProfileSelect.addEventListener("change",()=>{
           const selectedMission = normalizeSelectedMission(el.missionProfileSelect.value);
@@ -1808,46 +1789,8 @@
         });
       }
       
-      if(el.safeModePill && el.safeModeToggle){
-        el.safeModePill.addEventListener("click",()=>{
-          el.safeModeToggle.checked = !el.safeModeToggle.checked;
-          el.safeModeToggle.dispatchEvent(new Event("change", {bubbles:true}));
-        });
-      }
-      if(el.safetyModeTile && el.safeModeToggle){
-        el.safetyModeTile.addEventListener("click",(ev)=>{
-          if(ev.target && ev.target.closest(".pill-toggle")) return;
-          el.safeModeToggle.checked = !el.safeModeToggle.checked;
-          el.safeModeToggle.dispatchEvent(new Event("change", {bubbles:true}));
-        });
-        el.safetyModeTile.addEventListener("keydown",(ev)=>{
-          if(ev.key !== "Enter" && ev.key !== " ") return;
-          if(ev.target && ev.target.closest(".pill-toggle")) return;
-          ev.preventDefault();
-          el.safeModeToggle.checked = !el.safeModeToggle.checked;
-          el.safeModeToggle.dispatchEvent(new Event("change", {bubbles:true}));
-        });
-      }
-      if(el.armLockPill && el.armLockToggle){
-        el.armLockPill.addEventListener("click",()=>{
-          el.armLockToggle.checked = !el.armLockToggle.checked;
-          el.armLockToggle.dispatchEvent(new Event("change", {bubbles:true}));
-        });
-      }
-      if(el.armLockTile && el.armLockToggle){
-        el.armLockTile.addEventListener("click",(ev)=>{
-          if(ev.target && ev.target.closest(".pill-toggle")) return;
-          el.armLockToggle.checked = !el.armLockToggle.checked;
-          el.armLockToggle.dispatchEvent(new Event("change", {bubbles:true}));
-        });
-        el.armLockTile.addEventListener("keydown",(ev)=>{
-          if(ev.key !== "Enter" && ev.key !== " ") return;
-          if(ev.target && ev.target.closest(".pill-toggle")) return;
-          ev.preventDefault();
-          el.armLockToggle.checked = !el.armLockToggle.checked;
-          el.armLockToggle.dispatchEvent(new Event("change", {bubbles:true}));
-        });
-      }
+      bindToggleTile(el.safetyModeTile, el.safeModePill, el.safeModeToggle);
+      bindToggleTile(el.armLockTile, el.armLockPill, el.armLockToggle);
       if(el.langSelect){
         el.langSelect.addEventListener("change",()=>{
           uiSettings.lang = (el.langSelect.value === "en") ? "en" : "ko";
@@ -1862,10 +1805,9 @@
           applyTheme(uiSettings.theme);
         });
       }
+    }
 
-      updateExportButtonState();
-      updateMotorInfoPanel();
-
+    function bindSequenceButtons(){
       if(el.igniteBtn){
         el.igniteBtn.addEventListener("click",()=>{
           if(isAraeaFlightSimulation()){
@@ -1955,7 +1897,10 @@
         }
         updateDesktopNavAbortButton();
       }
+    }
 
+    function bindSequenceNoticeDialogs(){
+      const confirmCancelBtn=document.getElementById("confirmCancel");
       if(confirmCancelBtn){ confirmCancelBtn.addEventListener("click",()=>hideConfirm()); }
       if(el.missionRequiredOk){
         el.missionRequiredOk.addEventListener("click",()=>hideMissionRequired());
@@ -1999,6 +1944,9 @@
           }
         });
       }
+    }
+
+    function bindWelcomeScreen(listenApp){
       if(el.wifiConnectNextBtn){
         el.wifiConnectNextBtn.addEventListener("click", ()=>{
           if(wifiConnectStage === "guide"){
@@ -2086,6 +2034,9 @@
       document.querySelectorAll("[data-simulation-switch-mode]").forEach((button)=>{
         listenApp(button,"click",()=>switchSimulationDisplayMode(button.dataset.simulationSwitchMode));
       });
+    }
+
+    function bindDaqControls(listenApp){
       document.querySelectorAll("[data-daq-valve]").forEach((button)=>{
         listenApp(button,"click",()=>{
           const index = Number(button.dataset.daqValve) || 1;
@@ -2191,7 +2142,9 @@
           return;
         }
       });
-      bindBoardConnectionDialogs();
+    }
+
+    function bindHelpAndCalibrationDialogs(){
       if(el.gpsHelpCloseBtn){
         el.gpsHelpCloseBtn.addEventListener("click", ()=>{
           hideGpsHelpModal();
@@ -2271,7 +2224,9 @@
       if(el.agentIssueImageTrack){
         el.agentIssueImageTrack.addEventListener("scroll", updateAgentIssueImageDots, { passive:true });
       }
+    }
 
+    function bindInspectionAndControlPanels(){
       if(el.longPressBtn){
         el.longPressBtn.addEventListener("pointerdown", (e)=>{
           e.preventDefault();
@@ -2376,7 +2331,9 @@
       if(el.controlsOverlayClose){
         el.controlsOverlayClose.addEventListener("click", hideControlsModal);
       }
-      bindReplayPanels();
+    }
+
+    function bindGlobalDismissHandlers(){
       if(el.controlsOverlay){
         el.controlsOverlay.addEventListener("click",(ev)=>{ if(ev.target === el.controlsOverlay) hideControlsModal(); });
       }
@@ -2441,23 +2398,9 @@
           hideTabletControlsPanel();
         }
       });
-      listenApp(document,"pointerdown",primeCountdownAudio,{passive:true});
-      listenApp(document,"keydown",primeCountdownAudio);
-      if(appScope) appScope.add(()=>{if(countdownVoicePlayer){countdownVoicePlayer.dispose();countdownVoicePlayer=null;}});
-      bindPlatformLayoutEvents(appScope);
-      initMissionOperations(appScope);
-      applyTabletControlsLayout();
-      applyPhoneLandscapeLayout();
-      if(isMobileLayout()){
-        hideControlsModal();
-        if(el.controlsCard){
-          el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
-        }
-        if(el.controlsOverlay){
-          el.controlsOverlay.classList.add("hidden");
-        }
-      }
-      updateNavActionState();
+    }
+
+    function bindAbortAndForceSlide(){
       if(el.tabletAbortBtn){
         el.tabletAbortBtn.addEventListener("click",(ev)=>{
           ev.preventDefault();
@@ -2517,8 +2460,9 @@
         forceSlideEl.addEventListener("pointerup", endSlide);
         forceSlideEl.addEventListener("pointercancel", endSlide);
       }
+    }
 
-      // ✅ LOCKOUT modal events
+    function bindLockoutAndConnectionNotices(){
       const lockoutCloseBtn = document.getElementById("lockoutClose");
       const lockoutAckBtn = document.getElementById("lockoutAck");
       const lockoutCopyBtn = document.getElementById("lockoutCopy");
@@ -2578,7 +2522,9 @@
           else openWifiConnectWizard();
         });
       }
+    }
 
+    function bindLogAndReportButtons(){
       if(el.copyLogBtn){
         el.copyLogBtn.addEventListener("click",()=>{
           const text=logLines.join("\n");
@@ -2655,7 +2601,9 @@
           if(flashLinkReportState.phase === "idle") hideFlashLinkReportOverlay();
         });
       }
+    }
 
+    function bindSettingsPanelNavigation(){
       const navBtns=document.querySelectorAll(".settings-nav-btn");
       const panels=document.querySelectorAll(".settings-panel");
       navBtns.forEach(btn=>{
@@ -2680,121 +2628,128 @@
           btn.addEventListener("click",()=>showSettings());
         });
       }
-      const sideNavItems = document.querySelectorAll(".side-nav-item");
-      const setActiveView = (title, options = {})=>{
-        closeIgnitionModals();
-        setDesktopControlDrawerOpen(false);
-        const label = title || "Dashboard";
-        const lower = label.toLowerCase();
-        document.body.dataset.activeView = lower;
-        const daqSimulationMain = lower === "dashboard" && simEnabled && getDisplayOperationModeValue() === "daq";
-        const dashboardUsesCamera = lower === "dashboard" && isDesktopLayout() && !daqSimulationMain;
-        
-        const isTerminal = lower === "terminal";
-        const isHardware = lower === "hardware";
-        const isMission = lower === "mission";
-        const isCamera = lower === "camera" || dashboardUsesCamera;
-        const isDashboard = !isTerminal && !isHardware && !isMission && !isCamera;
-        setDashboardDrawerOpen(false, true);
-        if(!isDashboard) setMobileBoardPanelOpen(false);
-        if(!isDashboard && isStatusMapViewportExpanded()){
-          setStatusMapViewportExpanded(false);
-        }
-        if(!isDashboard && isGyroViewportExpanded()){
-          setGyroViewportExpanded(false);
-        }
-        
-        syncMobileSequenceStatus();
-        if(el.flightDashboardView) el.flightDashboardView.classList.toggle("hidden", !isCamera);
-        if(el.dashboardView) el.dashboardView.classList.toggle("hidden", !isDashboard);
-        if(el.hardwareView) el.hardwareView.classList.toggle("hidden", !isHardware);
-        if(el.terminalView) el.terminalView.classList.toggle("hidden", !isTerminal);
-        
-        if(el.missionView) el.missionView.classList.toggle("hidden", !isMission);
+    }
 
-        if(el.countdownHeader) el.countdownHeader.classList.remove("hidden");
-        if(isMission){
-          setOverlayVisible(el.missionOverlay, false);
-          if(el.missionDialog && el.missionViewMount){
-            mountDialogToPanel(el.missionDialog, el.missionViewMount, missionDialogDockState);
-            openMissionCustomEditor();
-            updateMissionEditLockUI();
-          }
-        }else if(el.missionDialog && el.missionViewMount && el.missionDialog.parentNode === el.missionViewMount){
-          restoreDialogFromPanel(el.missionDialog, missionDialogDockState);
+    let sideNavItems = [];
+    function setActiveView(title, options = {}){
+      closeIgnitionModals();
+      setDesktopControlDrawerOpen(false);
+      const label = title || "Dashboard";
+      const lower = label.toLowerCase();
+      document.body.dataset.activeView = lower;
+      const daqSimulationMain = lower === "dashboard" && simEnabled && getDisplayOperationModeValue() === "daq";
+      const dashboardUsesCamera = lower === "dashboard" && isDesktopLayout() && !daqSimulationMain;
+      
+      const isTerminal = lower === "terminal";
+      const isHardware = lower === "hardware";
+      const isMission = lower === "mission";
+      const isCamera = lower === "camera" || dashboardUsesCamera;
+      const isDashboard = !isTerminal && !isHardware && !isMission && !isCamera;
+      setDashboardDrawerOpen(false, true);
+      if(!isDashboard) setMobileBoardPanelOpen(false);
+      if(!isDashboard && isStatusMapViewportExpanded()){
+        setStatusMapViewportExpanded(false);
+      }
+      if(!isDashboard && isGyroViewportExpanded()){
+        setGyroViewportExpanded(false);
+      }
+      
+      syncMobileSequenceStatus();
+      if(el.flightDashboardView) el.flightDashboardView.classList.toggle("hidden", !isCamera);
+      if(el.dashboardView) el.dashboardView.classList.toggle("hidden", !isDashboard);
+      if(el.hardwareView) el.hardwareView.classList.toggle("hidden", !isHardware);
+      if(el.terminalView) el.terminalView.classList.toggle("hidden", !isTerminal);
+      
+      if(el.missionView) el.missionView.classList.toggle("hidden", !isMission);
+
+      if(el.countdownHeader) el.countdownHeader.classList.remove("hidden");
+      if(isMission){
+        setOverlayVisible(el.missionOverlay, false);
+        if(el.missionDialog && el.missionViewMount){
+          mountDialogToPanel(el.missionDialog, el.missionViewMount, missionDialogDockState);
+          openMissionCustomEditor();
+          updateMissionEditLockUI();
         }
-        if(el.countdownLabel){
-          let label = t("statusCountdown");
-          if(isDashboard) label = t("viewDashboardLabel");
-          else if(isHardware) label = t("viewHardwareLabel");
-          else if(isTerminal) label = t("viewTerminalLabel");
-          else if(isMission) label = "MISSION";
-          else if(isCamera) label = "CAMERA";
-          el.countdownLabel.textContent = label;
+      }else if(el.missionDialog && el.missionViewMount && el.missionDialog.parentNode === el.missionViewMount){
+        restoreDialogFromPanel(el.missionDialog, missionDialogDockState);
+      }
+      if(el.countdownLabel){
+        let label = t("statusCountdown");
+        if(isDashboard) label = t("viewDashboardLabel");
+        else if(isHardware) label = t("viewHardwareLabel");
+        else if(isTerminal) label = t("viewTerminalLabel");
+        else if(isMission) label = "MISSION";
+        else if(isCamera) label = "CAMERA";
+        el.countdownLabel.textContent = label;
+      }
+      document.body.classList.toggle("dashboard-view-active", isDashboard);
+      document.body.classList.toggle("hardware-view-active", isHardware);
+      document.body.classList.toggle("terminal-view-active", isTerminal);
+      document.body.classList.toggle("mission-view-active", isMission);
+      document.body.classList.toggle("flight-dashboard-view-active", isCamera);
+      document.body.classList.toggle("camera-dashboard-default", dashboardUsesCamera);
+      document.body.classList.toggle("daq-simulation-main", daqSimulationMain);
+      if(dashboardUsesCamera && !options.preserveCameraVideo){
+        document.body.classList.add("camera-gyro-plus-layout");
+      }
+      if(!isCamera) document.body.classList.remove("camera-gyro-plus-layout");
+      if(!isCamera) setCameraControlMenuOpen(false);
+      document.body.classList.toggle("mobile-board-header-active", isDashboard || isHardware || isTerminal);
+      syncMobileBoardHeaderScrollState();
+      syncCameraGyroPreviewMount();
+      syncDesktopGyroPreviewMount();
+      syncCameraMapPreviewMount();
+      syncMobileMapPreviewMount();
+      syncDesktopSplitEntry();
+      if(isCamera){
+        syncCameraHud();
+        if(document.body.classList.contains("camera-gyro-plus-layout")){
+          if(webcamStream) stopWebcam({preserveSim:true});
+          else syncCameraEnabledState();
+        }else if(isCameraUseEnabled() || cameraSimSourceActive){
+          startWebcam();
+        }else{
+          syncCameraEnabledState();
         }
-        document.body.classList.toggle("dashboard-view-active", isDashboard);
-        document.body.classList.toggle("hardware-view-active", isHardware);
-        document.body.classList.toggle("terminal-view-active", isTerminal);
-        document.body.classList.toggle("mission-view-active", isMission);
-        document.body.classList.toggle("flight-dashboard-view-active", isCamera);
-        document.body.classList.toggle("camera-dashboard-default", dashboardUsesCamera);
-        document.body.classList.toggle("daq-simulation-main", daqSimulationMain);
-        if(dashboardUsesCamera && !options.preserveCameraVideo){
-          document.body.classList.add("camera-gyro-plus-layout");
-        }
-        if(!isCamera) document.body.classList.remove("camera-gyro-plus-layout");
-        if(!isCamera) setCameraControlMenuOpen(false);
-        document.body.classList.toggle("mobile-board-header-active", isDashboard || isHardware || isTerminal);
-        syncMobileBoardHeaderScrollState();
-        syncCameraGyroPreviewMount();
-        syncDesktopGyroPreviewMount();
-        syncCameraMapPreviewMount();
-        syncMobileMapPreviewMount();
-        syncDesktopSplitEntry();
-        if(isCamera){
-          syncCameraHud();
-          if(document.body.classList.contains("camera-gyro-plus-layout")){
-            if(webcamStream) stopWebcam({preserveSim:true});
-            else syncCameraEnabledState();
-          }else if(isCameraUseEnabled() || cameraSimSourceActive){
-            startWebcam();
-          }else{
-            syncCameraEnabledState();
-          }
-        }else if(webcamStream){
-          stopWebcam();
-        }
-        syncHeaderStatus();
-        if(isDashboard || isCamera){
-          syncChartHeightToControls(0);
-          scheduleStatusMapRefresh();
-        }
-        if(isHardware){
-          fetchSpiFlashStatus({background:true});
-        }
-      };
-      window.__flashSetActiveView = setActiveView;
-      const activateNavItem = (title, options = {})=>{
-        if(!sideNavItems.length){
-          setActiveView(title, options);
-          return;
-        }
-        const match = Array.from(sideNavItems).find(item=>{
-          const label = (item.dataset.pageTitle || item.textContent || "").trim();
-          return label.toLowerCase() === String(title).toLowerCase();
-        });
-        if(match){
-          sideNavItems.forEach(btn=>btn.classList.remove("active"));
-          match.classList.add("active");
-        }
+      }else if(webcamStream){
+        stopWebcam();
+      }
+      syncHeaderStatus();
+      if(isDashboard || isCamera){
+        syncChartHeightToControls(0);
+        scheduleStatusMapRefresh();
+      }
+      if(isHardware){
+        fetchSpiFlashStatus({background:true});
+      }
+    }
+
+    function activateNavItem(title, options = {}){
+      if(!sideNavItems.length){
         setActiveView(title, options);
-      };
-      const ensureDashboardViewForPanels = ()=>{
-        const active = Array.from(sideNavItems).find(item=>item.classList.contains("active"));
-        const activeTitle = (active && (active.dataset.pageTitle || active.textContent || "").trim().toLowerCase()) || "";
-        if(activeTitle === "dashboard") return;
-        activateNavItem("Dashboard");
-      };
+        return;
+      }
+      const match = Array.from(sideNavItems).find(item=>{
+        const label = (item.dataset.pageTitle || item.textContent || "").trim();
+        return label.toLowerCase() === String(title).toLowerCase();
+      });
+      if(match){
+        sideNavItems.forEach(btn=>btn.classList.remove("active"));
+        match.classList.add("active");
+      }
+      setActiveView(title, options);
+    }
+
+    function ensureDashboardViewForPanels(){
+      const active = Array.from(sideNavItems).find(item=>item.classList.contains("active"));
+      const activeTitle = (active && (active.dataset.pageTitle || active.textContent || "").trim().toLowerCase()) || "";
+      if(activeTitle === "dashboard") return;
+      activateNavItem("Dashboard");
+    }
+
+    function bindSideNavigation(){
+      sideNavItems = document.querySelectorAll(".side-nav-item");
+      window.__flashSetActiveView = setActiveView;
       if(el.sidebarSettingsBtns && el.sidebarSettingsBtns.length){
         el.sidebarSettingsBtns.forEach(btn=>{
           btn.addEventListener("pointerdown",(ev)=>{
@@ -2888,110 +2843,114 @@
       if(el.settingsOverlay){
         el.settingsOverlay.addEventListener("click",(ev)=>{ if(ev.target===el.settingsOverlay) hideSettings(); });
       }
-      let gyroZeroCommandBusy = false;
-      function hideGyroZeroConfirm(){
-        if(gyroZeroCommandBusy) return;
-        setOverlayVisible(el.gyroZeroOverlay, false);
+    }
+
+    let gyroZeroCommandBusy = false;
+    function hideGyroZeroConfirm(){
+      if(gyroZeroCommandBusy) return;
+      setOverlayVisible(el.gyroZeroOverlay, false);
+    }
+    function showGyroZeroConfirm(){
+      hideMobileControlsPanel();
+      syncHardwareControlTargetUi();
+      setOverlayVisible(el.gyroZeroOverlay, true);
+    }
+    function gyroZeroCommandTargets(){
+      // In two-stage ground mode the operator explicitly selects one node.
+      // Directly connected avionics can only calibrate itself.
+      const groundRole =
+        normalizeFlashLinkRole(flashLinkUiRole) === "ground" ||
+        normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole) === "ground";
+      if(groundRole){
+        const node = hardwareControlTargetNode() === 2 ? 2 : 1;
+        return [{ node, label:node === 2 ? "2단부" : "1단부" }];
       }
-      function showGyroZeroConfirm(){
-        hideMobileControlsPanel();
-        syncHardwareControlTargetUi();
-        setOverlayVisible(el.gyroZeroOverlay, true);
+      return [{ node:0, label:"에비오닉스" }];
+    }
+    async function executeGyroZero(){
+      if(gyroZeroCommandBusy) return;
+      gyroZeroCommandBusy = true;
+      setHardwareControlTargetDisabled(true, el.gyroZeroOverlay);
+      if(el.gyroZeroConfirm){
+        el.gyroZeroConfirm.disabled = true;
+        el.gyroZeroConfirm.textContent = "영점 저장 중…";
       }
-      function gyroZeroCommandTargets(){
-        // In two-stage ground mode the operator explicitly selects one node.
-        // Directly connected avionics can only calibrate itself.
-        const groundRole =
-          normalizeFlashLinkRole(flashLinkUiRole) === "ground" ||
-          normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole) === "ground";
-        if(groundRole){
-          const node = hardwareControlTargetNode() === 2 ? 2 : 1;
-          return [{ node, label:node === 2 ? "2단부" : "1단부" }];
-        }
-        return [{ node:0, label:"에비오닉스" }];
-      }
-      async function executeGyroZero(){
-        if(gyroZeroCommandBusy) return;
-        gyroZeroCommandBusy = true;
-        setHardwareControlTargetDisabled(true, el.gyroZeroOverlay);
-        if(el.gyroZeroConfirm){
-          el.gyroZeroConfirm.disabled = true;
-          el.gyroZeroConfirm.textContent = "영점 저장 중…";
-        }
-        if(el.gyroZeroCancel) el.gyroZeroCancel.disabled = true;
-        const targets = gyroZeroCommandTargets();
-        const failures = [];
-        showToast(
-          targets[0].label + "의 자세를 0°로 맞추는 중입니다\n기체를 움직이지 마세요.",
-          "info",
-          {key:"gyro-zero-progress"}
-        );
-        try{
-          for(const target of targets){
-            const nodeSuffix = target.node ? ("&node=" + target.node) : "";
-            const path = "/gyro_zero?roll=0&pitch=0&yaw=0" + nodeSuffix;
-            const result = await sendGyroZeroCommand(path);
-            if(!result.ok){
-              failures.push({
-                label:target.label,
-                reason:String(result.reason || "UNKNOWN")
-              });
-            }
+      if(el.gyroZeroCancel) el.gyroZeroCancel.disabled = true;
+      const targets = gyroZeroCommandTargets();
+      const failures = [];
+      showToast(
+        targets[0].label + "의 자세를 0°로 맞추는 중입니다\n기체를 움직이지 마세요.",
+        "info",
+        {key:"gyro-zero-progress"}
+      );
+      try{
+        for(const target of targets){
+          const nodeSuffix = target.node ? ("&node=" + target.node) : "";
+          const path = "/gyro_zero?roll=0&pitch=0&yaw=0" + nodeSuffix;
+          const result = await sendGyroZeroCommand(path);
+          if(!result.ok){
+            failures.push({
+              label:target.label,
+              reason:String(result.reason || "UNKNOWN")
+            });
           }
-          if(failures.length){
-            const gyroNotReady = failures.some((entry)=>entry.reason.indexOf("GYRO_NOT_READY") >= 0);
-            const summary = failures.map((entry)=>entry.label).join(" · ");
-            showToast(
-              summary + "의 자세를 0°로 맞추지 못했습니다\n" + (gyroNotReady ? "아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요." : noticeReason(failures[0].reason)),
-              "error",
-              {key:"gyro-zero-result"}
-            );
-            return;
-          }
-          // The selected board now publishes zeroed attitude; keep the UI's
-          // additional local replay/reference offset neutral.
-          clearLocalGyroZeroReference();
+        }
+        if(failures.length){
+          const gyroNotReady = failures.some((entry)=>entry.reason.indexOf("GYRO_NOT_READY") >= 0);
+          const summary = failures.map((entry)=>entry.label).join(" · ");
           showToast(
-            targets[0].label + "의 현재 자세를 0°로 맞췄습니다",
-            "success",
+            summary + "의 자세를 0°로 맞추지 못했습니다\n" + (gyroNotReady ? "아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요." : noticeReason(failures[0].reason)),
+            "error",
             {key:"gyro-zero-result"}
           );
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          setOverlayVisible(el.gyroZeroOverlay, false);
-        }catch(err){
-          const msg = (err && err.message) ? err.message : "UNKNOWN";
-          showToast("자세를 0°로 맞추지 못했습니다\n" + noticeReason(msg), "error", {key:"gyro-zero-result"});
-        }finally{
-          gyroZeroCommandBusy = false;
-          setHardwareControlTargetDisabled(false, el.gyroZeroOverlay);
-          if(el.gyroZeroConfirm){
-            el.gyroZeroConfirm.disabled = false;
-            el.gyroZeroConfirm.textContent = "영점 실행";
-          }
-          if(el.gyroZeroCancel) el.gyroZeroCancel.disabled = false;
-        }
-      }
-      async function handleGyroZero(){
-        // Replay owns an offline attitude stream. Its zero reference must stay
-        // local to the viewer instead of sending a calibration command to a
-        // connected (or absent) avionics board.
-        if(simEnabled || isReplayScreenActive){
-          if(!applyGyroZeroReference()){
-            showToast(t("gyroZeroUnavailableToast"), "warn");
-            return;
-          }
-          showToast(t("gyroZeroDoneToast"), "success");
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
           return;
         }
-        showGyroZeroConfirm();
+        // The selected board now publishes zeroed attitude; keep the UI's
+        // additional local replay/reference offset neutral.
+        clearLocalGyroZeroReference();
+        showToast(
+          targets[0].label + "의 현재 자세를 0°로 맞췄습니다",
+          "success",
+          {key:"gyro-zero-result"}
+        );
+        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        setOverlayVisible(el.gyroZeroOverlay, false);
+      }catch(err){
+        const msg = (err && err.message) ? err.message : "UNKNOWN";
+        showToast("자세를 0°로 맞추지 못했습니다\n" + noticeReason(msg), "error", {key:"gyro-zero-result"});
+      }finally{
+        gyroZeroCommandBusy = false;
+        setHardwareControlTargetDisabled(false, el.gyroZeroOverlay);
+        if(el.gyroZeroConfirm){
+          el.gyroZeroConfirm.disabled = false;
+          el.gyroZeroConfirm.textContent = "영점 실행";
+        }
+        if(el.gyroZeroCancel) el.gyroZeroCancel.disabled = false;
       }
+    }
+    async function handleGyroZero(){
+      // Replay owns an offline attitude stream. Its zero reference must stay
+      // local to the viewer instead of sending a calibration command to a
+      // connected (or absent) avionics board.
+      if(simEnabled || isReplayScreenActive){
+        if(!applyGyroZeroReference()){
+          showToast(t("gyroZeroUnavailableToast"), "warn");
+          return;
+        }
+        showToast(t("gyroZeroDoneToast"), "success");
+        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        return;
+      }
+      showGyroZeroConfirm();
+    }
+
+    function bindGyroZeroAndBuzzerButtons(){
       if(el.gyroZeroBtn){
         el.gyroZeroBtn.addEventListener("click", handleGyroZero);
       }
@@ -3017,6 +2976,9 @@
           if(ev.target === el.gyroZeroOverlay) hideGyroZeroConfirm();
         });
       }
+    }
+
+    function bindCameraMenu(){
       if(el.cameraControlMenuClose){
         el.cameraControlMenuClose.addEventListener("click",()=>setCameraControlMenuOpen(false));
       }
@@ -3080,6 +3042,9 @@
           if(isCameraUseEnabled() && document.body.classList.contains("flight-dashboard-view-active")) refreshWebcamDeviceOptions();
         });
       }
+    }
+
+    function bindHardwarePanels(){
       if(el.missionOpenBtn) el.missionOpenBtn.addEventListener("click",()=>showMission());
       if(el.dashboardServoPanelBtn){
         el.dashboardServoPanelBtn.addEventListener("click",()=>{
@@ -3119,9 +3084,7 @@
         }
         if(mobileArmUnlockBtn){
           mobileArmUnlockBtn.addEventListener("click", ()=>{
-            if(!el.armLockToggle) return;
-            el.armLockToggle.checked = !el.armLockToggle.checked;
-            el.armLockToggle.dispatchEvent(new Event("change", {bubbles:true}));
+            toggleInput(el.armLockToggle);
           });
         }
       }
@@ -3184,7 +3147,9 @@
           showRebootConfirm();
         });
       }
+    }
 
+    function bindMissionEditor(){
       if(el.missionOverlay){
         el.missionOverlay.addEventListener("click",(ev)=>{ if(ev.target===el.missionOverlay) hideMission(); });
       }
@@ -3311,6 +3276,9 @@
           applyMissionLinearDrop(current, ev);
         });
       }
+    }
+
+    function bindMobileControls(){
       const mobileControlActions = {
         sequence: ()=>{ if(el.igniteBtn) el.igniteBtn.click(); },
         mission_standby: ()=>{ startMissionStandbyFromUi(); },
@@ -3402,8 +3370,7 @@
         el.mobileArmLockWideBtn.addEventListener("click",(ev)=>{
           ev.preventDefault();
           if(el.mobileArmLockWideBtn.disabled || !el.armLockToggle) return;
-          el.armLockToggle.checked = !el.armLockToggle.checked;
-          el.armLockToggle.dispatchEvent(new Event("change", {bubbles:true}));
+          toggleInput(el.armLockToggle);
         });
       }
       updateAbortButtonLabel(false);
@@ -3435,6 +3402,9 @@
         el.mobileControlsHandle.addEventListener("pointerup",stopHandleDrag);
         el.mobileControlsHandle.addEventListener("pointercancel",stopHandleDrag);
       }
+    }
+
+    function bindMissionPresets(){
       const getCenteredPreset = ()=>{
         if(!el.missionPresetGrid || !el.missionPresetViewport) return null;
         const cards = Array.from(el.missionPresetGrid.querySelectorAll(".mission-preset-btn"));
@@ -3488,8 +3458,7 @@
         if(el.missionTestCount && (!el.missionTestCount.value || !el.missionTestCount.value.trim())){
           el.missionTestCount.value = "1";
         }
-        reportExportedRevision = 0;
-        reportExportedOnce = false;
+        resetReportExported();
         updateExportGuardUi();
         updateMotorInfoPanel();
         updateExportButtonState();
@@ -3599,6 +3568,9 @@
           updateMotorInfoPanel();
         });
       });
+    }
+
+    function bindServoControls(){
       const setHardwareServoInlineActive = (channel)=>{
         const ch = Math.max(1, Math.min(SERVO_CHANNELS.length, Math.round(Number(channel) || 1)));
         const servoRoot = el.hardwareServoOverlay || document;
@@ -3718,140 +3690,88 @@
         });
         setHardwareServoInlineActive(1);
       }
-      const bindThreeSecondPyroHold = (button, onComplete)=>{
-        if(!button) return ()=>{};
-        const durationMs = 3000;
-        let timer = null;
-        let startedAt = 0;
-        let activePointerId = null;
-        let completed = false;
-        const setProgress = (ratio)=>{
-          button.style.setProperty("--pyro-hold-progress", String(Math.max(0, Math.min(1, ratio))));
-        };
-        const cancel = ()=>{
-          if(timer){ clearInterval(timer); timer = null; }
-          activePointerId = null;
-          button.classList.remove("is-holding");
-          if(!completed) setProgress(0);
-        };
-        const tick = ()=>{
-          const ratio = (Date.now() - startedAt) / durationMs;
-          setProgress(ratio);
-          if(ratio < 1) return;
-          completed = true;
-          cancel();
-          setProgress(1);
-          onComplete();
-        };
-        const start = (ev)=>{
-          if(timer || completed || button.disabled) return;
-          ev.preventDefault();
-          if(typeof ev.pointerId === "number"){
-            activePointerId = ev.pointerId;
-            try{ button.setPointerCapture(ev.pointerId); }catch(_e){}
-          }
-          startedAt = Date.now();
-          button.classList.add("is-holding");
-          setProgress(0);
-          timer = setInterval(tick, 32);
-        };
-        const stop = (ev)=>{
-          if(activePointerId !== null && typeof ev.pointerId === "number" && ev.pointerId !== activePointerId) return;
-          if(!completed) cancel();
-        };
-        const onKeyDown = (ev)=>{
-          if((ev.key === "Enter" || ev.key === " ") && !ev.repeat) start(ev);
-        };
-        const onKeyUp = (ev)=>{
-          if(ev.key === "Enter" || ev.key === " ") stop(ev);
-        };
-        button.addEventListener("pointerdown", start);
-        button.addEventListener("pointerup", stop);
-        button.addEventListener("pointercancel", stop);
-        button.addEventListener("lostpointercapture", stop);
-        button.addEventListener("keydown", onKeyDown);
-        button.addEventListener("keyup", onKeyUp);
-        return ()=>{
-          cancel();
-          button.removeEventListener("pointerdown", start);
-          button.removeEventListener("pointerup", stop);
-          button.removeEventListener("pointercancel", stop);
-          button.removeEventListener("lostpointercapture", stop);
-          button.removeEventListener("keydown", onKeyDown);
-          button.removeEventListener("keyup", onKeyUp);
-          setProgress(0);
-        };
+    }
+
+    function bindThreeSecondPyroHold(button, onComplete){
+      if(!button) return ()=>{};
+      const durationMs = 3000;
+      let timer = null;
+      let startedAt = 0;
+      let activePointerId = null;
+      let completed = false;
+      const setProgress = (ratio)=>{
+        button.style.setProperty("--pyro-hold-progress", String(Math.max(0, Math.min(1, ratio))));
       };
-      const askHardwarePyroConfirm = (ch, durMs, targetStage)=>{
-        const pyroInlineOpen = !!(
-          el.pyroControlOverlay &&
-          !el.pyroControlOverlay.classList.contains("hidden") &&
-          el.pyroControlDialog &&
-          el.pyroControlClose &&
-          el.pyroControlConfirmTitle &&
-          el.pyroControlConfirmDesc &&
-          el.pyroControlConfirmOk &&
-          el.pyroControlConfirmCancel
-        );
-        if(pyroInlineOpen){
-          el.pyroControlConfirmTitle.textContent = "STAGE " + targetStage + " · CH" + ch + " 동작 확인";
-          el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\nSTAGE " + targetStage + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
-          el.pyroControlDialog.classList.add("is-confirming");
-          return new Promise((resolve)=>{
-            let settled = false;
-            let disposeHold = ()=>{};
-            const finish = (ok)=>{
-              if(settled) return;
-              settled = true;
-              disposeHold();
-              el.pyroControlConfirmCancel.removeEventListener("click", onCancel);
-              el.pyroControlClose.removeEventListener("click", onCancel);
-              el.pyroControlOverlay.removeEventListener("click", onOverlay);
-              if(el.pyroControlDialog) el.pyroControlDialog.classList.remove("is-confirming");
-              resolve(!!ok);
-            };
-            const onOk = ()=>finish(true);
-            const onCancel = ()=>finish(false);
-            const onOverlay = (ev)=>{ if(ev.target === el.pyroControlOverlay) finish(false); };
-            disposeHold = bindThreeSecondPyroHold(el.pyroControlConfirmOk, onOk);
-            el.pyroControlConfirmCancel.addEventListener("click", onCancel);
-            el.pyroControlClose.addEventListener("click", onCancel);
-            el.pyroControlOverlay.addEventListener("click", onOverlay);
-          });
+      const cancel = ()=>{
+        if(timer){ clearInterval(timer); timer = null; }
+        activePointerId = null;
+        button.classList.remove("is-holding");
+        if(!completed) setProgress(0);
+      };
+      const tick = ()=>{
+        const ratio = (Date.now() - startedAt) / durationMs;
+        setProgress(ratio);
+        if(ratio < 1) return;
+        completed = true;
+        cancel();
+        setProgress(1);
+        onComplete();
+      };
+      const start = (ev)=>{
+        if(timer || completed || button.disabled) return;
+        ev.preventDefault();
+        if(typeof ev.pointerId === "number"){
+          activePointerId = ev.pointerId;
+          try{ button.setPointerCapture(ev.pointerId); }catch(_e){}
         }
-        let overlay = pyroConfirmOverlayEl || document.getElementById("pyroConfirmOverlay");
-        if(!overlay){
-          const host = document.createElement("div");
-          host.innerHTML =
-            "<div id=\"pyroConfirmOverlay\" class=\"reboot-overlay hidden\" style=\"display:none;\">" +
-              "<div class=\"confirm-dialog reboot-dialog wifi-connect-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"pyroConfirmTitle\" aria-describedby=\"pyroConfirmDesc\">" +
-                "<div id=\"pyroConfirmTitle\" class=\"disconnect-title\">파이로 동작 확인</div>" +
-                "<div id=\"pyroConfirmDesc\" class=\"disconnect-text\">CH1 동작을 실행할까요?</div>" +
-                "<div class=\"ignition-warning-illustration pyro-control-confirm-illustration\" aria-hidden=\"true\"><img src=\"img/pyro-lipo-safety.png\" alt=\"\"></div>" +
-                "<div id=\"pyroConfirmHint\" class=\"confirm-note\">지속시간: 500 ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>" +
-                "<div class=\"reboot-actions wifi-connect-actions\">" +
-                  "<button id=\"pyroConfirmOkBtn\" class=\"disconnect-ok reboot-confirm pyro-hold-button\" type=\"button\"><span>3초간 길게 누르기</span></button>" +
-                  "<button id=\"pyroConfirmCancelBtn\" class=\"confirm-cancel\" type=\"button\">취소</button>" +
-                "</div>" +
-              "</div>" +
-            "</div>";
-          overlay = host.firstElementChild;
-          if(overlay) document.body.appendChild(overlay);
-          pyroConfirmOverlayEl = overlay || null;
-        }
-        const titleEl = pyroConfirmTitleEl || document.getElementById("pyroConfirmTitle");
-        const descEl = pyroConfirmDescEl || document.getElementById("pyroConfirmDesc");
-        const hintEl = pyroConfirmHintEl || document.getElementById("pyroConfirmHint");
-        const okBtn = pyroConfirmOkBtnEl || document.getElementById("pyroConfirmOkBtn");
-        const cancelBtn = pyroConfirmCancelBtnEl || document.getElementById("pyroConfirmCancelBtn");
-        if(!overlay || !titleEl || !descEl || !hintEl || !okBtn || !cancelBtn){
-          showToast("파이로를 테스트할 수 없습니다\n확인 창이 열리지 않았습니다. 새로고침 후 다시 시도하세요.", "error", {key:"pyro-confirm-open-fail"});
-          return Promise.resolve(false);
-        }
-        titleEl.textContent = "파이로 동작 확인";
-        descEl.textContent = "파이로 제어는 고위험 동작 입니다! STAGE " + targetStage + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
-        hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
-        setOverlayVisible(overlay, true);
+        startedAt = Date.now();
+        button.classList.add("is-holding");
+        setProgress(0);
+        timer = setInterval(tick, 32);
+      };
+      const stop = (ev)=>{
+        if(activePointerId !== null && typeof ev.pointerId === "number" && ev.pointerId !== activePointerId) return;
+        if(!completed) cancel();
+      };
+      const onKeyDown = (ev)=>{
+        if((ev.key === "Enter" || ev.key === " ") && !ev.repeat) start(ev);
+      };
+      const onKeyUp = (ev)=>{
+        if(ev.key === "Enter" || ev.key === " ") stop(ev);
+      };
+      button.addEventListener("pointerdown", start);
+      button.addEventListener("pointerup", stop);
+      button.addEventListener("pointercancel", stop);
+      button.addEventListener("lostpointercapture", stop);
+      button.addEventListener("keydown", onKeyDown);
+      button.addEventListener("keyup", onKeyUp);
+      return ()=>{
+        cancel();
+        button.removeEventListener("pointerdown", start);
+        button.removeEventListener("pointerup", stop);
+        button.removeEventListener("pointercancel", stop);
+        button.removeEventListener("lostpointercapture", stop);
+        button.removeEventListener("keydown", onKeyDown);
+        button.removeEventListener("keyup", onKeyUp);
+        setProgress(0);
+      };
+    }
+
+    function askHardwarePyroConfirm(ch, durMs, targetStage){
+      const pyroInlineOpen = !!(
+        el.pyroControlOverlay &&
+        !el.pyroControlOverlay.classList.contains("hidden") &&
+        el.pyroControlDialog &&
+        el.pyroControlClose &&
+        el.pyroControlConfirmTitle &&
+        el.pyroControlConfirmDesc &&
+        el.pyroControlConfirmOk &&
+        el.pyroControlConfirmCancel
+      );
+      if(pyroInlineOpen){
+        el.pyroControlConfirmTitle.textContent = "STAGE " + targetStage + " · CH" + ch + " 동작 확인";
+        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\nSTAGE " + targetStage + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
+        el.pyroControlDialog.classList.add("is-confirming");
         return new Promise((resolve)=>{
           let settled = false;
           let disposeHold = ()=>{};
@@ -3859,67 +3779,126 @@
             if(settled) return;
             settled = true;
             disposeHold();
-            cancelBtn.removeEventListener("click", onCancel);
-            overlay.removeEventListener("click", onOverlay);
-            setOverlayVisible(overlay, false);
+            el.pyroControlConfirmCancel.removeEventListener("click", onCancel);
+            el.pyroControlClose.removeEventListener("click", onCancel);
+            el.pyroControlOverlay.removeEventListener("click", onOverlay);
+            if(el.pyroControlDialog) el.pyroControlDialog.classList.remove("is-confirming");
             resolve(!!ok);
           };
           const onOk = ()=>finish(true);
           const onCancel = ()=>finish(false);
-          const onOverlay = (ev)=>{ if(ev.target === overlay) finish(false); };
-          disposeHold = bindThreeSecondPyroHold(okBtn, onOk);
-          cancelBtn.addEventListener("click", onCancel);
-          overlay.addEventListener("click", onOverlay);
+          const onOverlay = (ev)=>{ if(ev.target === el.pyroControlOverlay) finish(false); };
+          disposeHold = bindThreeSecondPyroHold(el.pyroControlConfirmOk, onOk);
+          el.pyroControlConfirmCancel.addEventListener("click", onCancel);
+          el.pyroControlClose.addEventListener("click", onCancel);
+          el.pyroControlOverlay.addEventListener("click", onOverlay);
         });
-      };
-      const runHardwarePyroTest = async (channel, durationOverrideMs)=>{
-        const ch = normalizePyroChannel(channel, 1);
-        let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
-        if(!isFinite(durMs)){
-          durMs = Math.round(toFiniteNumber(el.hardwarePyroDurationInput ? el.hardwarePyroDurationInput.value : NaN, NaN));
+      }
+      let overlay = pyroConfirmOverlayEl || document.getElementById("pyroConfirmOverlay");
+      if(!overlay){
+        const host = document.createElement("div");
+        host.innerHTML =
+          "<div id=\"pyroConfirmOverlay\" class=\"reboot-overlay hidden\" style=\"display:none;\">" +
+            "<div class=\"confirm-dialog reboot-dialog wifi-connect-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"pyroConfirmTitle\" aria-describedby=\"pyroConfirmDesc\">" +
+              "<div id=\"pyroConfirmTitle\" class=\"disconnect-title\">파이로 동작 확인</div>" +
+              "<div id=\"pyroConfirmDesc\" class=\"disconnect-text\">CH1 동작을 실행할까요?</div>" +
+              "<div class=\"ignition-warning-illustration pyro-control-confirm-illustration\" aria-hidden=\"true\"><img src=\"img/pyro-lipo-safety.png\" alt=\"\"></div>" +
+              "<div id=\"pyroConfirmHint\" class=\"confirm-note\">지속시간: 500 ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.</div>" +
+              "<div class=\"reboot-actions wifi-connect-actions\">" +
+                "<button id=\"pyroConfirmOkBtn\" class=\"disconnect-ok reboot-confirm pyro-hold-button\" type=\"button\"><span>3초간 길게 누르기</span></button>" +
+                "<button id=\"pyroConfirmCancelBtn\" class=\"confirm-cancel\" type=\"button\">취소</button>" +
+              "</div>" +
+            "</div>" +
+          "</div>";
+        overlay = host.firstElementChild;
+        if(overlay) document.body.appendChild(overlay);
+        pyroConfirmOverlayEl = overlay || null;
+      }
+      const titleEl = pyroConfirmTitleEl || document.getElementById("pyroConfirmTitle");
+      const descEl = pyroConfirmDescEl || document.getElementById("pyroConfirmDesc");
+      const hintEl = pyroConfirmHintEl || document.getElementById("pyroConfirmHint");
+      const okBtn = pyroConfirmOkBtnEl || document.getElementById("pyroConfirmOkBtn");
+      const cancelBtn = pyroConfirmCancelBtnEl || document.getElementById("pyroConfirmCancelBtn");
+      if(!overlay || !titleEl || !descEl || !hintEl || !okBtn || !cancelBtn){
+        showToast("파이로를 테스트할 수 없습니다\n확인 창이 열리지 않았습니다. 새로고침 후 다시 시도하세요.", "error", {key:"pyro-confirm-open-fail"});
+        return Promise.resolve(false);
+      }
+      titleEl.textContent = "파이로 동작 확인";
+      descEl.textContent = "파이로 제어는 고위험 동작 입니다! STAGE " + targetStage + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
+      hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
+      setOverlayVisible(overlay, true);
+      return new Promise((resolve)=>{
+        let settled = false;
+        let disposeHold = ()=>{};
+        const finish = (ok)=>{
+          if(settled) return;
+          settled = true;
+          disposeHold();
+          cancelBtn.removeEventListener("click", onCancel);
+          overlay.removeEventListener("click", onOverlay);
+          setOverlayVisible(overlay, false);
+          resolve(!!ok);
+        };
+        const onOk = ()=>finish(true);
+        const onCancel = ()=>finish(false);
+        const onOverlay = (ev)=>{ if(ev.target === overlay) finish(false); };
+        disposeHold = bindThreeSecondPyroHold(okBtn, onOk);
+        cancelBtn.addEventListener("click", onCancel);
+        overlay.addEventListener("click", onOverlay);
+      });
+    }
+
+    async function runHardwarePyroTest(channel, durationOverrideMs){
+      const ch = normalizePyroChannel(channel, 1);
+      let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
+      if(!isFinite(durMs)){
+        durMs = Math.round(toFiniteNumber(el.hardwarePyroDurationInput ? el.hardwarePyroDurationInput.value : NaN, NaN));
+      }
+      if(!isFinite(durMs)){
+        durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput ? el.pyroControlDurationInput.value : NaN, NaN));
+      }
+      if(!isFinite(durMs)){
+        durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
+      }
+      durMs = Math.max(10, Math.min(30000, durMs));
+      if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
+      if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
+      const targetStage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
+      const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
+      if(!ok) return;
+      const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
+      showToast("파이로 테스트 명령을 보냅니다\n" + targetStage + "단 CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+      await sendCommand({http:path, ser:path}, true);
+      addLogLine("STAGE " + targetStage + " Hardware PYRO CH" + ch + " → ON " + durMs + "ms", "CMD");
+    }
+
+    function forceHardwarePyroRowLayout(){
+      try{
+        const ch1 = el.hardwarePyroFireCh1Btn || document.getElementById("hardwarePyroFireCh1Btn");
+        if(!ch1) return;
+        const wrap = ch1.parentElement;
+        if(!wrap) return;
+        wrap.classList.add("hardware-action-wrap", "hardware-action-wrap-pyro");
+        wrap.style.display = "grid";
+        wrap.style.gridTemplateColumns = "repeat(4,minmax(0,1fr))";
+        wrap.style.gap = "8px";
+        wrap.style.alignItems = "stretch";
+        wrap.style.justifyContent = "stretch";
+        const input = el.hardwarePyroDurationInput || document.getElementById("hardwarePyroDurationInput");
+        if(input){
+          input.style.gridColumn = "1 / -1";
+          input.style.width = "100%";
         }
-        if(!isFinite(durMs)){
-          durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput ? el.pyroControlDurationInput.value : NaN, NaN));
-        }
-        if(!isFinite(durMs)){
-          durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-        }
-        durMs = Math.max(10, Math.min(30000, durMs));
-        if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
-        if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
-        const targetStage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
-        const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
-        if(!ok) return;
-        const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-        showToast("파이로 테스트 명령을 보냅니다\n" + targetStage + "단 CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
-        await sendCommand({http:path, ser:path}, true);
-        addLogLine("STAGE " + targetStage + " Hardware PYRO CH" + ch + " → ON " + durMs + "ms", "CMD");
-      };
-      const forceHardwarePyroRowLayout = ()=>{
-        try{
-          const ch1 = el.hardwarePyroFireCh1Btn || document.getElementById("hardwarePyroFireCh1Btn");
-          if(!ch1) return;
-          const wrap = ch1.parentElement;
-          if(!wrap) return;
-          wrap.classList.add("hardware-action-wrap", "hardware-action-wrap-pyro");
-          wrap.style.display = "grid";
-          wrap.style.gridTemplateColumns = "repeat(4,minmax(0,1fr))";
-          wrap.style.gap = "8px";
-          wrap.style.alignItems = "stretch";
-          wrap.style.justifyContent = "stretch";
-          const input = el.hardwarePyroDurationInput || document.getElementById("hardwarePyroDurationInput");
-          if(input){
-            input.style.gridColumn = "1 / -1";
-            input.style.width = "100%";
-          }
-          [el.hardwarePyroFireCh1Btn, el.hardwarePyroFireCh2Btn].forEach(btn=>{
-            if(!btn) return;
-            btn.style.gridColumn = "auto";
-            btn.style.width = "100%";
-            btn.style.minWidth = "0";
-          });
-        }catch(_e){}
-      };
+        [el.hardwarePyroFireCh1Btn, el.hardwarePyroFireCh2Btn].forEach(btn=>{
+          if(!btn) return;
+          btn.style.gridColumn = "auto";
+          btn.style.width = "100%";
+          btn.style.minWidth = "0";
+        });
+      }catch(_e){}
+    }
+
+    function bindPyroControls(){
       forceHardwarePyroRowLayout();
       window.addEventListener("resize", forceHardwarePyroRowLayout);
       if(el.hardwarePyroFireCh1Btn){
@@ -3983,6 +3962,9 @@
           syncPyroControlDurationFromHardware();
         });
       }
+    }
+
+    function bindLoadcellAndStatusDialogs(){
       if(el.loadcellCalOpen) el.loadcellCalOpen.addEventListener("click",()=>showLoadcellModal());
       if(el.loadcellResetBtn) el.loadcellResetBtn.addEventListener("click",()=>resetLoadcellCalibration());
       if(el.loadcellClose) el.loadcellClose.addEventListener("click",()=>hideLoadcellModal());
@@ -4075,100 +4057,103 @@
       }
 
       updateInspectionAccess();
+    }
 
-      const clampInt = (value, min, max, fallback)=>{
-        let v = parseInt(value, 10);
-        if(isNaN(v)) v = fallback;
-        if(v < min) v = min;
-        if(v > max) v = max;
-        return v;
-      };
+    function clampSettingInt(value, min, max, fallback){
+      let v = parseInt(value, 10);
+      if(isNaN(v)) v = fallback;
+      if(v < min) v = min;
+      if(v > max) v = max;
+      return v;
+    }
 
-      const applyIgnitionTime = async ()=>{
-        if(!uiSettings || !el.ignTimeInput) return;
-        const before = uiSettings.ignDurationMs;
-        const ignMs = clampInt(el.ignTimeInput.value, 100, 3000, uiSettings.ignDurationMs || 1000);
-        el.ignTimeInput.value = ignMs;
-        uiSettings.ignDurationMs = ignMs;
-        saveSettings();
-        applySettingsToUI();
-        if(acknowledgeWelcomeMissionLocalSave()) return;
-        await sendCommand({http:"/set?ign_ms="+ignMs, ser:"IGNMS "+ignMs}, false);
-        if(before !== uiSettings.ignDurationMs){
-          showToast(t("ignTimeChangedToast", {from:before, to:uiSettings.ignDurationMs, safety:safetyLineSuffix()}),"notice");
-        }
-        addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
-      };
+    async function applyIgnitionTime(){
+      if(!uiSettings || !el.ignTimeInput) return;
+      const before = uiSettings.ignDurationMs;
+      const ignMs = clampSettingInt(el.ignTimeInput.value, 100, 3000, uiSettings.ignDurationMs || 1000);
+      el.ignTimeInput.value = ignMs;
+      uiSettings.ignDurationMs = ignMs;
+      saveSettings();
+      applySettingsToUI();
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      await sendCommand({http:"/set?ign_ms="+ignMs, ser:"IGNMS "+ignMs}, false);
+      if(before !== uiSettings.ignDurationMs){
+        showToast(t("ignTimeChangedToast", {from:before, to:uiSettings.ignDurationMs, safety:safetyLineSuffix()}),"notice");
+      }
+      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+    }
 
-      const applyCountdownTime = async ()=>{
-        if(!uiSettings || !el.countdownSecInput) return;
-        const before = uiSettings.countdownSec;
-        const cdSec = clampInt(el.countdownSecInput.value, 3, 60, uiSettings.countdownSec || 10);
-        el.countdownSecInput.value = cdSec;
-        uiSettings.countdownSec = cdSec;
-        saveSettings();
-        applySettingsToUI();
-        if(acknowledgeWelcomeMissionLocalSave()) return;
-        await sendCommand({http:"/set?cd_ms="+(cdSec*1000),  ser:"CDMS "+(cdSec*1000)}, false);
-        if(before !== uiSettings.countdownSec){
-          showToast(t("countdownChangedToast", {from:before, to:uiSettings.countdownSec, safety:safetyLineSuffix()}),"notice");
-        }
-        addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
-      };
-      const applyDaqSequencePyroChannel = ()=>{
-        if(!uiSettings || !el.daqSequencePyroSelect) return;
-        const before = normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1);
-        const next = normalizePyroChannel(el.daqSequencePyroSelect.value, before);
-        el.daqSequencePyroSelect.value = String(next);
-        uiSettings.daqSequencePyroChannel = next;
-        saveSettings();
-        applySettingsToUI();
-        if(acknowledgeWelcomeMissionLocalSave()) return;
-        syncDaqSequencePyroChannelToBoard(false);
-        if(before !== next){
-          showToast("점화 채널을 바꿨습니다\nDAQ 시퀀스에서 파이로 CH" + next + "을 사용합니다.", "info", {key:"daq-sequence-pyro-channel"});
-          addLogLine("DAQ sequence pyro -> CH" + next, "CFG");
-        }
-      };
+    async function applyCountdownTime(){
+      if(!uiSettings || !el.countdownSecInput) return;
+      const before = uiSettings.countdownSec;
+      const cdSec = clampSettingInt(el.countdownSecInput.value, 3, 60, uiSettings.countdownSec || 10);
+      el.countdownSecInput.value = cdSec;
+      uiSettings.countdownSec = cdSec;
+      saveSettings();
+      applySettingsToUI();
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      await sendCommand({http:"/set?cd_ms="+(cdSec*1000),  ser:"CDMS "+(cdSec*1000)}, false);
+      if(before !== uiSettings.countdownSec){
+        showToast(t("countdownChangedToast", {from:before, to:uiSettings.countdownSec, safety:safetyLineSuffix()}),"notice");
+      }
+      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+    }
 
-      const applyMissionTimingSettings = async ()=>{
-        if(!uiSettings) return;
-        const missionSettingInt = (input, min, max, fallback)=>{
-          const parsed = Number(input && input.value);
-          const value = isFinite(parsed) ? Math.round(parsed) : fallback;
-          return Math.max(min, Math.min(max, value));
-        };
-        const s1Sep = missionSettingInt(el.missionS1SeparationMs, 500, 15000, 2500);
-        const s1Eject = missionSettingInt(el.missionS1EjectionMs, 100, 10000, 1000);
-        const s2Eject = missionSettingInt(el.missionS2EjectionMs, 8000, 30000, 10500);
-        const launchGrace = missionSettingInt(el.missionLaunchGraceMs, 1000, 30000, 5000);
-        const linkLoss = missionSettingInt(el.missionLinkLossMs, 200, 5000, 500);
-        const s1SeparationAngle = missionSettingInt(el.missionS1SeparationAngleDeg, 0, 180, 80);
-        const s1EjectionAngle = missionSettingInt(el.missionS1EjectionAngleDeg, 0, 180, 80);
-        const s2EjectionAngle = missionSettingInt(el.missionS2EjectionAngleDeg, 0, 180, 0);
-        uiSettings.missionStage1SeparationBackupMs = s1Sep;
-        uiSettings.missionStage1EjectionDelayMs = s1Eject;
-        uiSettings.missionStage2EjectionDelayMs = s2Eject;
-        uiSettings.missionLaunchGraceMs = launchGrace;
-        uiSettings.missionLinkLossMs = linkLoss;
-        uiSettings.missionStage1SeparationAngleDeg = s1SeparationAngle;
-        uiSettings.missionStage1EjectionAngleDeg = s1EjectionAngle;
-        uiSettings.missionStage2EjectionAngleDeg = s2EjectionAngle;
-        saveSettings();
-        applySettingsToUI();
-        if(acknowledgeWelcomeMissionLocalSave()) return;
-        const query = "mission_s1_sep_backup_ms=" + s1Sep +
-          "&mission_s1_eject_delay_ms=" + s1Eject +
-          "&mission_s2_eject_delay_ms=" + s2Eject +
-          "&mission_launch_grace_ms=" + launchGrace +
-          "&mission_link_loss_ms=" + linkLoss +
-          "&mission_s1_sep_angle_deg=" + s1SeparationAngle +
-          "&mission_s1_eject_angle_deg=" + s1EjectionAngle +
-          "&mission_s2_eject_angle_deg=" + s2EjectionAngle;
-        const result = await sendCommand({http:"/set?" + query, ser:"/set?" + query}, false);
-        showToast(result && result.ok ? "미션 설정을 보드에 저장했습니다" : "미션 설정이 저장됐는지 확인하지 못했습니다\n보드 연결을 확인하고 다시 저장하세요.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
-      };
+    function applyDaqSequencePyroChannel(){
+      if(!uiSettings || !el.daqSequencePyroSelect) return;
+      const before = normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1);
+      const next = normalizePyroChannel(el.daqSequencePyroSelect.value, before);
+      el.daqSequencePyroSelect.value = String(next);
+      uiSettings.daqSequencePyroChannel = next;
+      saveSettings();
+      applySettingsToUI();
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      syncDaqSequencePyroChannelToBoard(false);
+      if(before !== next){
+        showToast("점화 채널을 바꿨습니다\nDAQ 시퀀스에서 파이로 CH" + next + "을 사용합니다.", "info", {key:"daq-sequence-pyro-channel"});
+        addLogLine("DAQ sequence pyro -> CH" + next, "CFG");
+      }
+    }
 
+    async function applyMissionTimingSettings(){
+      if(!uiSettings) return;
+      const missionSettingInt = (input, min, max, fallback)=>{
+        const parsed = Number(input && input.value);
+        const value = isFinite(parsed) ? Math.round(parsed) : fallback;
+        return Math.max(min, Math.min(max, value));
+      };
+      const s1Sep = missionSettingInt(el.missionS1SeparationMs, 500, 15000, 2500);
+      const s1Eject = missionSettingInt(el.missionS1EjectionMs, 100, 10000, 1000);
+      const s2Eject = missionSettingInt(el.missionS2EjectionMs, 8000, 30000, 10500);
+      const launchGrace = missionSettingInt(el.missionLaunchGraceMs, 1000, 30000, 5000);
+      const linkLoss = missionSettingInt(el.missionLinkLossMs, 200, 5000, 500);
+      const s1SeparationAngle = missionSettingInt(el.missionS1SeparationAngleDeg, 0, 180, 80);
+      const s1EjectionAngle = missionSettingInt(el.missionS1EjectionAngleDeg, 0, 180, 80);
+      const s2EjectionAngle = missionSettingInt(el.missionS2EjectionAngleDeg, 0, 180, 0);
+      uiSettings.missionStage1SeparationBackupMs = s1Sep;
+      uiSettings.missionStage1EjectionDelayMs = s1Eject;
+      uiSettings.missionStage2EjectionDelayMs = s2Eject;
+      uiSettings.missionLaunchGraceMs = launchGrace;
+      uiSettings.missionLinkLossMs = linkLoss;
+      uiSettings.missionStage1SeparationAngleDeg = s1SeparationAngle;
+      uiSettings.missionStage1EjectionAngleDeg = s1EjectionAngle;
+      uiSettings.missionStage2EjectionAngleDeg = s2EjectionAngle;
+      saveSettings();
+      applySettingsToUI();
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      const query = "mission_s1_sep_backup_ms=" + s1Sep +
+        "&mission_s1_eject_delay_ms=" + s1Eject +
+        "&mission_s2_eject_delay_ms=" + s2Eject +
+        "&mission_launch_grace_ms=" + launchGrace +
+        "&mission_link_loss_ms=" + linkLoss +
+        "&mission_s1_sep_angle_deg=" + s1SeparationAngle +
+        "&mission_s1_eject_angle_deg=" + s1EjectionAngle +
+        "&mission_s2_eject_angle_deg=" + s2EjectionAngle;
+      const result = await sendCommand({http:"/set?" + query, ser:"/set?" + query}, false);
+      showToast(result && result.ok ? "미션 설정을 보드에 저장했습니다" : "미션 설정이 저장됐는지 확인하지 못했습니다\n보드 연결을 확인하고 다시 저장하세요.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
+    }
+
+    function bindTimingAndUnitSettings(){
       if(el.ignTimeSave){
         el.ignTimeSave.addEventListener("click", ()=>{ applyIgnitionTime(); });
       }
@@ -4255,7 +4240,9 @@
           applySettingsToUI();
         });
       }
-      
+    }
+
+    function bindFlashLinkRoleSettings(){
       if(el.flashLinkEnabledPill){
         el.flashLinkEnabledPill.addEventListener("click", ()=>{
           const enabled = getSettingsOperationModeValue() === "flash_link";
@@ -4302,6 +4289,9 @@
           if(event.target === el.flashLinkRoleConfigOverlay) closeFlashLinkRoleConfigModal();
         });
       }
+    }
+
+    function bindFirmwareUpdateDialog(){
       if(el.firmwareUpdateOpenBtn){
         el.firmwareUpdateOpenBtn.addEventListener("click", openFirmwareUpdateModal);
       }
@@ -4375,6 +4365,9 @@
           }
         });
       }
+    }
+
+    function bindFlashLinkMaintenance(){
       if(el.flashLinkIdentityResetBtn){
         el.flashLinkIdentityResetBtn.addEventListener("click", openFlashLinkIdentityResetModal);
       }
@@ -4437,6 +4430,9 @@
           }
         });
       }
+    }
+
+    function bindMobileDisplayToggles(){
       if(el.gyroPreviewSelect){
         el.gyroPreviewSelect.addEventListener("change",()=>{
           if(!uiSettings) return;
@@ -4472,6 +4468,24 @@
           setTimeout(syncMobileImmersiveToggleState, 250);
         });
       }
+    }
+
+    function bindLauncherAndRebootDialogs(){
+      const launcherCloseBtn=document.getElementById("launcherClose");
+      const launcherUpBtn=document.getElementById("launcherUpModalBtn");
+      const launcherDownBtn=document.getElementById("launcherDownModalBtn");
+      const launcherAutoBtn=document.getElementById("launcherAutoBtn");
+      const launcherUpPanelBtn=document.getElementById("launcherUpPanelBtn");
+      const launcherDownPanelBtn=document.getElementById("launcherDownPanelBtn");
+      const launcherAutoPanelBtn=document.getElementById("launcherAutoPanelBtn");
+      const launcherUpMobileBtn=document.getElementById("launcherUpMobileBtn");
+      const launcherDownMobileBtn=document.getElementById("launcherDownMobileBtn");
+      const launcherAutoMobileBtn=document.getElementById("launcherAutoMobileBtn");
+      const mobileLauncherBackBtn=document.getElementById("mobileLauncherBackBtn");
+      const mobileMissionBackBtn=document.getElementById("mobileMissionBackBtn");
+      const mobileInspectionBackBtn=document.getElementById("mobileInspectionBackBtn");
+      const launcherManualBtn=document.getElementById("launcherManualBtn");
+      const launcherManualControls=document.getElementById("launcherManualControls");
 
       if(el.launcherOpenBtns && el.launcherOpenBtns.length){
         el.launcherOpenBtns.forEach(btn=>{
@@ -4576,7 +4590,9 @@
           launcherManualControls.classList.toggle("is-hidden");
         });
       }
+    }
 
+    function bindChartZoomAndNavigation(){
       const zoomOutBtn=document.getElementById("chartZoomOut");
       const zoomInBtn=document.getElementById("chartZoomIn");
       const chartLeft=document.getElementById("chartLeft");
@@ -4602,7 +4618,9 @@
         });
       }
       bindChartNavigationControls(chartLeft, chartRight, chartLive);
+    }
 
+    function bindAlarmHistoryAndControlCenter(listenApp){
       [el.alarmHistoryToggle, el.cameraNotificationsBtn, el.daqNotificationsBtn].forEach(button=>{
         if(button) button.addEventListener("click", event=>{
           event.stopPropagation();
@@ -4702,7 +4720,9 @@
         }
       });
       renderAlarmHistory();
+    }
 
+    function bindChartTouchAndWindowEvents(listenApp, appScope){
       attachTouch("thrustChart");
       attachTouch("pressureChart");
       attachTouch("accelChart");
@@ -4764,7 +4784,9 @@
       if(document.fonts && document.fonts.ready){
         document.fonts.ready.then(()=>{ setTimeout(()=>syncChartHeightToControls(2), 120); });
       }
+    }
 
+    function startBackgroundServices(appScope, intervalApp){
       bootBeacon("net_bootstrap_start");
       if(navigator.storage && typeof navigator.storage.persist === "function"){
         navigator.storage.persist().catch(()=>false);
@@ -4798,6 +4820,139 @@
       updateKstClock();
       intervalApp(updateKstClock, 1000);
       intervalApp(updateDaqMockUi, 180);
+    }
+
+    const bootAfterDomReady = async ()=>{
+      bootBeacon("dom_ready_start");
+      try{
+        const appScope = (typeof window !== "undefined" && window.Flash7)
+          ? window.Flash7.appScope
+          : null;
+        const listenApp = (target, type, listener, options)=>{
+          if(appScope) return appScope.listen(target, type, listener, options);
+          target.addEventListener(type, listener, options);
+          return listener;
+        };
+        const intervalApp = (callback, delay)=>{
+          return appScope ? appScope.interval(callback, delay) : setInterval(callback, delay);
+        };
+        // ✅ 스플래시 + 프리로드 먼저
+        await runSplashAndPreload();
+        bootBeacon("dom_ready_after_preload");
+        removeLegacyLuceText();
+        setTimeout(removeLegacyLuceText, 400);
+        setTimeout(removeLegacyLuceText, 1200);
+
+      initializeNotificationAndControlElements();
+      cacheCameraAndMapElements();
+      cacheMobileBoardAndSequenceElements();
+      cacheDashboardViewElements();
+      cacheQuickMetricAndHardwareElements();
+      cacheSequenceControlElements();
+      cacheSettingsAndMissionElements();
+      cacheFlashLinkAndFirmwareElements();
+      cacheGyroViewAndToggleElements();
+      cachePanelAndReplayElements();
+      cacheSystemAndLoadcellElements();
+      cacheNoticeAndInspectionElements();
+      cacheMobileControlElements();
+      cacheConnectionDialogElements();
+      bindReplayFileAndPlaybackControls();
+      if(el.exportDocxBtn){
+        el.exportDocxBtn.addEventListener("click",()=>{
+          if(!el.exportXlsxBtn) return;
+          el.exportXlsxBtn.dataset.reportFormat = "docx";
+          el.exportXlsxBtn.click();
+        });
+      }
+      bindReplaySeekAndSpeedControls();
+      updateReplayModeUi();
+
+      fetchSpiFlashStatus({force:true});
+
+      bindDevToolsAndTerminal();
+
+      loadSettings();
+      applySettingsToUI();
+      refreshPrecisionSensitiveUi();
+      initStatusMap();
+      addLogLine(t("systemReadyLog"),"READY");
+      showToast(t("dashboardStartToast", {safety:safetyLineSuffix()}),"info");
+      setLockoutVisual(false);
+      if(!simEnabled) resetInspectionUI();
+      setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+
+      cacheConfirmDialogElements();
+
+      bindSafetyAndSerialToggles();
+      bindMissionProfileAndDisplaySettings();
+
+      updateExportButtonState();
+      updateMotorInfoPanel();
+
+      bindSequenceButtons();
+      bindSequenceNoticeDialogs();
+      bindWelcomeScreen(listenApp);
+      bindDaqControls(listenApp);
+      bindBoardConnectionDialogs();
+      bindHelpAndCalibrationDialogs();
+
+      bindInspectionAndControlPanels();
+      bindReplayPanels();
+      bindGlobalDismissHandlers();
+      listenApp(document,"pointerdown",primeCountdownAudio,{passive:true});
+      listenApp(document,"keydown",primeCountdownAudio);
+      if(appScope) appScope.add(()=>{if(countdownVoicePlayer){countdownVoicePlayer.dispose();countdownVoicePlayer=null;}});
+      bindPlatformLayoutEvents(appScope);
+      initMissionOperations(appScope);
+      applyTabletControlsLayout();
+      applyPhoneLandscapeLayout();
+      if(isMobileLayout()){
+        hideControlsModal();
+        if(el.controlsCard){
+          el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
+        }
+        if(el.controlsOverlay){
+          el.controlsOverlay.classList.add("hidden");
+        }
+      }
+      updateNavActionState();
+      bindAbortAndForceSlide();
+
+      // ✅ LOCKOUT modal events
+      bindLockoutAndConnectionNotices();
+
+      bindLogAndReportButtons();
+
+      bindSettingsPanelNavigation();
+      bindSideNavigation();
+      bindGyroZeroAndBuzzerButtons();
+      bindCameraMenu();
+      bindHardwarePanels();
+
+      bindMissionEditor();
+      bindMobileControls();
+      bindMissionPresets();
+      bindServoControls();
+      bindPyroControls();
+      bindLoadcellAndStatusDialogs();
+
+      bindTimingAndUnitSettings();
+      
+      bindFlashLinkRoleSettings();
+      bindFirmwareUpdateDialog();
+      bindFlashLinkMaintenance();
+      bindMobileDisplayToggles();
+
+      bindLauncherAndRebootDialogs();
+
+      bindChartZoomAndNavigation();
+
+      bindAlarmHistoryAndControlCenter(listenApp);
+
+      bindChartTouchAndWindowEvents(listenApp, appScope);
+
+      startBackgroundServices(appScope, intervalApp);
 
       if (typeof window !== "undefined" && window.__flashBoot) {
         window.__flashBoot.jsReady = true;
