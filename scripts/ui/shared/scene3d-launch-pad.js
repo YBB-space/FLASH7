@@ -101,7 +101,7 @@ function buildGyroLaunchPadGeometry(){
     beam(guides,[x,y,-.053*Math.SQRT2],[x,y,guideZ],.018,.018,dark);
     beam(guides,[x,y-.011,guideZ],[x,y+.011,guideZ],.027,.012,steel);
   }
-  // Lower guide first: when the airframe separates, the upper one leaves with the forward section.
+  // Lower guide first: when the airframe separates, the upper one stays on the main bay.
   const upperGuide={pos:guides.pos.slice(guides.pos.length/2),norm:guides.norm.slice(guides.norm.length/2),col:guides.col.slice(guides.col.length/2)};
   return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},upperGuide:{...upperGuide,count:upperGuide.pos.length/3},railBaseM:base,railTopM:top};
 }
@@ -122,7 +122,7 @@ function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation,metersPerUni
   const draws=[[buffers.pad,padModel,buffers.pad.count]];
   if(recoveryFrame){
     const model=section=>guideModelAt({x:section.center[0]/units,y:section.center[1]/units,z:section.center[2]/units},quatToMat4(section.quaternion));
-    draws.push([buffers.guides,model(recoveryFrame.pose.aft),buffers.guides.count/2],[buffers.upperGuide,model(getGyroRecoveryForwardOrigin(recoveryFrame.pose)),buffers.upperGuide.count]);
+    draws.push([buffers.guides,model(recoveryFrame.pose.aft),buffers.guides.count/2],[buffers.upperGuide,model(recoveryFrame.pose.middle),buffers.upperGuide.count]);
   }else draws.push([buffers.guides,guideModelAt(rocketPosition,rocketRotation),buffers.guides.count]);
   for(const [mesh,model,count]of draws)drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,count,model,view,padStyle);
 }

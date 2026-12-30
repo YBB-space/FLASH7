@@ -174,11 +174,11 @@ function getGyroOnboardCamera(direction,pose,times,units,aspect,far){
   // Under a canopy the airframe may point anywhere; up is then the sky with the canopy, down the ground.
   const axis=quatRotateVector(pose.quaternion,[0,1,0]),level=quatMul(quatBetweenGyroVectors(axis,[0,1,0]),pose.quaternion);
   const mount=times?quatSlerpShortest(pose.quaternion,level,smoothGyroStep(.1,1.8,times.deployed)):pose.quaternion;
-  // Looking down it sits at the top of what is still in one piece, clear of the cords; on the ground it steps back up.
+  // Looking down it sits at the top of what is still in one piece, clear of the cords (the booster); on the ground it steps back up.
   let back=rule.alongM;
   if(times && direction==="down"){
     const to=(value,seconds,from,until)=>{if(seconds>=0) back+=(value-back)*smoothGyroStep(from,until,seconds);};
-    to(-.1,times.deployed,0,1);to(-.45,times.main,0,1);to(1.9,times.landed,0,1.5);
+    to(-.45,times.deployed,0,1);to(1.9,times.landed,0,1.5);
   }
   const along=quatRotateVector(mount,[0,direction==="up"?1:-1,0]),out=quatRotateVector(mount,rule.side);
   const eye=add(add(pose.center,out,rule.outM/units),along,-back/units);

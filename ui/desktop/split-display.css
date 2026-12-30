@@ -164,7 +164,7 @@ html[data-theme] body.split-monitor{background:#000;color:#ddd}
   .split-monitor-heading{gap:6px}.split-monitor-heading h1{font-size:14px}.split-monitor-heading small,.split-monitor-heading p{font-size:8px}.split-monitor-time{font-size:18px}
   .split-monitor .camera-chart-tools button{font-size:8px;min-height:21px;padding:2px 3px}.split-monitor .camera-chart-settings{gap:4px}
   .split-quick-data{grid-template-rows:56px minmax(0,1fr)}.split-quick-header{padding:6px 8px;gap:6px;flex-wrap:wrap}.split-quick-header h2{font-size:11px}.split-quick-chips{flex-wrap:wrap;gap:3px}.split-quick-chips > span{min-height:20px;padding:0 4px;font-size:8px}.split-quick-chips b{font-size:8px}.split-quick-chips svg{width:16px}
-  .split-quick-body{grid-template-columns:minmax(70px,.8fr) minmax(0,3fr);padding:6px;gap:6px}.split-quick-primary > div{padding:5px}.split-quick-primary small{font-size:8px}.split-quick-primary strong{font-size:20px}
+  .split-quick-body{grid-template-columns:minmax(80px,1fr) minmax(0,3fr);padding:6px;gap:6px}.split-quick-primary > div{padding:5px}.split-quick-primary small{font-size:8px}.split-quick-primary strong{font-size:clamp(13px,3.9vw,20px)}
   .split-quick-details{gap:4px}.split-quick-details > div{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:3px 4px}.split-quick-details small{font-size:8px}.split-quick-details small br{display:none}.split-quick-details strong{align-self:flex-end;font-size:10px}.split-quick-details strong em{font-size:7px;margin-left:3px}
   .split-monitor-charts,.split-monitor-systems{gap:8px}.split-monitor .camera-telemetry-chart{padding:8px}.split-monitor .camera-chart-heading{font-size:9px}.split-monitor .camera-chart-legend{gap:3px}.split-monitor .camera-chart-legend-item,.split-monitor .camera-chart-legend-item b{font-size:8px}
   .split-monitor .split-monitor-systems .comm-v3-quality-stage{padding:6px;grid-template-rows:30px 42px minmax(0,1fr)}.split-monitor-systems .comm-v3-panel-head{gap:2px}.split-monitor-systems .comm-v3-panel-head > div{flex-direction:column;align-items:flex-start;gap:3px}.split-monitor-systems .comm-v3-panel-head strong,.split-monitor-systems .comm-v3-panel-head span,.split-monitor-systems .comm-v3-panel-head em{font-size:8px}.split-monitor-systems .comm-v3-metrics > button{padding:4px}.split-monitor-systems .comm-v3-metrics strong{font-size:15px}.split-monitor-systems .comm-v3-metrics i{font-size:7px}
@@ -177,7 +177,7 @@ html[data-theme] body.split-monitor{background:#000;color:#ddd}
 @media(prefers-reduced-motion:reduce){.split-sequence-line::before,.split-sequence-line>i{transition:none}}
 
 /* Airbrake is a local simulation preview; live telemetry remains unknown. */
-.split-airbrake{--airbrake-open:0;display:grid;grid-template-rows:22px minmax(0,1fr) 28px;gap:6px;min-width:0;min-height:0;height:100%;box-sizing:border-box;padding:12px;border:1px solid #ffffff20;border-radius:8px;background:#ffffff03;overflow:hidden}
+.split-airbrake{--airbrake-open:0;container-type:inline-size;display:grid;grid-template-rows:22px minmax(0,1fr) 28px;gap:6px;min-width:0;min-height:0;height:100%;box-sizing:border-box;padding:12px;border:1px solid #ffffff20;border-radius:8px;background:#ffffff03;overflow:hidden}
 .split-airbrake-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .split-airbrake-header strong{font-size:11px;color:#d9dde2;letter-spacing:.04em}
 .split-airbrake-header span{font-size:9px;letter-spacing:.08em;color:#a2b7ac}
@@ -230,3 +230,11 @@ html[data-theme] body.split-monitor{background:#000;color:#ddd}
 .split-airbrake-auto span{display:flex;align-items:baseline;gap:7px}
 .split-airbrake-auto strong{color:#d2dbdf;font:500 11px/1.2 ui-monospace,monospace;letter-spacing:0}
 .split-airbrake.is-auto .split-airbrake-controls{display:none!important}
+/* A narrow panel puts the figures under the drawing. */
+@container(max-width:310px){
+ .split-airbrake-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:4px}
+ .split-airbrake-readout{gap:3px}.split-airbrake-readout strong{font-size:22px}.split-airbrake-servo strong{font-size:18px}
+ .split-airbrake-readout small{font-size:8px;letter-spacing:.02em}.split-airbrake-meter{max-width:none}
+ .split-airbrake-auto{gap:6px;font-size:8px;letter-spacing:0}.split-airbrake-auto span{flex-direction:column;align-items:flex-start;gap:1px;white-space:nowrap}
+ .split-airbrake-auto span:last-of-type{align-items:flex-end}.split-airbrake-auto strong{font-size:10px}
+}

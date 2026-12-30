@@ -2858,7 +2858,7 @@
 
     // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
     async function syncDaqSequencePyroChannelToBoard(logIt){
-      const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+      const channel = getSequenceIgnitionChannel();
       const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
       if(!reply.refused) return;
       addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
@@ -4116,19 +4116,15 @@
       if(inspectionRunning) return "설비 점검이 진행 중입니다";
       if(!isControlUnlocked()) return "설비 점검 미완료";
       if(safetyModeEnabled) return "안전 모드 해제 필요";
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        if(storageGuard.level === "unknown"){
-          return "에비오닉스 저장공간 확인 불가";
-        }
-        return "저장공간 초기화 필요";
-      }
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked) return launchGuard.reason;
       if(state !== 0) return "현재 시스템 상태에서는 시작 불가";
       return "";
     }
 
     function getSequenceConditionItems(){
       const storageGuard = getSequenceStorageGuard();
+      const readiness = getLaunchReadiness();
       return [
         {name:"수신기 연결", ok:!!(connOk || simEnabled)},
         {name:"설비 점검", ok:!!isControlUnlocked()},
@@ -4138,7 +4134,17 @@
           ok:!storageGuard.blocked,
           okText:isFinite(storageGuard.pct) ? storageGuard.pct.toFixed(1) + "%" : "정상",
           failText:storageGuard.level === "unknown" ? "확인 불가" : "초기화 필요"
-        }
+        },
+        ...(isIgnitionChannelWrong() ? [{name:"보드의 점화 채널", ok:false, failText:"CH" + ARAEA_PYRO.ignition + " 아님"}] : []),
+        ...(isSingleStageMission() ? [
+          {name:"GPS 위치", ok:readiness.gpsOk, okText:"수신 중", failText:"수신 대기"},
+          {
+            name:"배터리 전압",
+            ok:readiness.batteryOk,
+            okText:isFinite(readiness.volts) ? readiness.volts.toFixed(2) + " V" : "보드가 보내지 않음",
+            failText:isFinite(readiness.volts) ? readiness.volts.toFixed(2) + " V · " + LAUNCH_LIMITS.batteryMinV.toFixed(1) + " V 이상 필요" : ""
+          }
+        ] : [])
       ];
     }
 
@@ -5032,8 +5038,8 @@
     function updateMobileSequenceCardButtons(st){
       const state = (st == null) ? currentSt : st;
       const running = !!(virtualMissionActive || sequenceActive || isFirmwareSequenceRunningState(state) || localTplusActive || userWaitingLocal);
-      const storageGuard = getSequenceStorageGuard();
-      const startBlocked = !!(isReplayDataSourceActive || lockoutLatched || running || inspectionRunning || safetyModeEnabled || storageGuard.blocked);
+      const launchGuard = getLaunchGuard();
+      const startBlocked = !!(isReplayDataSourceActive || lockoutLatched || running || inspectionRunning || safetyModeEnabled || launchGuard.blocked);
       const pauseBlocked = !!(isReplayDataSourceActive || lockoutLatched || !(state === 1 || userWaitingLocal));
       const stopBlocked = !!(isReplayDataSourceActive || lockoutLatched || !running);
       const setBtn = (btn, blocked)=>{
@@ -5692,7 +5698,8 @@
         sequenceActive ||
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive ||
-        isReplayDataSourceActive
+        isReplayDataSourceActive ||
+        isForcedMissionKeptFromLaunch()
       );
       if(el.virtualMissionBtn){
         el.virtualMissionBtn.disabled = virtualMissionActive || realSequenceBusy;
@@ -5824,10 +5831,10 @@
         virtualMissionActive || sequenceActive || isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive || isReplayDataSourceActive
       );
-      const storageGuard = getSequenceStorageGuard();
+      const launchGuard = getLaunchGuard();
       const blocked = isAraeaFlightSimulation() ? isAraeaSimulationRunning() && !simState.landed : !waiting && (
         busy || lockoutLatched || safetyModeEnabled || !isControlUnlocked() ||
-        !(connOk || serialConnected || simEnabled) || storageGuard.blocked || currentSt !== 0
+        !(connOk || serialConnected || simEnabled) || launchGuard.blocked || currentSt !== 0
       );
       if(el.missionStandbyBtn){
         el.missionStandbyBtn.disabled = waiting || blocked;
@@ -5862,8 +5869,8 @@
       const forceS2Ms = forceS1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0);
       if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (forceS1Ms / 1000).toFixed(1);
       if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (forceS2Ms / 1000).toFixed(1);
-      if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH1" : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
-      if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH2" : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
+      if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH" + ARAEA_PYRO.drogue : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
+      if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH" + ARAEA_PYRO.main : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
       if(el.missionReviewS1Separation){
         el.missionReviewS1Separation.textContent = "T+" + sec(uiSettings.missionStage1SeparationBackupMs) + (single ? " 백업" : " · " + uiSettings.missionStage1SeparationAngleDeg + "°");
       }
@@ -5950,9 +5957,9 @@
         await enforceMissionStandbySafety(unsafeStages);
         return;
       }
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         return;
       }
       if(lockoutLatched || safetyModeEnabled || !isControlUnlocked()){
@@ -5992,26 +5999,27 @@
       syncMobileSequenceTime();
 
       const single = isSingleStageMission();
+      const drogueCh = single ? ARAEA_PYRO.drogue : 1, mainCh = single ? ARAEA_PYRO.main : 2;
       let statusText = "시간 기반 강제 미션 실행 중";
       let statusPillText = "FORCED";
       if(elapsedMs >= VIRTUAL_MISSION_CH2_MS){
-        statusText = single ? "강제 CH2 · " + MAIN_EJECTION_LABEL : "강제 CH2 · 회수 시퀀스";
-        statusPillText = "CH2";
+        statusText = "강제 CH" + mainCh + " · " + (single ? MAIN_EJECTION_LABEL : "회수 시퀀스");
+        statusPillText = "CH" + mainCh;
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
-          addLogLine("강제 미션 CH2 시점 도달 · T+3.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + mainCh + " 시점 도달 · T+3.000 s", "MISSION");
           showToast(single
-            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH2) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH" + mainCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
             : "이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
       }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
-        statusText = single ? "강제 CH1 · " + DROGUE_EJECTION_LABEL : "강제 CH1 · 단분리 시퀀스";
-        statusPillText = "CH1";
+        statusText = "강제 CH" + drogueCh + " · " + (single ? DROGUE_EJECTION_LABEL : "단분리 시퀀스");
+        statusPillText = "CH" + drogueCh;
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
-          addLogLine("강제 미션 CH1 시점 도달 · T+2.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + drogueCh + " 시점 도달 · T+2.000 s", "MISSION");
           showToast(single
-            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH1) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH" + drogueCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
             : "이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
@@ -6095,8 +6103,13 @@
         localTplusActive ||
         isReplayDataSourceActive ||
         safetyModeEnabled ||
-        lockoutLatched
+        lockoutLatched ||
+        isForcedMissionKeptFromLaunch()
       );
+    }
+    // ARAEA-I uses the forced mission for ground tests only, so not while the vehicle waits for its launch.
+    function isForcedMissionKeptFromLaunch(){
+      return missionStandbyUiActive && isSingleStageMission();
     }
 
     function hideMissionForceConfirm(){
@@ -6109,6 +6122,8 @@
       if(!canStartForcedTimedMission()){
         const message = safetyModeEnabled
           ? "안전 모드에서는 강제 미션을 할 수 없습니다\n안전 모드를 끈 뒤 다시 시도하세요."
+          : isForcedMissionKeptFromLaunch()
+          ? "발사 대기 중에는 강제 미션을 할 수 없습니다\n강제 미션은 지상 시험에서만 사용합니다. 미션 대기를 끝낸 뒤 다시 시도하세요."
           : "지금은 강제 미션을 할 수 없습니다\n다른 시퀀스가 진행 중이거나 제어가 잠겨 있습니다.";
         showToast(message, lockoutLatched ? "error" : "notice", {key:"forced-mission-blocked"});
         return;
@@ -6148,7 +6163,7 @@
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
       const single = isSingleStageMission();
-      addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "사출 CH1·CH2 작동" : "파이로 출력 없음"), "MISSION");
+      addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "지상 시험 · 사출 CH" + ARAEA_PYRO.drogue + "·CH" + ARAEA_PYRO.main + " 작동" : "파이로 출력 없음"), "MISSION");
       showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);

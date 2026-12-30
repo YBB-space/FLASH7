@@ -1039,6 +1039,50 @@
       );
     }
 
+    // What keeps a launch from starting. The storage limit counts for every mission; GPS and battery only for ARAEA-I.
+    const LAUNCH_LIMITS = Object.freeze({storagePct:80, gpsMaxAgeMs:5000, batteryMinV:7.4});
+    // Only the latest sample counts, so no voltage of the simulation is left over. A board that sends none leaves
+    // volts at NaN and is not blocked for it.
+    function getLaunchReadiness(){
+      const volts = latestTelemetry && latestTelemetry.battery_v > 0 ? latestTelemetry.battery_v : NaN;
+      const gpsOk = simEnabled || !!(latestTelemetry && latestTelemetry.gps_fix === 1 &&
+        !(Number(latestTelemetry.gps_age_ms) > LAUNCH_LIMITS.gpsMaxAgeMs));
+      return {gpsOk, volts, batteryOk:simEnabled || !(volts < LAUNCH_LIMITS.batteryMinV)};
+    }
+    // The one check behind every button that starts a countdown or the mission standby.
+    function getLaunchGuard(){
+      const storage = getSequenceStorageGuard();
+      if(storage.blocked) return {
+        blocked:true, kind:"storage", label:"저장공간",
+        reason:storage.level === "unknown" ? "에비오닉스 저장공간 확인 불가" : "저장공간 초기화 필요"
+      };
+      const open = {blocked:false, kind:"", label:"", reason:""};
+      if(simEnabled || !isSingleStageMission() || !(connOk || serialConnected)) return open;
+      if(isIgnitionChannelWrong()) return {blocked:true, kind:"pyro", label:"점화 채널", reason:"보드의 점화 채널 확인 필요"};
+      const readiness = getLaunchReadiness();
+      if(!readiness.gpsOk) return {blocked:true, kind:"gps", label:"GPS", reason:"GPS 위치 수신 대기"};
+      if(!readiness.batteryOk) return {blocked:true, kind:"battery", label:"배터리", reason:"배터리 전압 부족"};
+      return open;
+    }
+    function showLaunchGuardToast(guard){
+      if(guard.kind === "storage"){
+        showSequenceStorageGuardToast(true);
+      }else if(guard.kind === "pyro"){
+        showToast("보드의 점화 채널이 CH" + ARAEA_PYRO.ignition + "이 아니어서 시작할 수 없습니다\n이대로 점화하면 사출 화약이 터질 수 있습니다. 보드를 다시 연결하면 앱이 CH" + ARAEA_PYRO.ignition + "로 다시 설정합니다.", "critical", {
+          key:"launch-guard-pyro", duration:9000
+        });
+      }else if(guard.kind === "gps"){
+        showToast("GPS 위치를 받지 못해 시작할 수 없습니다\n기체를 하늘이 트인 곳에 두고 위치가 잡힐 때까지 기다리세요.", "critical", {
+          key:"launch-guard-gps", duration:7000
+        });
+      }else if(guard.kind === "battery"){
+        showToast("배터리 전압이 낮아 시작할 수 없습니다\n현재 " + getLaunchReadiness().volts.toFixed(2) + " V입니다. " +
+          LAUNCH_LIMITS.batteryMinV.toFixed(1) + " V 이상이 되도록 배터리를 충전하거나 바꾸세요.", "critical", {
+          key:"launch-guard-battery", duration:7000
+        });
+      }
+    }
+
     function getSequenceStorageGuard(){
       if(simEnabled){
         return {level:"ok", pct:0, blocked:false, label:"시뮬레이션 저장공간"};
@@ -1058,7 +1102,7 @@
           label:groundMode ? "에비오닉스 저장공간 확인 필요" : ""
         };
       }
-      if(pct >= 80) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
+      if(pct >= LAUNCH_LIMITS.storagePct) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
       if(pct >= 50) return {level:"orange", pct, blocked:false, label:"저장공간 경고"};
       if(pct >= 30) return {level:"green", pct, blocked:false, label:"저장공간 확인"};
       return {level:"ok", pct, blocked:false, label:""};

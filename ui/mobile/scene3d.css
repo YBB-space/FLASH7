@@ -12,7 +12,7 @@
     width:112px !important;height:30px !important;min-height:0 !important;padding:0 !important;
     background:transparent !important;border:0 !important;
   }
-  html.phone-landscape-layout #mobileBoardHeader .mobile-board-main{width:100%;min-height:30px;padding:0}
+  html.phone-landscape-layout #mobileBoardHeader .mobile-board-main{top:0;left:0;width:100%;min-height:30px;justify-content:center;padding:0}
   html.phone-landscape-layout #mobileBoardHeader .mobile-board-name{max-width:88px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   html.phone-landscape-layout #mobileBoardHeader .mobile-board-state,
   html.phone-landscape-layout #mobileBoardHeader .mobile-board-actions{display:none}
@@ -22,4 +22,10 @@
   html.phone-landscape-layout #gyro3dViewport .countdown-inline-status{min-width:0}
   html.phone-landscape-layout #gyro3dViewport .countdown-inline-status-text{max-width:180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   html.phone-landscape-layout.gyro3d-expanded #gyro3dViewport .gyro3d-expanded-left{padding-left:0}
+  /* Room for the notification and control icons at the right edge. */
+  html.phone-landscape-layout #gyro3dHudStatusBar{margin-right:72px !important}
+  html.phone-landscape-layout body.dashboard-communication-active .dashboard-section-tabs{width:auto;margin:0 72px 0 124px}
+}
+@media(max-width:760px){
+  html.phone-landscape-layout #gyro3dViewport :is(.countdown-inline-status-text,.status-compact-time-zone){display:none}
 }

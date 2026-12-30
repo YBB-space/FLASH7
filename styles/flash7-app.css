@@ -28809,7 +28809,7 @@ html[data-theme] body.split-monitor{background:#000;color:#ddd}
   .split-monitor-heading{gap:6px}.split-monitor-heading h1{font-size:14px}.split-monitor-heading small,.split-monitor-heading p{font-size:8px}.split-monitor-time{font-size:18px}
   .split-monitor .camera-chart-tools button{font-size:8px;min-height:21px;padding:2px 3px}.split-monitor .camera-chart-settings{gap:4px}
   .split-quick-data{grid-template-rows:56px minmax(0,1fr)}.split-quick-header{padding:6px 8px;gap:6px;flex-wrap:wrap}.split-quick-header h2{font-size:11px}.split-quick-chips{flex-wrap:wrap;gap:3px}.split-quick-chips > span{min-height:20px;padding:0 4px;font-size:8px}.split-quick-chips b{font-size:8px}.split-quick-chips svg{width:16px}
-  .split-quick-body{grid-template-columns:minmax(70px,.8fr) minmax(0,3fr);padding:6px;gap:6px}.split-quick-primary > div{padding:5px}.split-quick-primary small{font-size:8px}.split-quick-primary strong{font-size:20px}
+  .split-quick-body{grid-template-columns:minmax(80px,1fr) minmax(0,3fr);padding:6px;gap:6px}.split-quick-primary > div{padding:5px}.split-quick-primary small{font-size:8px}.split-quick-primary strong{font-size:clamp(13px,3.9vw,20px)}
   .split-quick-details{gap:4px}.split-quick-details > div{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:3px 4px}.split-quick-details small{font-size:8px}.split-quick-details small br{display:none}.split-quick-details strong{align-self:flex-end;font-size:10px}.split-quick-details strong em{font-size:7px;margin-left:3px}
   .split-monitor-charts,.split-monitor-systems{gap:8px}.split-monitor .camera-telemetry-chart{padding:8px}.split-monitor .camera-chart-heading{font-size:9px}.split-monitor .camera-chart-legend{gap:3px}.split-monitor .camera-chart-legend-item,.split-monitor .camera-chart-legend-item b{font-size:8px}
   .split-monitor .split-monitor-systems .comm-v3-quality-stage{padding:6px;grid-template-rows:30px 42px minmax(0,1fr)}.split-monitor-systems .comm-v3-panel-head{gap:2px}.split-monitor-systems .comm-v3-panel-head > div{flex-direction:column;align-items:flex-start;gap:3px}.split-monitor-systems .comm-v3-panel-head strong,.split-monitor-systems .comm-v3-panel-head span,.split-monitor-systems .comm-v3-panel-head em{font-size:8px}.split-monitor-systems .comm-v3-metrics > button{padding:4px}.split-monitor-systems .comm-v3-metrics strong{font-size:15px}.split-monitor-systems .comm-v3-metrics i{font-size:7px}
@@ -28822,7 +28822,7 @@ html[data-theme] body.split-monitor{background:#000;color:#ddd}
 @media(prefers-reduced-motion:reduce){.split-sequence-line::before,.split-sequence-line>i{transition:none}}
 
 /* Airbrake is a local simulation preview; live telemetry remains unknown. */
-.split-airbrake{--airbrake-open:0;display:grid;grid-template-rows:22px minmax(0,1fr) 28px;gap:6px;min-width:0;min-height:0;height:100%;box-sizing:border-box;padding:12px;border:1px solid #ffffff20;border-radius:8px;background:#ffffff03;overflow:hidden}
+.split-airbrake{--airbrake-open:0;container-type:inline-size;display:grid;grid-template-rows:22px minmax(0,1fr) 28px;gap:6px;min-width:0;min-height:0;height:100%;box-sizing:border-box;padding:12px;border:1px solid #ffffff20;border-radius:8px;background:#ffffff03;overflow:hidden}
 .split-airbrake-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .split-airbrake-header strong{font-size:11px;color:#d9dde2;letter-spacing:.04em}
 .split-airbrake-header span{font-size:9px;letter-spacing:.08em;color:#a2b7ac}
@@ -28875,6 +28875,14 @@ html[data-theme] body.split-monitor{background:#000;color:#ddd}
 .split-airbrake-auto span{display:flex;align-items:baseline;gap:7px}
 .split-airbrake-auto strong{color:#d2dbdf;font:500 11px/1.2 ui-monospace,monospace;letter-spacing:0}
 .split-airbrake.is-auto .split-airbrake-controls{display:none!important}
+/* A narrow panel puts the figures under the drawing. */
+@container(max-width:310px){
+ .split-airbrake-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:4px}
+ .split-airbrake-readout{gap:3px}.split-airbrake-readout strong{font-size:22px}.split-airbrake-servo strong{font-size:18px}
+ .split-airbrake-readout small{font-size:8px;letter-spacing:.02em}.split-airbrake-meter{max-width:none}
+ .split-airbrake-auto{gap:6px;font-size:8px;letter-spacing:0}.split-airbrake-auto span{flex-direction:column;align-items:flex-start;gap:1px;white-space:nowrap}
+ .split-airbrake-auto span:last-of-type{align-items:flex-end}.split-airbrake-auto strong{font-size:10px}
+}
 
 
 /* Narrow desktop/tablet: stack major dashboard regions instead of squeezing them. */
@@ -29564,6 +29572,30 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 :is(.alarm-history-toggle,.control-center-toggle):is(:hover,.is-open,.is-active){color:#fff;background:transparent}
 :is(.alarm-history-toggle,.control-center-toggle):focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:2px}
 .alarm-history-toggle.has-unread{color:#fff}
+/* On phones the two words would cover the board name or the countdown: icons next to the settings gear instead. */
+@media(max-width:900px) and (pointer:coarse){
+  body.mobile-board-header-active :is(.alarm-history-toggle,.control-center-toggle),
+  html.phone-landscape-layout body.dashboard-view-active :is(.alarm-history-toggle,.control-center-toggle){
+    --phone-icon-right:calc(var(--page-pad-x) + 29px);
+    top:calc(1px + var(--mobile-board-safe-top,0px));left:auto;right:var(--phone-icon-right);
+    width:36px;height:36px;font-size:0;transform:none !important;
+  }
+  html.phone-landscape-layout body.dashboard-view-active :is(.alarm-history-toggle,.control-center-toggle){
+    --phone-icon-right:calc(8px + env(safe-area-inset-right,0px));top:6px;
+  }
+  body:is(.mobile-board-header-active,.dashboard-view-active) .alarm-history-toggle{margin-right:36px}
+  body:is(.mobile-board-header-active,.dashboard-view-active) :is(.alarm-history-toggle,.control-center-toggle)::before{
+    content:"";width:19px;height:19px;background:currentColor;
+    -webkit-mask:var(--phone-icon) center/contain no-repeat;mask:var(--phone-icon) center/contain no-repeat;
+  }
+  /* One line with the board name, clear of the panels that open below. */
+  html:not(.phone-landscape-layout) body.mobile-board-header-active .mobile-board-header .mobile-board-actions{top:calc(8px + var(--mobile-board-safe-top,0px))}
+  .alarm-history-toggle{--phone-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9a6 6 0 0 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 15 18 9M10 20.5a2.3 2.3 0 0 0 4 0'/%3E%3C/svg%3E")}
+  .control-center-toggle{--phone-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h8M18 7h2M4 17h2M12 17h8'/%3E%3Ccircle cx='15' cy='7' r='3'/%3E%3Ccircle cx='9' cy='17' r='3'/%3E%3C/svg%3E")}
+  body:is(.mobile-board-header-active,.dashboard-view-active) .alarm-history-toggle.has-unread::after{
+    content:"";position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:#ef4444;
+  }
+}
 .alarm-history-panel{
   --center-bg:#151618;
   --center-surface:#1b1d20;
@@ -33759,7 +33791,7 @@ html.phone-landscape-layout body.dashboard-view-active #gyro3dViewport > .gyro3d
     width:112px !important;height:30px !important;min-height:0 !important;padding:0 !important;
     background:transparent !important;border:0 !important;
   }
-  html.phone-landscape-layout #mobileBoardHeader .mobile-board-main{width:100%;min-height:30px;padding:0}
+  html.phone-landscape-layout #mobileBoardHeader .mobile-board-main{top:0;left:0;width:100%;min-height:30px;justify-content:center;padding:0}
   html.phone-landscape-layout #mobileBoardHeader .mobile-board-name{max-width:88px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   html.phone-landscape-layout #mobileBoardHeader .mobile-board-state,
   html.phone-landscape-layout #mobileBoardHeader .mobile-board-actions{display:none}
@@ -33769,6 +33801,12 @@ html.phone-landscape-layout body.dashboard-view-active #gyro3dViewport > .gyro3d
   html.phone-landscape-layout #gyro3dViewport .countdown-inline-status{min-width:0}
   html.phone-landscape-layout #gyro3dViewport .countdown-inline-status-text{max-width:180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   html.phone-landscape-layout.gyro3d-expanded #gyro3dViewport .gyro3d-expanded-left{padding-left:0}
+  /* Room for the notification and control icons at the right edge. */
+  html.phone-landscape-layout #gyro3dHudStatusBar{margin-right:72px !important}
+  html.phone-landscape-layout body.dashboard-communication-active .dashboard-section-tabs{width:auto;margin:0 72px 0 124px}
+}
+@media(max-width:760px){
+  html.phone-landscape-layout #gyro3dViewport :is(.countdown-inline-status-text,.status-compact-time-zone){display:none}
 }
 
 
@@ -33856,6 +33894,7 @@ html[data-theme] body.online-mission-viewer{display:block;height:100dvh;overflow
 /* Every desktop modal opens where the split-screen card does and looks like it.
    setOverlayVisible() adds .side-modal; tools docked in the control center use its detail panel.
    :not(#_) only raises specificity above the per-modal layers in the older style files. */
+.side-modal-icon{display:none}
 @media(min-width:768px) and (pointer:fine){
   body{--side-card-top:calc(var(--camera-bar-height,36px) + 6px);--side-card-left:18px}
   .side-modal:not(#_):not(#_){
@@ -33876,7 +33915,7 @@ html[data-theme] body.online-mission-viewer{display:block;height:100dvh;overflow
 
   /* Heading and copy */
   .side-modal:not(#_):not(#_) :is(.confirm-icon,[class$="-kicker"],.mission-arm-risk-level){display:none !important}
-  .side-modal-icon{position:absolute;top:17px;left:16px;width:26px;height:26px;fill:none;stroke:#c8cdd3;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+  .side-modal-icon{display:block;position:absolute;top:17px;left:16px;width:26px;height:26px;fill:none;stroke:#c8cdd3;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
   .side-modal:not(#_):not(#_) :is(.settings-header,.launcher-header,.connection-guide-header,.mobile-chart-picker-head,.flash-role-config-header,.replay-link-status-head,.replay-hud-live-head){display:contents !important}
   .side-modal:not(#_):not(#_) :is(.confirm-title,.disconnect-title,.brownout-warning-title,.ws-alert-title,.settings-title,.launcher-title,.mobile-chart-picker-title,.flash-role-config-title,.connection-guide-header h2,.replay-link-status-head h2,.replay-hud-live-head h2,.replay-legacy-protocol-title){
     display:block !important;min-height:0 !important;height:auto !important;margin:0 !important;padding:0 0 0 38px !important;border:0 !important;background:transparent !important;color:#eef0f3 !important;

@@ -1719,6 +1719,7 @@
           saveSettings();
           applySettingsToUI();
           if(acknowledgeWelcomeMissionLocalSave()) return;
+          if(connOk || serialConnected) syncDaqSequencePyroChannelToBoard(false);
           showToast(
             BUILTIN_MISSION_PROFILES[selectedMission].name + " 미션을 골랐습니다",
             "info",
@@ -3659,8 +3660,8 @@
         el.pyroControlConfirmCancel
       );
       if(pyroInlineOpen){
-        el.pyroControlConfirmTitle.textContent = missionStageName(targetStage) + " · CH" + ch + " 동작 확인";
-        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\n" + missionStageName(targetStage) + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
+        el.pyroControlConfirmTitle.textContent = missionStageName(targetStage) + " · " + pyroChannelLabel(ch) + " 동작 확인";
+        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\n" + missionStageName(targetStage) + " / " + pyroChannelLabel(ch) + " / 지속시간 " + durMs + " ms로 실행할까요?";
         el.pyroControlDialog.classList.add("is-confirming");
         return new Promise((resolve)=>{
           let settled = false;
@@ -3714,7 +3715,7 @@
         return Promise.resolve(false);
       }
       titleEl.textContent = "파이로 동작 확인";
-      descEl.textContent = "파이로 제어는 고위험 동작 입니다! " + missionStageName(targetStage) + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
+      descEl.textContent = "파이로 제어는 고위험 동작 입니다! " + missionStageName(targetStage) + "의 " + pyroChannelLabel(ch) + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
       hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
       setOverlayVisible(overlay, true);
       return new Promise((resolve)=>{
@@ -3765,7 +3766,7 @@
       const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
       if(!ok) return;
       const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-      showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+      showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " " + pyroChannelLabel(ch) + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
       const reply = await sendPyroCommand(path, true);
       const sent = reply.ok && !reply.refused;
       addLogLine(missionStageName(targetStage) + " Hardware PYRO CH" + ch + (sent ? " → ON " + durMs + "ms" : " FAILED :: " + reply.reason), sent ? "CMD" : "ERR");
@@ -4582,10 +4583,7 @@
         ro.observe(controlsCard);
         if(appScope) appScope.add(()=>ro.disconnect());
       }
-      listenApp(window, "beforeunload", (ev)=>{
-        stopWebcam();
-        return handleBeforeUnload(ev);
-      });
+      listenApp(window, "beforeunload", handleBeforeUnload);
       listenApp(window, "keydown", blockUiRefreshShortcut, true);
       listenApp(window, "online", ()=>{
         if(!wsConnected && !wsRetryTimer) scheduleWsReconnect("browser online");
@@ -4605,6 +4603,7 @@
         }
       });
       listenApp(window, "pagehide", ()=>{
+        stopWebcam();
         flushAppDataSamples();
       });
       listenApp(window, "pageshow",()=>{

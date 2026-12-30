@@ -912,6 +912,10 @@
         showToast(t("forceIgniterRequired"), "notice");
         return;
       }
+      if(isIgnitionChannelWrong()){
+        showLaunchGuardToast({kind:"pyro"});
+        return;
+      }
       if(!isControlUnlocked() && !loadcellErrorActive){
         showToast(t("inspectionRequiredShort"), "notice");
         return;
@@ -978,7 +982,7 @@
       if(channelName) channelName.textContent = "CH" + pyroControlSelectedChannel;
       if(el.pyroControlRunBtn){
         const label = el.pyroControlRunBtn.querySelector("span");
-        if(label) label.textContent = "CH" + pyroControlSelectedChannel + " 동작";
+        if(label) label.textContent = pyroChannelLabel(pyroControlSelectedChannel) + " 동작";
       }
     }
     function syncPyroControlDurationFromHardware(){

@@ -5619,16 +5619,30 @@ function requestMobileMockup3dMesh(){
       if(!isFinite(channel)) return fallback;
       return Math.max(1, Math.min(PYRO_CHANNELS.length, channel));
     }
-    // The flight computer of ARAEA-I has three outputs (PDR2 p.177). The other missions list two, and CH3 only
-    // where it is already set, so that a chosen channel is never shown as another one.
+    // Pyro outputs of ARAEA-I (team decision of 2026-12-30). The countdown and the forced ignition use the ignition
+    // output only, so it is fixed there: another choice would fire an ejection charge on the ground.
+    const ARAEA_PYRO = Object.freeze({ignition:1, drogue:2, main:3});
+    const ARAEA_PYRO_LOADS = Object.freeze({1:"점화", 2:"Drogue", 3:"Main"});
+    function pyroChannelLabel(channel){
+      return "CH" + channel + (isSingleStageMission() ? " " + ARAEA_PYRO_LOADS[channel] : "");
+    }
+    // The other missions list two outputs, and CH3 only where it is already set, so that a chosen channel is never
+    // shown as another one.
     function listedPyroChannelCount(current){
       return isSingleStageMission() || Number(current) === 3 ? PYRO_CHANNELS.length : 2;
+    }
+    function getSequenceIgnitionChannel(){
+      return isSingleStageMission() ? ARAEA_PYRO.ignition : normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+    }
+    function isIgnitionChannelWrong(){
+      const stored = latestTelemetry ? latestTelemetry.sequence_pyro : null;
+      return !simEnabled && isSingleStageMission() && stored != null && stored !== ARAEA_PYRO.ignition;
     }
     function syncPyroChannelChoices(){
       const select = el.daqSequencePyroSelect;
       if(select){
-        const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
-        const count = listedPyroChannelCount(channel);
+        const channel = getSequenceIgnitionChannel();
+        const count = isSingleStageMission() ? 1 : listedPyroChannelCount(channel);
         while(select.options.length > count) select.remove(select.options.length - 1);
         while(select.options.length < count){
           const next = String(select.options.length + 1);
@@ -5644,6 +5658,9 @@ function requestMobileMockup3dMesh(){
       parachuteDeployChannel = 0;
       lastRelayMaskForParachute = 0;
     }
+    function getParachuteChannel(){
+      return isSingleStageMission() ? ARAEA_PYRO.drogue : getSequenceIgnitionChannel();
+    }
     function updateParachuteDeployState(st, relayMask, aborted, nowMs){
       const now = isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
       const state = Number(st);
@@ -5652,9 +5669,10 @@ function requestMobileMockup3dMesh(){
         resetParachuteDeployState();
       }
 
-      const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+      const channel = getParachuteChannel();
       const bit = (1 << (channel - 1));
-      const risingMask = (mask & (~lastRelayMaskForParachute));
+      const ignitionBit = isSingleStageMission() ? 1 << (ARAEA_PYRO.ignition - 1) : 0;
+      const risingMask = (mask & (~lastRelayMaskForParachute) & (~ignitionBit));
       const postFlight = !!localTplusActive || !!tplusUiActive || (simEnabled && !!devParachuteDrop);
 
       if(state === 0 && !aborted && simEnabled && !!devParachuteDrop){
@@ -13169,7 +13187,7 @@ function updateDaqMockUi(force){
 
     // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
     async function syncDaqSequencePyroChannelToBoard(logIt){
-      const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+      const channel = getSequenceIgnitionChannel();
       const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
       if(!reply.refused) return;
       addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
@@ -14427,19 +14445,15 @@ function updateDaqMockUi(force){
       if(inspectionRunning) return "설비 점검이 진행 중입니다";
       if(!isControlUnlocked()) return "설비 점검 미완료";
       if(safetyModeEnabled) return "안전 모드 해제 필요";
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        if(storageGuard.level === "unknown"){
-          return "에비오닉스 저장공간 확인 불가";
-        }
-        return "저장공간 초기화 필요";
-      }
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked) return launchGuard.reason;
       if(state !== 0) return "현재 시스템 상태에서는 시작 불가";
       return "";
     }
 
     function getSequenceConditionItems(){
       const storageGuard = getSequenceStorageGuard();
+      const readiness = getLaunchReadiness();
       return [
         {name:"수신기 연결", ok:!!(connOk || simEnabled)},
         {name:"설비 점검", ok:!!isControlUnlocked()},
@@ -14449,7 +14463,17 @@ function updateDaqMockUi(force){
           ok:!storageGuard.blocked,
           okText:isFinite(storageGuard.pct) ? storageGuard.pct.toFixed(1) + "%" : "정상",
           failText:storageGuard.level === "unknown" ? "확인 불가" : "초기화 필요"
-        }
+        },
+        ...(isIgnitionChannelWrong() ? [{name:"보드의 점화 채널", ok:false, failText:"CH" + ARAEA_PYRO.ignition + " 아님"}] : []),
+        ...(isSingleStageMission() ? [
+          {name:"GPS 위치", ok:readiness.gpsOk, okText:"수신 중", failText:"수신 대기"},
+          {
+            name:"배터리 전압",
+            ok:readiness.batteryOk,
+            okText:isFinite(readiness.volts) ? readiness.volts.toFixed(2) + " V" : "보드가 보내지 않음",
+            failText:isFinite(readiness.volts) ? readiness.volts.toFixed(2) + " V · " + LAUNCH_LIMITS.batteryMinV.toFixed(1) + " V 이상 필요" : ""
+          }
+        ] : [])
       ];
     }
 
@@ -15343,8 +15367,8 @@ function updateDaqMockUi(force){
     function updateMobileSequenceCardButtons(st){
       const state = (st == null) ? currentSt : st;
       const running = !!(virtualMissionActive || sequenceActive || isFirmwareSequenceRunningState(state) || localTplusActive || userWaitingLocal);
-      const storageGuard = getSequenceStorageGuard();
-      const startBlocked = !!(isReplayDataSourceActive || lockoutLatched || running || inspectionRunning || safetyModeEnabled || storageGuard.blocked);
+      const launchGuard = getLaunchGuard();
+      const startBlocked = !!(isReplayDataSourceActive || lockoutLatched || running || inspectionRunning || safetyModeEnabled || launchGuard.blocked);
       const pauseBlocked = !!(isReplayDataSourceActive || lockoutLatched || !(state === 1 || userWaitingLocal));
       const stopBlocked = !!(isReplayDataSourceActive || lockoutLatched || !running);
       const setBtn = (btn, blocked)=>{
@@ -16003,7 +16027,8 @@ function updateDaqMockUi(force){
         sequenceActive ||
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive ||
-        isReplayDataSourceActive
+        isReplayDataSourceActive ||
+        isForcedMissionKeptFromLaunch()
       );
       if(el.virtualMissionBtn){
         el.virtualMissionBtn.disabled = virtualMissionActive || realSequenceBusy;
@@ -16135,10 +16160,10 @@ function updateDaqMockUi(force){
         virtualMissionActive || sequenceActive || isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive || isReplayDataSourceActive
       );
-      const storageGuard = getSequenceStorageGuard();
+      const launchGuard = getLaunchGuard();
       const blocked = isAraeaFlightSimulation() ? isAraeaSimulationRunning() && !simState.landed : !waiting && (
         busy || lockoutLatched || safetyModeEnabled || !isControlUnlocked() ||
-        !(connOk || serialConnected || simEnabled) || storageGuard.blocked || currentSt !== 0
+        !(connOk || serialConnected || simEnabled) || launchGuard.blocked || currentSt !== 0
       );
       if(el.missionStandbyBtn){
         el.missionStandbyBtn.disabled = waiting || blocked;
@@ -16173,8 +16198,8 @@ function updateDaqMockUi(force){
       const forceS2Ms = forceS1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0);
       if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (forceS1Ms / 1000).toFixed(1);
       if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (forceS2Ms / 1000).toFixed(1);
-      if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH1" : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
-      if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH2" : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
+      if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH" + ARAEA_PYRO.drogue : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
+      if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH" + ARAEA_PYRO.main : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
       if(el.missionReviewS1Separation){
         el.missionReviewS1Separation.textContent = "T+" + sec(uiSettings.missionStage1SeparationBackupMs) + (single ? " 백업" : " · " + uiSettings.missionStage1SeparationAngleDeg + "°");
       }
@@ -16261,9 +16286,9 @@ function updateDaqMockUi(force){
         await enforceMissionStandbySafety(unsafeStages);
         return;
       }
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         return;
       }
       if(lockoutLatched || safetyModeEnabled || !isControlUnlocked()){
@@ -16303,26 +16328,27 @@ function updateDaqMockUi(force){
       syncMobileSequenceTime();
 
       const single = isSingleStageMission();
+      const drogueCh = single ? ARAEA_PYRO.drogue : 1, mainCh = single ? ARAEA_PYRO.main : 2;
       let statusText = "시간 기반 강제 미션 실행 중";
       let statusPillText = "FORCED";
       if(elapsedMs >= VIRTUAL_MISSION_CH2_MS){
-        statusText = single ? "강제 CH2 · " + MAIN_EJECTION_LABEL : "강제 CH2 · 회수 시퀀스";
-        statusPillText = "CH2";
+        statusText = "강제 CH" + mainCh + " · " + (single ? MAIN_EJECTION_LABEL : "회수 시퀀스");
+        statusPillText = "CH" + mainCh;
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
-          addLogLine("강제 미션 CH2 시점 도달 · T+3.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + mainCh + " 시점 도달 · T+3.000 s", "MISSION");
           showToast(single
-            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH2) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH" + mainCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
             : "이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
       }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
-        statusText = single ? "강제 CH1 · " + DROGUE_EJECTION_LABEL : "강제 CH1 · 단분리 시퀀스";
-        statusPillText = "CH1";
+        statusText = "강제 CH" + drogueCh + " · " + (single ? DROGUE_EJECTION_LABEL : "단분리 시퀀스");
+        statusPillText = "CH" + drogueCh;
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
-          addLogLine("강제 미션 CH1 시점 도달 · T+2.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + drogueCh + " 시점 도달 · T+2.000 s", "MISSION");
           showToast(single
-            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH1) 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH" + drogueCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
             : "이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
@@ -16406,8 +16432,13 @@ function updateDaqMockUi(force){
         localTplusActive ||
         isReplayDataSourceActive ||
         safetyModeEnabled ||
-        lockoutLatched
+        lockoutLatched ||
+        isForcedMissionKeptFromLaunch()
       );
+    }
+    // ARAEA-I uses the forced mission for ground tests only, so not while the vehicle waits for its launch.
+    function isForcedMissionKeptFromLaunch(){
+      return missionStandbyUiActive && isSingleStageMission();
     }
 
     function hideMissionForceConfirm(){
@@ -16420,6 +16451,8 @@ function updateDaqMockUi(force){
       if(!canStartForcedTimedMission()){
         const message = safetyModeEnabled
           ? "안전 모드에서는 강제 미션을 할 수 없습니다\n안전 모드를 끈 뒤 다시 시도하세요."
+          : isForcedMissionKeptFromLaunch()
+          ? "발사 대기 중에는 강제 미션을 할 수 없습니다\n강제 미션은 지상 시험에서만 사용합니다. 미션 대기를 끝낸 뒤 다시 시도하세요."
           : "지금은 강제 미션을 할 수 없습니다\n다른 시퀀스가 진행 중이거나 제어가 잠겨 있습니다.";
         showToast(message, lockoutLatched ? "error" : "notice", {key:"forced-mission-blocked"});
         return;
@@ -16459,7 +16492,7 @@ function updateDaqMockUi(force){
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
       const single = isSingleStageMission();
-      addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "사출 CH1·CH2 작동" : "파이로 출력 없음"), "MISSION");
+      addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "지상 시험 · 사출 CH" + ARAEA_PYRO.drogue + "·CH" + ARAEA_PYRO.main + " 작동" : "파이로 출력 없음"), "MISSION");
       showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
@@ -18448,7 +18481,7 @@ function buildGyroLaunchPadGeometry(){
     beam(guides,[x,y,-.053*Math.SQRT2],[x,y,guideZ],.018,.018,dark);
     beam(guides,[x,y-.011,guideZ],[x,y+.011,guideZ],.027,.012,steel);
   }
-  // Lower guide first: when the airframe separates, the upper one leaves with the forward section.
+  // Lower guide first: when the airframe separates, the upper one stays on the main bay.
   const upperGuide={pos:guides.pos.slice(guides.pos.length/2),norm:guides.norm.slice(guides.norm.length/2),col:guides.col.slice(guides.col.length/2)};
   return {pad:{...pad,count:pad.pos.length/3},guides:{...guides,count:guides.pos.length/3},upperGuide:{...upperGuide,count:upperGuide.pos.length/3},railBaseM:base,railTopM:top};
 }
@@ -18469,7 +18502,7 @@ function drawGyroLaunchPad(view,style,rocketPosition,rocketRotation,metersPerUni
   const draws=[[buffers.pad,padModel,buffers.pad.count]];
   if(recoveryFrame){
     const model=section=>guideModelAt({x:section.center[0]/units,y:section.center[1]/units,z:section.center[2]/units},quatToMat4(section.quaternion));
-    draws.push([buffers.guides,model(recoveryFrame.pose.aft),buffers.guides.count/2],[buffers.upperGuide,model(getGyroRecoveryForwardOrigin(recoveryFrame.pose)),buffers.upperGuide.count]);
+    draws.push([buffers.guides,model(recoveryFrame.pose.aft),buffers.guides.count/2],[buffers.upperGuide,model(recoveryFrame.pose.middle),buffers.upperGuide.count]);
   }else draws.push([buffers.guides,guideModelAt(rocketPosition,rocketRotation),buffers.guides.count]);
   for(const [mesh,model,count]of draws)drawSolidBatch(mesh.posBuf,mesh.normBuf,mesh.colBuf,count,model,view,padStyle);
 }
@@ -19169,11 +19202,11 @@ function getGyroOnboardCamera(direction,pose,times,units,aspect,far){
   // Under a canopy the airframe may point anywhere; up is then the sky with the canopy, down the ground.
   const axis=quatRotateVector(pose.quaternion,[0,1,0]),level=quatMul(quatBetweenGyroVectors(axis,[0,1,0]),pose.quaternion);
   const mount=times?quatSlerpShortest(pose.quaternion,level,smoothGyroStep(.1,1.8,times.deployed)):pose.quaternion;
-  // Looking down it sits at the top of what is still in one piece, clear of the cords; on the ground it steps back up.
+  // Looking down it sits at the top of what is still in one piece, clear of the cords (the booster); on the ground it steps back up.
   let back=rule.alongM;
   if(times && direction==="down"){
     const to=(value,seconds,from,until)=>{if(seconds>=0) back+=(value-back)*smoothGyroStep(from,until,seconds);};
-    to(-.1,times.deployed,0,1);to(-.45,times.main,0,1);to(1.9,times.landed,0,1.5);
+    to(-.45,times.deployed,0,1);to(1.9,times.landed,0,1.5);
   }
   const along=quatRotateVector(mount,[0,direction==="up"?1:-1,0]),out=quatRotateVector(mount,rule.side);
   const eye=add(add(pose.center,out,rule.outM/units),along,-back/units);
@@ -19221,7 +19254,7 @@ function handleGyroSceneSpace(event){
 /* Automatic views: follows the flight and picks the view for each part of it. Launch from the ground, the climb as a
  * path, the vehicle around apogee and both ejections, the path in between, the landing from the ground again.
  * It works from the displayed altitude, so live flights, replays and the simulator behave the same. Presentation only. */
-const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:450,groundM:150});
+const GYRO_AUTO_VIEW=Object.freeze({launchM:3,launchMps:6,climbM:300,leadSec:5,afterEjectionSec:5,mainM:457.2,groundM:150});
 const GYRO_AUTO_FOCUS=Object.freeze({pad:"vehicle",boost:"ground",climb:"flight",apogee:"vehicle",drogue:"flight",main:"vehicle",landing:"ground"});
 const gyroAutoView={on:true,phase:"pad",applied:"",altM:NaN,vz:0,peakVz:0,at:0};
 
@@ -19264,18 +19297,22 @@ function stepGyroAutoView(altM,heightM,times,now=Date.now()){
   if(getGyroSceneFocus()!==focus) setGyroSceneFocus(focus,true);
 }
 
-/* Recovery sequence of the single-stage ARAEA-I. First ejection: the nose section parts from the avionics
- * bay and the drogue opens. Second ejection: the booster parts from the lower end of that bay and the main
- * canopy leaves the new gap. The main is rigged to the top of the booster, not to the drogue: once it carries
- * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric;
- * length and canopies are those of the PDR: 3,416 mm (p.40), drogue 30 in (p.132), main 96 in (p.133).
+/* Recovery sequence of the single-stage ARAEA-I, as in its PDR (p.128-130). First ejection: the booster parts from
+ * the aft end of the avionics bay and the drogue opens between them; the upper airframe turns nose-down beside its
+ * harness. Second ejection: the nose with the payload parts from the main bay and the main canopy leaves that gap.
+ * From the main hang the nose on its own cord and the bay, below it the spent drogue and the booster.
+ * Both joints are tube ends of the 3D file. Everything is metric: length 3,416 mm (p.40), drogue 30 in (p.132),
+ * main 96 in (p.133). The cords keep the 10/30/20/10 ft of p.129 in proportion but are drawn at about a third,
+ * otherwise the airframe would be too small to read.
  * It visualizes ejection signals (or simulator state). It is not evidence that a real canopy opened. */
 const GYRO_RECOVERY=Object.freeze({
-  lengthM:3.416, jointFromNoseM:1.687, mainJointFromNoseM:1.993, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
+  lengthM:3.416, drogueJointFromNoseM:1.993, mainJointFromNoseM:.924, couplerM:.1,
+  // Cords from the drogue swivel to the bay and the booster, from the main swivel to the nose and the bay.
+  drogueBayCordM:1.05, drogueBoosterCordM:3.15, mainNoseCordM:1.05, mainBayCordM:2.1,
   drogue:Object.freeze({radiusM:.381,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
   main:Object.freeze({radiusM:1.219,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
   riserM:.42,
-  // Side of the airframe where the nose hangs: across the default camera, so both halves stay visible.
+  // Side where the parts hang and turn over: across the default camera, so that they stay visible.
   side:Object.freeze([.743,0,-.669]), across:Object.freeze([.669,0,.743]),
   canopyColors:Object.freeze({drogue:[[.72,.36,.26],[.66,.32,.23]],main:[[.93,.92,.89],[.76,.33,.22]]})
 });
@@ -19290,7 +19327,8 @@ function updateGyroRecoverySignals(data,now=Date.now()){
   if(state.source!=="signal"){resetGyroRecovery();state.source="signal";}
   const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0,phase=Number(data?.flight_phase_code)||0;
   const primary=(deployment>=2 && !(flags&(1<<3))) || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
-  const secondary=(deployment>=3 && !(flags&(1<<5))) || missionAlarmSignalsSecondaryDeployment(data) ||
+  // Bit 5 reports the second ejection, bit 6 its failure (as in the flight report and the mission sequence).
+  const secondary=((deployment>=3 || flags&(1<<5)) && !(flags&(1<<6))) || missionAlarmSignalsSecondaryDeployment(data) ||
     (parachuteDeployLatched && state.channel>0 && parachuteDeployChannel!==state.channel);
   if(deployment===0 && phase===0 && !primary && !secondary){
     // Boards that report only a relay pulse keep phase 0, so the pulse stays latched until the next countdown.
@@ -19354,21 +19392,23 @@ function applyGyroRecoveryMesh(mesh,key){
   gyroGl.recovery=null;
   if(previous) for(const buffers of Object.values(previous)) for(const name of ["posBuf","normBuf","colBuf"]) gl.deleteBuffer(buffers[name]);
   if(key!=="araea_i") return;
-  const scale=GYRO_ROCKET_TARGET_LENGTH/GYRO_RECOVERY.lengthM,joint=getGyroRecoveryJointM()*scale,mainJoint=getGyroMainJointM()*scale;
-  const {forward,aft:lower,radius}=splitGyroMeshAtHeight(mesh,joint),{forward:middle,aft,radius:mainRadius}=splitGyroMeshAtHeight(lower,mainJoint);
+  const scale=GYRO_ROCKET_TARGET_LENGTH/GYRO_RECOVERY.lengthM,joint=getGyroDrogueJointM()*scale,mainJoint=getGyroMainJointM()*scale;
+  const {forward,aft:lower,radius:mainRadius}=splitGyroMeshAtHeight(mesh,mainJoint),{forward:middle,aft,radius}=splitGyroMeshAtHeight(lower,joint);
   if(!forward.count || !middle.count || !aft.count || !radius || !mainRadius) return;
   const coupler=GYRO_RECOVERY.couplerM*scale,recess=.004*scale,tube=[.12,.125,.135],bulkhead=[.05,.052,.056];
-  // The avionics bay keeps both coupler ends; the sections that leave it show an open, recessed tube.
-  appendGyroRecoveryTube(middle,radius*.965,joint,joint+coupler,tube);
-  appendGyroRecoveryTube(middle,mainRadius*.965,mainJoint,mainJoint-coupler,tube);
-  appendGyroRecoveryTube(forward,radius*.985,joint+recess,joint+recess,bulkhead);
-  appendGyroRecoveryTube(aft,mainRadius*.985,mainJoint-recess,mainJoint-recess,bulkhead);
+  // The coupler of the avionics bay reaches into the booster, that of the nose (payload) into the main bay.
+  // The tubes they leave show an open, recessed end.
+  appendGyroRecoveryTube(middle,radius*.965,joint,joint-coupler,tube);
+  appendGyroRecoveryTube(forward,mainRadius*.965,mainJoint,mainJoint-coupler,tube);
+  appendGyroRecoveryTube(aft,radius*.985,joint-recess,joint-recess,bulkhead);
+  appendGyroRecoveryTube(middle,mainRadius*.985,mainJoint-recess,mainJoint-recess,bulkhead);
   const upload=part=>({count:part.count,posBuf:createGyroArrayBuffer(gl,new Float32Array(part.pos),gl.STATIC_DRAW),
     normBuf:createGyroArrayBuffer(gl,new Float32Array(part.norm),gl.STATIC_DRAW),colBuf:createGyroArrayBuffer(gl,new Float32Array(part.col),gl.STATIC_DRAW)});
   gyroGl.recovery={forward:upload(forward),middle:upload(middle),aft:upload(aft),fabric:{posBuf:gl.createBuffer(),normBuf:gl.createBuffer(),colBuf:gl.createBuffer()}};
 }
 
-function getGyroRecoveryJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.jointFromNoseM;}
+// Heights above the middle of the vehicle.
+function getGyroDrogueJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.drogueJointFromNoseM;}
 function getGyroMainJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.mainJointFromNoseM;}
 function quatBetweenGyroVectors(from,to){
   const dot=from[0]*to[0]+from[1]*to[1]+from[2]*to[2];
@@ -19379,89 +19419,82 @@ function getGyroCanopyInflation(seconds,spec){
   const time=(seconds-spec.delaySec)/spec.inflateSec;
   return time<=0 ? 0 : (1-Math.exp(-3.6*time*Math.min(1,time+.25))*Math.cos(4.6*time));
 }
-/* Pure pose in meters. center/quaternion are the displayed vehicle pose; in flight the booster keeps
- * exactly that attitude. Only the simulator may lay it down after touchdown, telemetry is never overridden. */
+/* Pure pose in meters. center/quaternion are the displayed vehicle pose. The booster hangs at center. The simulator's
+ * attitude is that of the booster. A real attitude is measured in the avionics bay, which hangs nose-down under the
+ * drogue: that section keeps it exactly and the booster hangs level. */
 function getGyroRecoveryPose(times,center,quaternion){
   const add=(point,vector,amount=1)=>point.map((value,i)=>value+vector[i]*amount),mix=(a,b,t)=>a.map((value,i)=>value+(b[i]-value)*t);
-  const R=GYRO_RECOVERY,{side,across}=R,joint=getGyroRecoveryJointM(),mainJoint=getGyroMainJointM(),half=R.lengthM/2,t=times.deployed,m=times.main,l=times.landed,down=l>=0;
-  const rest=down?Math.exp(-l*1.6):1,hang=smoothGyroStep(.2,1.9,t);
+  const R=GYRO_RECOVERY,{side,across}=R,joint=getGyroDrogueJointM(),mainJoint=getGyroMainJointM(),half=R.lengthM/2,noseHalf=(half-mainJoint)/2,bayHalf=(mainJoint-joint)/2;
+  const t=times.deployed,m=times.main,l=times.landed,down=l>=0,measured=!times.simulated,away=side.map(value=>-value);
+  const rest=down?Math.exp(-l*1.6):1,hang=smoothGyroStep(.2,1.9,t),pushed=1.5*(1-Math.exp(-3.2*t));
   const up=vec3Normalize([.045*Math.sin(t*1.15)*rest,1,.04*Math.cos(t*.87)*rest]),axisOf=q=>quatRotateVector(q,[0,1,0]);
-  let aft={center:center.slice(),quaternion};
-  const flightAxis=axisOf(quaternion),flightTop=add(center,flightAxis,joint);
-  const level=quatMul(quatBetweenGyroVectors(flightAxis,up),quaternion);
-  // Second ejection: the bay is pushed off the booster.
-  const steady=m>=0?smoothGyroStep(.1,1.5,m):0,rise=m>=0?(R.mainCordM-R.mainRingM)*(1-Math.exp(-3.4*m)):0;
-  // The main takes the load at the booster, so everything above it tips over like a chain, link after link.
-  const away=side.map(value=>-value),tipAxis=vec3Normalize(vec3Cross(up,away));
-  const tip=(from,to,angle)=>quatFromAxisAngle(tipAxis,m>=0?smoothGyroStep(from,to,m)*angle:0);
-  const cordTip=tip(.05,2.3,Math.PI-.24),bayTip=tip(.15,2.5,Math.PI-.1),harnessTip=tip(.2,2.9,Math.PI-.04);
-  const boosterTop=add(center,flightAxis,mainJoint);
-  let mainRing=add(boosterTop,vec3Normalize(mix(flightAxis,up,steady)),m>=0?R.mainRingM*smoothGyroStep(0,.5,m):0);
-  const sectionAt=(bottom,q)=>({quaternion:q,center:add(bottom,axisOf(q),-mainJoint)}),pointOn=(section,height)=>add(section.center,axisOf(section.quaternion),height);
-  let middle=sectionAt(add(mainRing,quatRotateVector(cordTip,vec3Normalize(mix(flightAxis,up,steady))),rise),quatMul(bayTip,quatSlerpShortest(quaternion,level,steady)));
-  const middleTop=pointOn(middle,joint);
-  let ring=add(middleTop,quatRotateVector(harnessTip,add(flightAxis.map(value=>value*1.5*(1-Math.exp(-3.2*t))*(1-hang)),up,R.cordM*hang)));
-  // Forward section: pushed off along the airframe, then turned nose-down beside the harness.
-  const across3=vec3Normalize(vec3Cross(up,side)),turn=Math.PI-.13;
-  const hangQuat=quatMul(quatFromAxisAngle(across3,turn),level);
-  const forwardMiddle=(joint+half)/2,forwardHalf=(half-joint)/2,pushed=1.5*(1-Math.exp(-3.2*t));
-  const inline=add(add(center,flightAxis,forwardMiddle+pushed),vec3Sub(middleTop,flightTop));
-  const hanging=add(add(add(ring,up,-R.noseDropM),side,R.noseOffsetM),axisOf(hangQuat),forwardHalf);
-  let forward={center:add(mix(inline,hanging,hang),side,.7*Math.sin(Math.PI*hang)),
-    quaternion:quatNormalize(quatMul(quatFromAxisAngle(across3,turn*hang),quatSlerpShortest(quaternion,level,hang)))};
+  const level=measured?quatBetweenGyroVectors([0,1,0],up):quatMul(quatBetweenGyroVectors(axisOf(quaternion),up),quaternion);
+  const pointOn=(section,height)=>add(section.center,axisOf(section.quaternion),height);
+  const aft={center:center.slice(),quaternion:measured?quatSlerpShortest(quaternion,level,hang):quaternion},boosterAxis=axisOf(aft.quaternion),boosterTop=pointOn(aft,joint);
+  // Angles from straight up through `side`: PI hangs straight down.
+  const flip=vec3Normalize(vec3Cross(up,side)),turned=angle=>quatFromAxisAngle(flip,angle),toward=angle=>quatRotateVector(turned(angle),up);
+  const after=(from,to)=>m>=0?1-smoothGyroStep(from,to,m):1,cordHung=Math.PI-.41,noseDown=Math.PI-.13;
+  // First ejection: pushed apart along the airframe, then the upper airframe turns nose-down beside the swivel.
+  // Second ejection: the main pulls the bay up by its open forward end, link after link, until all hang in line.
+  let ring=add(add(boosterTop,boosterAxis,pushed*(1-hang)),up,R.drogueBoosterCordM*hang);
+  const bayAft=add(mix(add(boosterTop,boosterAxis,pushed),add(ring,toward(cordHung*after(.2,2.3)),R.drogueBayCordM),hang),side,.35*Math.sin(Math.PI*hang));
+  const settled=quatSlerpShortest(quaternion,level,hang),hungQuat=quatNormalize(quatMul(turned(noseDown*hang),settled));
+  const bayQuat=quatNormalize(quatMul(turned(noseDown*hang*after(.1,2.1)),settled));
+  const bayAt=(middle,q)=>({quaternion:q,center:add(middle,axisOf(q),-(joint+mainJoint)/2)});
+  let middle=bayAt(add(bayAft,axisOf(bayQuat),bayHalf),measured?quaternion:bayQuat);
+  const attachedNose=()=>({quaternion:middle.quaternion,center:pointOn(middle,(mainJoint+half)/2)});
+  let forward=attachedNose(),mainRing=null;
+  const gap=pointOn(middle,mainJoint);
+  if(m>=0){
+    mainRing=add(gap,toward(noseDown*hang*after(.05,1.8)),R.mainBayCordM*(1-Math.exp(-2.4*m)));
+    const noseQuat=measured?quatSlerpShortest(quaternion,hungQuat,smoothGyroStep(0,.8,m)):hungQuat;
+    forward={quaternion:noseQuat,center:add(add(mainRing,toward(cordHung),R.mainNoseCordM*smoothGyroStep(0,1.2,m)),axisOf(noseQuat),noseHalf)};
+  }
   const clearance=center[1]-half,ground=[center[0],Math.max(0,clearance),center[2]];
-  if(down && times.simulated){
-    const fall=Math.min(1,l/1.5)**2,base=add(center,flightAxis,-half);
-    const tipped=quatNormalize(quatMul(quatFromAxisAngle(vec3Cross([0,1,0],away),fall*(Math.PI/2-.02)),quaternion));
-    aft={quaternion:tipped,center:add(base,axisOf(tipped),half)};aft.center[1]+=.13*fall;
-  }
-  // Under the main the hanging parts reach the ground first and are laid down while the booster still descends.
-  const early=m>=0?smoothGyroStep(5.6,.4,clearance)*smoothGyroStep(1.5,3,m):0;
-  if(down || early>0){
-    const floor=down?ground[1]:0,settle=Math.max(early,down?smoothGyroStep(0,1.3,l):0),drop=Math.max(early,down?smoothGyroStep(.2,1.5,l):0);
+  if(down){
+    // The booster touches first and tips over. The rest comes down after it and is laid out beside it.
+    const floor=ground[1],base=add(center,boosterAxis,-half),at=(a,c,height)=>add(add([base[0],floor+height,base[2]],away,a),across,c);
+    const fall=Math.min(1,l/1.5)**2,lay=(q,a,c,amount)=>quatSlerpShortest(q,quatNormalize(quatMul(quatBetweenGyroVectors(axisOf(q),vec3Normalize(add(away.map(value=>value*a),across,c))),q)),amount);
+    aft.quaternion=quatNormalize(quatMul(quatFromAxisAngle(vec3Cross([0,1,0],away),fall*(Math.PI/2-.02)),aft.quaternion));
+    aft.center=add(base,axisOf(aft.quaternion),half);aft.center[1]+=.13*fall;
+    const settle=smoothGyroStep(0,1.6,l),late=smoothGyroStep(.1,2,l),bay=vec3Normalize(add(away.map(value=>value*-.25),across,-1));
+    const onFloor=(section,low,high)=>{
+      const lift=floor+.075-Math.min(pointOn(section,low)[1],pointOn(section,high)[1]);if(lift>0) section.center[1]+=lift*settle;
+    };
+    ring=mix(ring,at(2.3,-.5,.04),settle);
+    middle=bayAt(mix(pointOn(middle,(joint+mainJoint)/2),add(at(2,-1.2,.075),bay,bayHalf),settle),measured?quaternion:lay(middle.quaternion,-.25,-1,settle));
+    onFloor(middle,joint,m>=0?mainJoint:half);
     if(m>=0){
-      const end=down && !times.simulated?ground:pointOn(aft,mainJoint),bed=[end[0],floor+.075,end[2]],lyingBay=quatNormalize(quatMul(quatBetweenGyroVectors(axisOf(middle.quaternion),vec3Normalize(add(away,across,-.35))),middle.quaternion));
-      middle=sectionAt(mix(pointOn(middle,mainJoint),add(add(bed,away,.9),across,-.2),settle),quatSlerpShortest(middle.quaternion,lyingBay,settle));
-      if(down) mainRing=mix(mainRing,add([end[0],floor+.04,end[2]],across,-R.mainRingM),smoothGyroStep(.2,1.5,l));
-    }else middle=aft;
-    const top=pointOn(middle,joint);
-    const ringRest=add(add([times.simulated || m>=0?top[0]:ground[0],floor+.04,times.simulated || m>=0?top[2]:ground[2]],away,1.5),across,-.5);
-    ring=mix(ring,ringRest,settle);
-    // The nose touches first and then lies down.
-    const lying=vec3Normalize(add(across,away,.35)),hungAxis=axisOf(forward.quaternion);
-    const laid=quatNormalize(quatMul(quatBetweenGyroVectors(hungAxis,lying),forward.quaternion));
-    forward={quaternion:quatSlerpShortest(forward.quaternion,laid,drop),center:mix(forward.center,add(add([ringRest[0],floor+.085,ringRest[2]],across,1.5),away,.1),drop)};
-    for(const [section,low,high]of [[middle,mainJoint,joint],[forward,-forwardHalf,forwardHalf]]){
-      const rise=floor+.075-Math.min(pointOn(section,low)[1],pointOn(section,high)[1]);if(rise>0) section.center[1]+=rise;
-    }
-    ring[1]=Math.max(ring[1],floor+.04);
+      mainRing=mix(mainRing,at(.9,-3,.04),late);
+      forward={quaternion:lay(forward.quaternion,-.6,.8,late),center:mix(forward.center,at(-.17,-1.93,.085),late)};
+      onFloor(forward,-noseHalf,noseHalf);
+    }else forward=attachedNose();
   }
-  const forwardAxis=axisOf(forward.quaternion);
   const cords=[
-    [pointOn(middle,joint+R.couplerM),ring,R.cordM],
-    [add(forward.center,forwardAxis,-forwardHalf),ring,R.noseDropM+.35]
+    [pointOn(aft,joint),ring,R.drogueBoosterCordM],
+    [pointOn(middle,joint-R.couplerM),ring,R.drogueBayCordM-R.couplerM]
   ];
-  if(m>=0) cords.push([pointOn(aft,mainJoint),mainRing,R.mainRingM],[pointOn(middle,mainJoint-R.couplerM),mainRing,R.mainCordM-R.mainRingM-R.couplerM]);
-  const canopies=[],collapse=down?smoothGyroStep(.3,3.4,l):0;
+  if(m>=0) cords.push([pointOn(middle,mainJoint),mainRing,R.mainBayCordM],[pointOn(forward,-noseHalf-R.couplerM),mainRing,R.mainNoseCordM-R.couplerM]);
+  const canopies=[],collapse=down?smoothGyroStep(.3,3.4,l):0,groundM=down?ground[1]:-Infinity;
   const place=(spec,seconds,{colors,rest:restOffset,anchor=ring,opening=null,direction=up,limp=0})=>{
     const extend=smoothGyroStep(0,.55,seconds-.1),inflation=getGyroCanopyInflation(seconds,spec)*(1-.86*limp);
     const breathing=1+.012*Math.sin(seconds*5.3)*Math.min(1,inflation)*(1-collapse);
     const open=add(anchor,direction,.12+spec.lineM*extend);
-    // The main leaves the lower gap and passes beside the bay on its way up.
+    // The main leaves the forward gap and passes beside the bay on its way up.
     const flying=opening?add(mix(opening,open,extend),across,.45*Math.sin(Math.PI*extend)):open;
     const resting=add(add([anchor[0],ground[1]+.03,anchor[2]],away,restOffset[0]),across,restOffset[1]);
     const skirt=mix(flying,resting,collapse),axis=vec3Normalize(mix(direction,[0,1,0],collapse));
     canopies.push({skirt,axis,radiusM:spec.radiusM*(spec.packed+(1-spec.packed)*(inflation+(limp*.6*collapse)))*breathing*(1+.1*collapse),
-      heightM:spec.radiusM*(1.05-.35*Math.min(1,inflation)+.35*limp)*Math.max(.08,extend)*(1-.87*collapse),gores:spec.gores,collapse,colors,seconds,inflation:Math.min(1,inflation),groundM:down?ground[1]:early>0?0:-Infinity,anchor});
+      heightM:spec.radiusM*(1.05-.35*Math.min(1,inflation)+.35*limp)*Math.max(.08,extend)*(1-.87*collapse),gores:spec.gores,collapse,colors,seconds,inflation:Math.min(1,inflation),groundM,anchor});
   };
   const colors=R.canopyColors;
   if(m>=0){
-    place(R.main,m,{colors:colors.main,rest:[-1.5,-2.9],anchor:mainRing,opening:boosterTop});
-    // The slow descent leaves the drogue almost no air: it trails limp beside its own harness, far below the main.
-    const lean=smoothGyroStep(.1,1.6,m)*.62+.05*Math.sin(m*1.7)*Math.min(1,m/2)*rest;
-    place(R.drogue,t,{colors:colors.drogue,rest:[.3,-1.35],direction:add(up.map(value=>value*Math.cos(lean)),away,Math.sin(lean)),limp:.85*smoothGyroStep(.2,1.6,m)});
-  }else place(R.drogue,t,{colors:colors.drogue,rest:[1.6,-.35]});
-  return {aft,middle,forward,ring,mainRing:m>=0?mainRing:null,cords,canopies,groundM:down?ground[1]:early>0?0:-Infinity};
+    place(R.main,m,{colors:colors.main,rest:[-2.1,-1.2],anchor:mainRing,opening:gap});
+    // The slow descent leaves the drogue almost no air: it trails limp beside the bay, on the side away from the turn.
+    const lean=smoothGyroStep(0,1.2,m)*.8+.05*Math.sin(m*1.7)*Math.min(1,m/2)*rest;
+    place(R.drogue,t,{colors:colors.drogue,rest:[.9,.6],direction:add(up.map(value=>value*Math.cos(lean)),away,Math.sin(lean)),limp:.85*smoothGyroStep(.2,1.6,m)});
+  }else place(R.drogue,t,{colors:colors.drogue,rest:[.9,.6]});
+  return {aft,middle,forward,ring,mainRing,cords,canopies,groundM};
 }
 
 // Gored dome with a crown vent. Every gore billows between its seams and the free skirt edge flutters.
@@ -19536,12 +19569,11 @@ function buildGyroCordPoints(from,to,lengthM,groundM=-Infinity){
 }
 
 function getGyroRecoveryFraming(times){
-  const opened=smoothGyroStep(0,2,times.deployed),main=times.main>=0?smoothGyroStep(0,.9,times.main):0,tail=times.main>=0?smoothGyroStep(.9,2.9,times.main):0,landed=times.landed>=0?smoothGyroStep(.2,3.2,times.landed):0;
-  const airborne=1.25+(2.1-1.25)*main+(-.7-2.1)*tail,extent=6+(11.4-6)*main+(12.6-11.4)*tail,mix=(a,b,t)=>a+(b-a)*t;
-  // First keep the opening canopy in view, then make room for what hangs below the booster.
-  const slide=landed*(times.main>=0?-1.6:-2);
-  return {extentM:mix(mix(GYRO_RECOVERY.lengthM,extent,opened),times.main>=0?10:9.5,landed),
-    offsetM:[slide*GYRO_RECOVERY.side[0],mix(airborne*opened,-1.1,landed),slide*GYRO_RECOVERY.side[2]]};
+  const opened=smoothGyroStep(0,2,times.deployed),main=times.main>=0?smoothGyroStep(0,2.2,times.main):0,landed=times.landed>=0?smoothGyroStep(.6,3.6,times.landed):0,mix=(a,b,t)=>a+(b-a)*t;
+  // Everything hangs above the booster. On the ground the parts lie on one side of it.
+  const {side,across}=GYRO_RECOVERY,slide=landed*-.8,turn=landed*(times.main>=0?-2.2:-1);
+  return {extentM:mix(mix(GYRO_RECOVERY.lengthM,mix(6.5,13.6,main),opened),times.main>=0?10:8.5,landed),
+    offsetM:[slide*side[0]+turn*across[0],mix(mix(1.45,4.9,main)*opened,-1.1,landed),slide*side[2]+turn*across[2]]};
 }
 // Vehicle pose to draw this frame, or null while the airframe is in one piece.
 function getGyroRecoveryFrame(position,quaternion,metersPerUnit,now=Date.now()){
@@ -19554,7 +19586,7 @@ function getGyroRecoveryFrame(position,quaternion,metersPerUnit,now=Date.now()){
 }
 // The forward mesh keeps the full vehicle origin; its own middle is the pose reference.
 function getGyroRecoveryForwardOrigin(pose){
-  const middle=(getGyroRecoveryJointM()+GYRO_RECOVERY.lengthM/2)/2,axis=quatRotateVector(pose.forward.quaternion,[0,1,0]);
+  const middle=(getGyroMainJointM()+GYRO_RECOVERY.lengthM/2)/2,axis=quatRotateVector(pose.forward.quaternion,[0,1,0]);
   return {quaternion:pose.forward.quaternion,center:pose.forward.center.map((value,i)=>value-axis[i]*middle)};
 }
 function getGyroRecoverySectionModel(section,frame,scale){
@@ -19581,7 +19613,7 @@ function drawGyroRecovery(frame,scale,view,viewProj,eye,style){
     const placed=points.map(place),shaded=radiusM/units>pixel(placed[0])*2.2;
     return buildGyroTrailGeometry(placed,eye,point=>Math.max(pixel(point)*.72,radiusM/units),()=>color,shaded?GYRO_CORD_PROFILE:GYRO_STROKE_PROFILE);
   })),gl.TRIANGLE_STRIP,viewProj);
-  // Swivels: one for the drogue harness, one for the main at the booster.
+  // Swivels under the drogue and the main.
   for(const swivel of [pose.ring,pose.mainRing]) if(swivel) drawGyroColorGeometry(buildGyroDotGeometry(place(swivel),view,.035/units,[.66,.68,.70]),gl.TRIANGLES,viewProj);
   gl.depthMask(true);
 }
@@ -19759,13 +19791,14 @@ function drawCameraTelemetryChart(canvas, definitions, options){
 /* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL.
  * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
  * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Brake travel p.118, canopies p.132-133.
+ * The Main opens where both RRC3+ fire it, at 1,500 ft (team decision of 2026-12-30, p.91).
  * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
 const ARAEA_FLIGHT_SIM = Object.freeze({
   targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
   gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
   bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
   servoTravelDeg:64, deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
-  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:450, mainFallMps:6.1, ejectionStateMs:2000
+  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1, ejectionStateMs:2000
 });
 
 function createAraeaFlightController(){
@@ -22370,9 +22403,9 @@ function initDesktopSplitEntry(){
       if(sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive){
         return;
       }
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         return;
       }
@@ -23535,7 +23568,7 @@ function bindPlatformLayoutEvents(scope){
         return 1;
       }
       if(parachuteActive){
-        const chuteCh = parachuteDeployChannel || normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        const chuteCh = parachuteDeployChannel || getParachuteChannel();
         el.statusPill.className="status-parachute";
         
         el.statusPill.textContent = t("statusParachute");
@@ -23594,8 +23627,8 @@ function bindPlatformLayoutEvents(scope){
     function setButtonsFromState(st, lockout, seqActive){
       if(!el.igniteBtn||!el.abortBtn){ updateControlAccessUI(st); return; }
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive || isAraeaSimulationRunning());
-      const storageGuard = getSequenceStorageGuard();
-      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
+      const launchGuard = getLaunchGuard();
+      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !launchGuard.blocked && st === 0 && !running;
       if(isAraeaFlightSimulation()){
         el.igniteBtn.disabled = running && !simState.landed;
         el.abortBtn.disabled = !isAraeaSimulationRunning();
@@ -23659,7 +23692,7 @@ function bindPlatformLayoutEvents(scope){
         el.igniteBtn.disabled = true;
         if(st===0) el.abortBtn.disabled = true;
       }
-      if(storageGuard.blocked && st===0){
+      if(launchGuard.blocked && st===0){
         el.igniteBtn.disabled = true;
         if(!running) el.abortBtn.disabled = true;
       }
@@ -23678,7 +23711,8 @@ function bindPlatformLayoutEvents(scope){
     function updateMobileSequenceStatusLabel(seqActive, st, lockout){
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive);
       const storageGuard = getSequenceStorageGuard();
-      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
+      const launchGuard = getLaunchGuard();
+      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !launchGuard.blocked && st === 0 && !running;
       let label = "불가";
       let iconTone = "tone-gray";
       if(lockout){
@@ -23687,8 +23721,8 @@ function bindPlatformLayoutEvents(scope){
       }else if(running){
         label = "진행중";
         iconTone = "tone-blue";
-      }else if(storageGuard.blocked){
-        label = "저장공간";
+      }else if(launchGuard.blocked){
+        label = launchGuard.label;
         iconTone = "tone-red";
       }else if(readyEligible){
         if(storageGuard.level === "orange"){
@@ -30919,12 +30953,13 @@ function bindPlatformLayoutEvents(scope){
       "No coasting by T+2.0s. Backup deploy started.":"T+2.0초까지 코스팅 미감지 · 예비 Drogue 사출을 실행했습니다.",
       "Filtered coasting confirmed. Separation executed.":"필터링된 코스팅 확인 · Drogue 사출을 실행했습니다."
     });
-    // The present firmware ejects with servos, while ARAEA-I is to fire pyros. Until a board reports a fired pyro,
-    // the text claims neither and says only that the channel got its signal.
+    // The present firmware ejects with servos 1 and 2, while ARAEA-I is to fire pyros CH2 and CH3. Until a board
+    // reports a fired pyro, the text names the output by its place in the order and claims neither.
     function ejectionChannelText(text){
       return text
-        .replace(/서보 (?:CH)?([12])[을를] (?:80°로 움직였|설정한 각도로 움직였|85도로 작동했)습니다/, "CH$1로 사출 신호를 보냈습니다")
-        .replace(/서보 (?:CH)?([12])/g, "CH$1");
+        .replace(/서보 (?:CH)?([12])[을를] (?:(?:80°로 |설정한 각도로 )?움직였|85도로 작동했)습니다/, "$1번 사출 출력으로 신호를 보냈습니다")
+        .replace(/서보 (?:CH)?([12])([이가은는을를]?)/g, (_all, output, particle)=>
+          output + "번 사출 출력" + ({"가":"이", "는":"은", "를":"을"}[particle] || particle));
     }
     function singleStageMissionAlarm(title, message, localized){
       return {
@@ -31407,11 +31442,12 @@ function bindPlatformLayoutEvents(scope){
       }
     }
 
+    function readBatteryVoltage(data){
+      return optionalNumber(data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv);
+    }
     function updateBatteryAndChipTemp(data){
-      const battRaw = data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv ?? null;
-      if(battRaw != null && isFinite(Number(battRaw))){
-        lastBatteryV = Number(battRaw);
-      }
+      const batteryV = readBatteryVoltage(data);
+      if(batteryV != null) lastBatteryV = batteryV;
       const battPctRaw = data.bp ?? data.batt_pct ?? data.battery_pct ?? null;
       if(battPctRaw != null && isFinite(Number(battPctRaw))){
         const pct = Math.max(0, Math.min(100, Number(battPctRaw)));
@@ -31469,7 +31505,7 @@ function bindPlatformLayoutEvents(scope){
         applyNumber("countdownSec", data.cd_ms ?? data.countdown_ms ?? data.countdownDurationMs, COUNTDOWN_SEC_RANGE, 1000);
       }
       const pyroChannel = data.daq_seq_pyro ?? data.daq_pyro ?? data.pyro_ch ?? null;
-      if(pyroChannel != null && activeEl !== el.daqSequencePyroSelect){
+      if(pyroChannel != null && activeEl !== el.daqSequencePyroSelect && !isSingleStageMission()){
         apply("daqSequencePyroChannel", normalizePyroChannel(pyroChannel, uiSettings.daqSequencePyroChannel || 1));
       }
       MISSION_BOARD_SETTINGS.forEach((setting)=>applyNumber(setting.key, data[setting.wire], setting));
@@ -31783,10 +31819,7 @@ function bindPlatformLayoutEvents(scope){
         connected:liveHudValues.connected == null
           ? !!(connOk || wsConnected || serialConnected || simEnabled || isReplaySample)
           : !!liveHudValues.connected,
-        pyroChannel:normalizePyroChannel(
-          uiSettings && uiSettings.daqSequencePyroChannel,
-          1
-        ),
+        pyroChannel:getSequenceIgnitionChannel(),
         storagePercent:isFinite(storagePercent) ? storagePercent : null
       });
     }
@@ -31931,7 +31964,9 @@ function bindPlatformLayoutEvents(scope){
         flight_phase_code:optionalNumber(data.flight_phase_code) ?? 0,
         gps_fix:optionalFlag(data.gps_fix),
         gps_seen:optionalFlag(data.gps_seen),
-        gps_age_ms:optionalNumber(data.gps_age_ms)
+        gps_age_ms:optionalNumber(data.gps_age_ms),
+        battery_v:readBatteryVoltage(data),
+        sequence_pyro:optionalNumber(data.daq_seq_pyro)
       };
     }
 
@@ -32728,7 +32763,7 @@ function bindPlatformLayoutEvents(scope){
       }else if(statusCode===3){
         showToast(t("notArmedToast", {safety:safetyLineSuffix()}),"notice");
       }else if(statusCode===7){
-        const chuteCh = parachuteDeployChannel || normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        const chuteCh = parachuteDeployChannel || getParachuteChannel();
         addLogLine(t("statusParachuteLog", {ch:chuteCh}), "PYRO");
         showToast(t("statusParachuteToast", {ch:chuteCh}), "info", {key:"parachute-deploy"});
       }else if(statusCode===9){
@@ -33871,6 +33906,50 @@ function bindPlatformLayoutEvents(scope){
       );
     }
 
+    // What keeps a launch from starting. The storage limit counts for every mission; GPS and battery only for ARAEA-I.
+    const LAUNCH_LIMITS = Object.freeze({storagePct:80, gpsMaxAgeMs:5000, batteryMinV:7.4});
+    // Only the latest sample counts, so no voltage of the simulation is left over. A board that sends none leaves
+    // volts at NaN and is not blocked for it.
+    function getLaunchReadiness(){
+      const volts = latestTelemetry && latestTelemetry.battery_v > 0 ? latestTelemetry.battery_v : NaN;
+      const gpsOk = simEnabled || !!(latestTelemetry && latestTelemetry.gps_fix === 1 &&
+        !(Number(latestTelemetry.gps_age_ms) > LAUNCH_LIMITS.gpsMaxAgeMs));
+      return {gpsOk, volts, batteryOk:simEnabled || !(volts < LAUNCH_LIMITS.batteryMinV)};
+    }
+    // The one check behind every button that starts a countdown or the mission standby.
+    function getLaunchGuard(){
+      const storage = getSequenceStorageGuard();
+      if(storage.blocked) return {
+        blocked:true, kind:"storage", label:"저장공간",
+        reason:storage.level === "unknown" ? "에비오닉스 저장공간 확인 불가" : "저장공간 초기화 필요"
+      };
+      const open = {blocked:false, kind:"", label:"", reason:""};
+      if(simEnabled || !isSingleStageMission() || !(connOk || serialConnected)) return open;
+      if(isIgnitionChannelWrong()) return {blocked:true, kind:"pyro", label:"점화 채널", reason:"보드의 점화 채널 확인 필요"};
+      const readiness = getLaunchReadiness();
+      if(!readiness.gpsOk) return {blocked:true, kind:"gps", label:"GPS", reason:"GPS 위치 수신 대기"};
+      if(!readiness.batteryOk) return {blocked:true, kind:"battery", label:"배터리", reason:"배터리 전압 부족"};
+      return open;
+    }
+    function showLaunchGuardToast(guard){
+      if(guard.kind === "storage"){
+        showSequenceStorageGuardToast(true);
+      }else if(guard.kind === "pyro"){
+        showToast("보드의 점화 채널이 CH" + ARAEA_PYRO.ignition + "이 아니어서 시작할 수 없습니다\n이대로 점화하면 사출 화약이 터질 수 있습니다. 보드를 다시 연결하면 앱이 CH" + ARAEA_PYRO.ignition + "로 다시 설정합니다.", "critical", {
+          key:"launch-guard-pyro", duration:9000
+        });
+      }else if(guard.kind === "gps"){
+        showToast("GPS 위치를 받지 못해 시작할 수 없습니다\n기체를 하늘이 트인 곳에 두고 위치가 잡힐 때까지 기다리세요.", "critical", {
+          key:"launch-guard-gps", duration:7000
+        });
+      }else if(guard.kind === "battery"){
+        showToast("배터리 전압이 낮아 시작할 수 없습니다\n현재 " + getLaunchReadiness().volts.toFixed(2) + " V입니다. " +
+          LAUNCH_LIMITS.batteryMinV.toFixed(1) + " V 이상이 되도록 배터리를 충전하거나 바꾸세요.", "critical", {
+          key:"launch-guard-battery", duration:7000
+        });
+      }
+    }
+
     function getSequenceStorageGuard(){
       if(simEnabled){
         return {level:"ok", pct:0, blocked:false, label:"시뮬레이션 저장공간"};
@@ -33890,7 +33969,7 @@ function bindPlatformLayoutEvents(scope){
           label:groundMode ? "에비오닉스 저장공간 확인 필요" : ""
         };
       }
-      if(pct >= 80) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
+      if(pct >= LAUNCH_LIMITS.storagePct) return {level:"red", pct, blocked:true, label:"저장공간 초기화 필요"};
       if(pct >= 50) return {level:"orange", pct, blocked:false, label:"저장공간 경고"};
       if(pct >= 30) return {level:"green", pct, blocked:false, label:"저장공간 확인"};
       return {level:"ok", pct, blocked:false, label:""};
@@ -36656,9 +36735,9 @@ function bindPlatformLayoutEvents(scope){
       if(isAraeaFlightSimulation()) return startAraeaFlightSimulation();
       hideMobileControlsPanel();
       if(!(await ensureFlightLoggingForMission("시퀀스 시작"))) return;
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         return;
       }
@@ -36692,9 +36771,9 @@ function bindPlatformLayoutEvents(scope){
         showFlightLoggingGuardModal("시퀀스 시작");
         return;
       }
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         return;
       }
@@ -40573,6 +40652,10 @@ function bindPlatformLayoutEvents(scope){
         showToast(t("forceIgniterRequired"), "notice");
         return;
       }
+      if(isIgnitionChannelWrong()){
+        showLaunchGuardToast({kind:"pyro"});
+        return;
+      }
       if(!isControlUnlocked() && !loadcellErrorActive){
         showToast(t("inspectionRequiredShort"), "notice");
         return;
@@ -40639,7 +40722,7 @@ function bindPlatformLayoutEvents(scope){
       if(channelName) channelName.textContent = "CH" + pyroControlSelectedChannel;
       if(el.pyroControlRunBtn){
         const label = el.pyroControlRunBtn.querySelector("span");
-        if(label) label.textContent = "CH" + pyroControlSelectedChannel + " 동작";
+        if(label) label.textContent = pyroChannelLabel(pyroControlSelectedChannel) + " 동작";
       }
     }
     function syncPyroControlDurationFromHardware(){
@@ -41184,6 +41267,7 @@ function bindPlatformLayoutEvents(scope){
       const singleStage = isSingleStageMission();
       const primaryName = singleStage ? DROGUE_EJECTION_LABEL : "단분리";
       const secondaryName = singleStage ? MAIN_EJECTION_LABEL : "사출";
+      const primaryCh = "CH" + (singleStage ? ARAEA_PYRO.drogue : 1), secondaryCh = "CH" + (singleStage ? ARAEA_PYRO.main : 2);
       const servo = singleStage ? "" : "서보 ";
       const servoAngle = singleStage ? "" : " 85°";
       const append = (row, tag, message, uniqueKey)=>{
@@ -41254,10 +41338,10 @@ function bindPlatformLayoutEvents(scope){
             primaryEventRow,
             singleStage ? "DROGUE_EJECTION" : "STAGE_SEPARATION",
             primaryFailed
-              ? primaryName + " 명령 실패 (" + servo + "CH1)"
+              ? primaryName + " 명령 실패 (" + servo + primaryCh + ")"
               : (inferredFromSecondary
-                ? primaryName + " 실행 (" + servo + "CH1" + servoAngle + " · CH2 시점에서 1초 역산)"
-                : primaryName + " 실행 (" + servo + "CH1" + servoAngle + ")"),
+                ? primaryName + " 실행 (" + servo + primaryCh + servoAngle + " · " + secondaryCh + " 시점에서 1초 역산)"
+                : primaryName + " 실행 (" + servo + primaryCh + servoAngle + ")"),
             "stage-separation-ch1"
           );
           primaryDeploymentLogged = true;
@@ -41268,8 +41352,8 @@ function bindPlatformLayoutEvents(scope){
             row,
             singleStage ? "MAIN_EJECTION" : "SECONDARY_DEPLOYMENT",
             secondaryFailed
-              ? secondaryName + " 명령 실패 (" + servo + "CH2)"
-              : secondaryName + " 실행 (" + servo + "CH2" + servoAngle + ")",
+              ? secondaryName + " 명령 실패 (" + servo + secondaryCh + ")"
+              : secondaryName + " 실행 (" + servo + secondaryCh + servoAngle + ")",
             "secondary-deployment-ch2"
           );
         }
@@ -41291,15 +41375,21 @@ function bindPlatformLayoutEvents(scope){
     function isReportExportedUpToDate(){
       return !!reportExportedOnce;
     }
+    // Without a board, a running operation or received data a refresh loses nothing, so nobody is asked.
     function shouldWarnBeforeClose(){
-      return !!(!uiSettings || uiSettings.refreshGuard !== false);
+      if(uiSettings && uiSettings.refreshGuard === false) return false;
+      return connOk || serialConnected || wsConnected || simEnabled || logData.length > 0 ||
+        isFirmwareSequenceRunningState(currentSt) || sequenceActive || missionStandbyUiActive ||
+        virtualMissionActive || localTplusActive;
     }
     function blockUiRefreshShortcut(ev){
-      if(uiSettings && uiSettings.refreshGuard === false) return;
       if(!ev) return;
       const key = String(ev.key || "").toLowerCase();
-      const refreshKey = key === "f5" || ((ev.ctrlKey || ev.metaKey) && key === "r");
-      if(!refreshKey) return;
+      // The R key arrives as a Korean letter while Hangul input is on.
+      const refreshKey = key === "f5" || ((ev.ctrlKey || ev.metaKey) && ["r", "ㄱ", "ㄲ"].includes(key));
+      if(!refreshKey || !shouldWarnBeforeClose()) return;
+      // The start screen hides the notices, so the browser asks there instead of a refresh that silently does nothing.
+      if(isWelcomeStartVisible()) return;
       ev.preventDefault();
       ev.stopPropagation();
       showToast(t("refreshGuardBlockedToast"), "warn", {key:"ui-refresh-blocked", duration:3000});
@@ -41678,8 +41768,8 @@ function bindPlatformLayoutEvents(scope){
         const pointIndex = point.pointIndex;
         const estimatedSpeedMps = Number(rawTrajectorySpeedMps[pointIndex]);
         const eventLabels = [];
-        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push(singleStage ? "DROGUE_EJECTION_CH1" : "STAGE_SEPARATION_CH1");
-        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push(singleStage ? "MAIN_EJECTION_CH2" : "EJECTION_CH2");
+        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push(singleStage ? "DROGUE_EJECTION_CH" + ARAEA_PYRO.drogue : "STAGE_SEPARATION_CH1");
+        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push(singleStage ? "MAIN_EJECTION_CH" + ARAEA_PYRO.main : "EJECTION_CH2");
         dataRows.push([
           Number((point.elapsedSec - trajectoryStartElapsedSec).toFixed(3)),
           Number(point.eastM.toFixed(3)),
@@ -43541,8 +43631,8 @@ function bindPlatformLayoutEvents(scope){
           )], style:3},
           {cells:["궤적 기울기 판정: 발사 자세 대비 3° 초과부터 횡가속도 반영"], style:3},
           {cells:["궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증"], style:3},
-          {cells:[(singleStage ? DROGUE_EJECTION_LABEL + " 시점 (CH1): " : "단분리 시점 (서보 CH1): ") + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
-          {cells:[(singleStage ? MAIN_EJECTION_LABEL + " 시점 (CH2): " : "사출 시점 (서보 CH2): ") + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
+          {cells:[(singleStage ? DROGUE_EJECTION_LABEL + " 시점 (CH" + ARAEA_PYRO.drogue + "): " : "단분리 시점 (서보 CH1): ") + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
+          {cells:[(singleStage ? MAIN_EJECTION_LABEL + " 시점 (CH" + ARAEA_PYRO.main + "): " : "사출 시점 (서보 CH2): ") + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
           {cells:["이벤트 원본: BIN/텔레메트리 저장 레코드"], style:3},
           {cells:["발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")], style:3}
         ];
@@ -45974,6 +46064,7 @@ function bindPlatformLayoutEvents(scope){
           saveSettings();
           applySettingsToUI();
           if(acknowledgeWelcomeMissionLocalSave()) return;
+          if(connOk || serialConnected) syncDaqSequencePyroChannelToBoard(false);
           showToast(
             BUILTIN_MISSION_PROFILES[selectedMission].name + " 미션을 골랐습니다",
             "info",
@@ -47914,8 +48005,8 @@ function bindPlatformLayoutEvents(scope){
         el.pyroControlConfirmCancel
       );
       if(pyroInlineOpen){
-        el.pyroControlConfirmTitle.textContent = missionStageName(targetStage) + " · CH" + ch + " 동작 확인";
-        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\n" + missionStageName(targetStage) + " / CH" + ch + " / 지속시간 " + durMs + " ms로 실행할까요?";
+        el.pyroControlConfirmTitle.textContent = missionStageName(targetStage) + " · " + pyroChannelLabel(ch) + " 동작 확인";
+        el.pyroControlConfirmDesc.textContent = "파이로 제어는 고위험 동작 입니다!\n" + missionStageName(targetStage) + " / " + pyroChannelLabel(ch) + " / 지속시간 " + durMs + " ms로 실행할까요?";
         el.pyroControlDialog.classList.add("is-confirming");
         return new Promise((resolve)=>{
           let settled = false;
@@ -47969,7 +48060,7 @@ function bindPlatformLayoutEvents(scope){
         return Promise.resolve(false);
       }
       titleEl.textContent = "파이로 동작 확인";
-      descEl.textContent = "파이로 제어는 고위험 동작 입니다! " + missionStageName(targetStage) + "의 CH" + ch + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
+      descEl.textContent = "파이로 제어는 고위험 동작 입니다! " + missionStageName(targetStage) + "의 " + pyroChannelLabel(ch) + " 동작을 실행할까요? 주변에 위험 요소가 없는지 꼭 확인하세요.";
       hintEl.textContent = "지속시간: " + durMs + " ms · 긴 인가는 에비오닉스에 손상을 줄 수 있습니다.";
       setOverlayVisible(overlay, true);
       return new Promise((resolve)=>{
@@ -48020,7 +48111,7 @@ function bindPlatformLayoutEvents(scope){
       const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
       if(!ok) return;
       const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
-      showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " CH" + ch + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
+      showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " " + pyroChannelLabel(ch) + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
       const reply = await sendPyroCommand(path, true);
       const sent = reply.ok && !reply.refused;
       addLogLine(missionStageName(targetStage) + " Hardware PYRO CH" + ch + (sent ? " → ON " + durMs + "ms" : " FAILED :: " + reply.reason), sent ? "CMD" : "ERR");
@@ -48837,10 +48928,7 @@ function bindPlatformLayoutEvents(scope){
         ro.observe(controlsCard);
         if(appScope) appScope.add(()=>ro.disconnect());
       }
-      listenApp(window, "beforeunload", (ev)=>{
-        stopWebcam();
-        return handleBeforeUnload(ev);
-      });
+      listenApp(window, "beforeunload", handleBeforeUnload);
       listenApp(window, "keydown", blockUiRefreshShortcut, true);
       listenApp(window, "online", ()=>{
         if(!wsConnected && !wsRetryTimer) scheduleWsReconnect("browser online");
@@ -48860,6 +48948,7 @@ function bindPlatformLayoutEvents(scope){
         }
       });
       listenApp(window, "pagehide", ()=>{
+        stopWebcam();
         flushAppDataSamples();
       });
       listenApp(window, "pageshow",()=>{

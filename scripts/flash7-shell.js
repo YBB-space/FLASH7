@@ -141,16 +141,30 @@
       if(!isFinite(channel)) return fallback;
       return Math.max(1, Math.min(PYRO_CHANNELS.length, channel));
     }
-    // The flight computer of ARAEA-I has three outputs (PDR2 p.177). The other missions list two, and CH3 only
-    // where it is already set, so that a chosen channel is never shown as another one.
+    // Pyro outputs of ARAEA-I (team decision of 2026-12-30). The countdown and the forced ignition use the ignition
+    // output only, so it is fixed there: another choice would fire an ejection charge on the ground.
+    const ARAEA_PYRO = Object.freeze({ignition:1, drogue:2, main:3});
+    const ARAEA_PYRO_LOADS = Object.freeze({1:"점화", 2:"Drogue", 3:"Main"});
+    function pyroChannelLabel(channel){
+      return "CH" + channel + (isSingleStageMission() ? " " + ARAEA_PYRO_LOADS[channel] : "");
+    }
+    // The other missions list two outputs, and CH3 only where it is already set, so that a chosen channel is never
+    // shown as another one.
     function listedPyroChannelCount(current){
       return isSingleStageMission() || Number(current) === 3 ? PYRO_CHANNELS.length : 2;
+    }
+    function getSequenceIgnitionChannel(){
+      return isSingleStageMission() ? ARAEA_PYRO.ignition : normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+    }
+    function isIgnitionChannelWrong(){
+      const stored = latestTelemetry ? latestTelemetry.sequence_pyro : null;
+      return !simEnabled && isSingleStageMission() && stored != null && stored !== ARAEA_PYRO.ignition;
     }
     function syncPyroChannelChoices(){
       const select = el.daqSequencePyroSelect;
       if(select){
-        const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
-        const count = listedPyroChannelCount(channel);
+        const channel = getSequenceIgnitionChannel();
+        const count = isSingleStageMission() ? 1 : listedPyroChannelCount(channel);
         while(select.options.length > count) select.remove(select.options.length - 1);
         while(select.options.length < count){
           const next = String(select.options.length + 1);
@@ -166,6 +180,9 @@
       parachuteDeployChannel = 0;
       lastRelayMaskForParachute = 0;
     }
+    function getParachuteChannel(){
+      return isSingleStageMission() ? ARAEA_PYRO.drogue : getSequenceIgnitionChannel();
+    }
     function updateParachuteDeployState(st, relayMask, aborted, nowMs){
       const now = isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
       const state = Number(st);
@@ -174,9 +191,10 @@
         resetParachuteDeployState();
       }
 
-      const channel = normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+      const channel = getParachuteChannel();
       const bit = (1 << (channel - 1));
-      const risingMask = (mask & (~lastRelayMaskForParachute));
+      const ignitionBit = isSingleStageMission() ? 1 << (ARAEA_PYRO.ignition - 1) : 0;
+      const risingMask = (mask & (~lastRelayMaskForParachute) & (~ignitionBit));
       const postFlight = !!localTplusActive || !!tplusUiActive || (simEnabled && !!devParachuteDrop);
 
       if(state === 0 && !aborted && simEnabled && !!devParachuteDrop){

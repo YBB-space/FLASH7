@@ -1036,7 +1036,7 @@
         return 1;
       }
       if(parachuteActive){
-        const chuteCh = parachuteDeployChannel || normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        const chuteCh = parachuteDeployChannel || getParachuteChannel();
         el.statusPill.className="status-parachute";
         
         el.statusPill.textContent = t("statusParachute");
@@ -1095,8 +1095,8 @@
     function setButtonsFromState(st, lockout, seqActive){
       if(!el.igniteBtn||!el.abortBtn){ updateControlAccessUI(st); return; }
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive || isAraeaSimulationRunning());
-      const storageGuard = getSequenceStorageGuard();
-      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
+      const launchGuard = getLaunchGuard();
+      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !launchGuard.blocked && st === 0 && !running;
       if(isAraeaFlightSimulation()){
         el.igniteBtn.disabled = running && !simState.landed;
         el.abortBtn.disabled = !isAraeaSimulationRunning();
@@ -1160,7 +1160,7 @@
         el.igniteBtn.disabled = true;
         if(st===0) el.abortBtn.disabled = true;
       }
-      if(storageGuard.blocked && st===0){
+      if(launchGuard.blocked && st===0){
         el.igniteBtn.disabled = true;
         if(!running) el.abortBtn.disabled = true;
       }
@@ -1179,7 +1179,8 @@
     function updateMobileSequenceStatusLabel(seqActive, st, lockout){
       const running = !!(virtualMissionActive || seqActive || isFirmwareSequenceRunningState(st) || localTplusActive);
       const storageGuard = getSequenceStorageGuard();
-      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !storageGuard.blocked && st === 0 && !running;
+      const launchGuard = getLaunchGuard();
+      const readyEligible = !isReplayDataSourceActive && isControlUnlocked() && (connOk || simEnabled) && !safetyModeEnabled && !launchGuard.blocked && st === 0 && !running;
       let label = "불가";
       let iconTone = "tone-gray";
       if(lockout){
@@ -1188,8 +1189,8 @@
       }else if(running){
         label = "진행중";
         iconTone = "tone-blue";
-      }else if(storageGuard.blocked){
-        label = "저장공간";
+      }else if(launchGuard.blocked){
+        label = launchGuard.label;
         iconTone = "tone-red";
       }else if(readyEligible){
         if(storageGuard.level === "orange"){

@@ -1,13 +1,14 @@
 /* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL.
  * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
  * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Brake travel p.118, canopies p.132-133.
+ * The Main opens where both RRC3+ fire it, at 1,500 ft (team decision of 2026-12-30, p.91).
  * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
 const ARAEA_FLIGHT_SIM = Object.freeze({
   targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
   gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
   bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
   servoTravelDeg:64, deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
-  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:450, mainFallMps:6.1, ejectionStateMs:2000
+  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1, ejectionStateMs:2000
 });
 
 function createAraeaFlightController(){

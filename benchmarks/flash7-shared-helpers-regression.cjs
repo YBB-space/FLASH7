@@ -110,15 +110,20 @@ const names=parent=>parent.children.map(node=>node.name).join();
  assert.deepEqual(await pyro({sent:{ok:false,serialOk:false,httpResult:{ok:false,status:0,reason:'TIMEOUT'}}}),[false,false,'TIMEOUT']);
  assert.deepEqual(await pyro({simEnabled:true,sent:{ok:true,reason:'SIM'}}),[true,false,'SIM']);
  {
-  const channels=read('flash7-core.js').match(/const PYRO_CHANNELS = .*;/)[0],shown=[];
+  const channels=read('flash7-core.js').match(/const PYRO_CHANNELS = .*;/)[0]+'\n'+read('flash7-shell.js').match(/^    const ARAEA_PYRO(_LOADS)? = .*$/gm).join('\n')+'\n',shown=[];
   class Options extends Array{remove(){this.pop();}}
   const select={options:new Options(),value:'',add(o){this.options.push(o);},remove(){this.options.pop();}};
   const p=vm.createContext({single:true,isSingleStageMission:()=>p.single,el:{daqSequencePyroSelect:select},uiSettings:{daqSequencePyroChannel:1},pyroControlSelectedChannel:3,
    Option:function(text,value){this.text=text;this.value=value;},syncPyroControlChannelUi:ch=>shown.push(ch),PYRO_TEST_MS_RANGE:{min:10,max:30000},clampToRange:(r,v)=>Math.max(r.min,Math.min(r.max,v))});
-  vm.runInContext(channels+['normalizePyroChannel','listedPyroChannelCount','syncPyroChannelChoices','relayMaskName'].map(n=>sourceFunction('flash7-shell.js',n)).join('')+sourceFunction('flash7-command.js','buildTerminalCommand'),p);
+  vm.runInContext(channels+['normalizePyroChannel','pyroChannelLabel','listedPyroChannelCount','getSequenceIgnitionChannel','isIgnitionChannelWrong','syncPyroChannelChoices','relayMaskName'].map(n=>sourceFunction('flash7-shell.js',n)).join('')+sourceFunction('flash7-command.js','buildTerminalCommand'),p);
   assert.deepEqual([0,1,2,3,4,9].map(v=>vm.runInContext(`normalizePyroChannel(${v},1)`,p)),[1,1,2,3,3,3],'a stored CH3 stays CH3');
   const list=(single,channel)=>{p.single=single;p.uiSettings.daqSequencePyroChannel=channel;vm.runInContext('syncPyroChannelChoices()',p);return Array.from(select.options,o=>o.text).join()+'='+select.value;};
-  assert.equal(list(true,1),'PYRO1,PYRO2,PYRO3=1');assert.equal(shown.pop(),3);
+  for(const stored of [1,2,3])assert.equal(list(true,stored),'PYRO1=1','ARAEA-I ignites on CH1 only, whatever is stored');
+  assert.equal(shown.pop(),3,'ARAEA-I lists all three outputs in the pyro window');
+  assert.deepEqual([1,2,3].map(ch=>vm.runInContext(`pyroChannelLabel(${ch})`,p)),['CH1 점화','CH2 Drogue','CH3 Main']);
+  const wrong=set=>{Object.assign(p,{simEnabled:false,latestTelemetry:{sequence_pyro:2},single:true},set);return vm.runInContext('isIgnitionChannelWrong()',p);};
+  assert.deepEqual([wrong({}),wrong({latestTelemetry:{sequence_pyro:3}}),wrong({latestTelemetry:{sequence_pyro:1}}),wrong({latestTelemetry:{}}),wrong({single:false}),wrong({simEnabled:true})],[true,true,false,false,false,false]);
+  p.single=false;assert.equal(vm.runInContext('pyroChannelLabel(2)',p),'CH2','the other missions have no fixed loads');
   assert.equal(list(false,2),'PYRO1,PYRO2=2','two-stage missions keep two outputs');assert.equal(shown.pop(),1,'an output that is no longer listed is not left selected');
   assert.equal(list(false,3),'PYRO1,PYRO2,PYRO3=3','a set CH3 is never shown as CH2');
   assert.deepEqual([0,1,2,3,4,5,7,8].map(m=>vm.runInContext(`relayMaskName(${m})`,p)),['RLY?','RLY1','RLY2','RLY1+RLY2','RLY3','RLY1+RLY3','RLY1+RLY2+RLY3','RLY?']);
@@ -128,6 +133,13 @@ const names=parent=>parent.children.map(node=>node.name).join();
   const markup=fs.readFileSync(path.join(__dirname,'../ui/shared/document.html'),'utf8').match(/<button[^>]*data-pyro-modal-channel="\d"[^>]*>/g);
   assert.deepEqual(markup.map(tag=>tag.includes('data-single-stage-only')),[false,false,true]);
  }
+ {
+  // The forced mission really ejects: ARAEA-I keeps it for ground tests, away from a vehicle that waits for its launch.
+  const v=vm.createContext({virtualMissionActive:false,sequenceActive:false,currentSt:0,localTplusActive:false,isReplayDataSourceActive:false,safetyModeEnabled:false,lockoutLatched:false,missionStandbyUiActive:false,single:true,isFirmwareSequenceRunningState:()=>false,isSingleStageMission:()=>v.single});
+  vm.runInContext(['canStartForcedTimedMission','isForcedMissionKeptFromLaunch'].map(n=>sourceFunction('flash7-views.js',n)).join(''),v);
+  const can=set=>{Object.assign(v,set);return vm.runInContext('canStartForcedTimedMission()',v);};
+  assert.equal(can({}),true);assert.equal(can({missionStandbyUiActive:true}),false);assert.equal(can({single:false}),true,'two-stage missions keep their own rules');
+ }
 
  const strokes=[],state={},context=new Proxy(state,{get:(target,key)=>key in target?target[key]:key==='createLinearGradient'?()=>({addColorStop(){}}):key==='measureText'?()=>({width:9}):
   (...args)=>{if(key==='beginPath')state.points=[];else if(key==='moveTo'||key==='lineTo')state.points.push([key,...args]);else if(key==='stroke')strokes.push([state.strokeStyle,state.points]);}});
@@ -136,5 +148,38 @@ const names=parent=>parent.children.map(node=>node.name).join();
  assert.equal(c.buildFlightTelemetryChartImages([0,1,2,3,4],[{series:[{color:'#123456',values:[1,2,'',3,4]}]}]).length,1);
  const halo=strokes.filter(s=>s[0]==='rgba(255,255,255,0.92)'),line=strokes.filter(s=>s[0]==='#123456');
  assert.equal(line.length,2,'a missing sample stays a gap');assert.deepEqual(halo.map(s=>s[1]),line.map(s=>s[1]),'halo and color follow one path');
- console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, pyro channels and refusals, report lines)');
+ {
+  // The one check behind every launch button: storage for all missions, GPS and battery for ARAEA-I on a real board.
+  const g=vm.createContext({wrongPyro:false,isIgnitionChannelWrong:()=>g.wrongPyro,ARAEA_PYRO:{ignition:1},simEnabled:false,connOk:true,serialConnected:false,single:true,storage:{blocked:false,level:'ok'},latestTelemetry:{gps_fix:1,gps_age_ms:200,battery_v:null},toasts:[]});
+  vm.runInContext('function isSingleStageMission(){return single;}function getSequenceStorageGuard(){return storage;}function showSequenceStorageGuardToast(){toasts.push("storage");}function showToast(text,tone,options){toasts.push(options.key);}'+
+   read('flash7-storage.js').match(/^    const LAUNCH_LIMITS = .*$/m)[0]+'\n'+['getLaunchReadiness','getLaunchGuard','showLaunchGuardToast'].map(n=>sourceFunction('flash7-storage.js',n)).join(''),g);
+  const kind=set=>{Object.assign(g,set);return vm.runInContext('getLaunchGuard().kind',g);};
+  assert.equal(kind({}),'','a board that sends no voltage is not blocked');
+  assert.equal(kind({latestTelemetry:{gps_fix:1,gps_age_ms:200,battery_v:7.4}}),'');assert.equal(kind({latestTelemetry:{gps_fix:1,gps_age_ms:200,battery_v:7.39}}),'battery');
+  assert.equal(kind({latestTelemetry:{gps_fix:0,gps_age_ms:200}}),'gps');assert.equal(kind({latestTelemetry:{gps_fix:1,gps_age_ms:5001}}),'gps','an old position does not count');
+  assert.equal(kind({latestTelemetry:{gps_fix:null,gps_age_ms:null}}),'gps','a board that says nothing about GPS is blocked');
+  assert.equal(kind({storage:{blocked:true,level:'red'}}),'storage');
+  vm.runInContext('showLaunchGuardToast(getLaunchGuard());storage={blocked:false,level:"ok"};showLaunchGuardToast(getLaunchGuard());latestTelemetry={gps_fix:1,gps_age_ms:0,battery_v:7};showLaunchGuardToast(getLaunchGuard())',g);
+  assert.equal(g.toasts.join(),'storage,launch-guard-gps,launch-guard-battery');
+  assert.equal(kind({wrongPyro:true}),'pyro','an ejection output is never lit by the countdown');g.toasts=[];vm.runInContext('showLaunchGuardToast(getLaunchGuard())',g);assert.equal(g.toasts.join(),'launch-guard-pyro');g.wrongPyro=false;
+  assert.equal(kind({latestTelemetry:{gps_fix:0,battery_v:6},single:false}),'','two-stage missions keep their own rules');
+  assert.equal(kind({single:true,simEnabled:true}),'');assert.equal(kind({simEnabled:false,connOk:false}),'','without a board the connection is the reason, not GPS');
+ }
+ {
+  // A refresh is stopped only while there is something to lose, and never without a visible reason.
+  const idle={connOk:false,serialConnected:false,wsConnected:false,simEnabled:false,logData:[],currentSt:0,sequenceActive:false,missionStandbyUiActive:false,virtualMissionActive:false,localTplusActive:false,welcome:false,uiSettings:{refreshGuard:true}};
+  const g=vm.createContext({...idle,isFirmwareSequenceRunningState:st=>st===1||st===2,isWelcomeStartVisible:()=>g.welcome,t:key=>key,shown:0,showToast(){g.shown++;}});
+  vm.runInContext(['shouldWarnBeforeClose','blockUiRefreshShortcut','handleBeforeUnload'].map(n=>sourceFunction('flash7-report.js',n)).join(''),g);
+  const press=(set,key,mods={metaKey:true})=>{Object.assign(g,idle,set,{shown:0});let stopped=false;g.blockUiRefreshShortcut({key,...mods,preventDefault(){stopped=true;},stopPropagation(){}});return [stopped,g.shown];};
+  const asks=set=>{Object.assign(g,idle,set);let asked=false;g.handleBeforeUnload({preventDefault(){asked=true;}});return asked;};
+  assert.deepEqual(press({},'r'),[false,0],'nothing to lose');assert.equal(asks({}),false);
+  for(const busy of [{connOk:true},{serialConnected:true},{wsConnected:true},{simEnabled:true},{logData:[{}]},{currentSt:1},{sequenceActive:true},{missionStandbyUiActive:true},{virtualMissionActive:true},{localTplusActive:true}]){
+   for(const key of ['r','R','ㄱ','ㄲ'])assert.deepEqual(press(busy,key),[true,1],JSON.stringify(busy)+key);
+   assert.deepEqual(press(busy,'F5',{}),[true,1]);assert.equal(asks(busy),true,JSON.stringify(busy));
+   assert.equal(asks({...busy,uiSettings:{refreshGuard:false}}),false);assert.deepEqual(press({...busy,uiSettings:{refreshGuard:false}},'r'),[false,0]);
+  }
+  assert.deepEqual(press({connOk:true},'ㄱ',{}),[false,0],'typing the letter is no refresh');assert.deepEqual(press({connOk:true},'p'),[false,0]);
+  assert.deepEqual(press({connOk:true,welcome:true},'r'),[false,0],'the start screen hides notices, so the browser asks');
+ }
+ console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, pyro channels and refusals, launch conditions, forced mission, refresh guard, report lines)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

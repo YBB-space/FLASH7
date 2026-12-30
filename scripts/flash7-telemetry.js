@@ -146,12 +146,13 @@
       "No coasting by T+2.0s. Backup deploy started.":"T+2.0초까지 코스팅 미감지 · 예비 Drogue 사출을 실행했습니다.",
       "Filtered coasting confirmed. Separation executed.":"필터링된 코스팅 확인 · Drogue 사출을 실행했습니다."
     });
-    // The present firmware ejects with servos, while ARAEA-I is to fire pyros. Until a board reports a fired pyro,
-    // the text claims neither and says only that the channel got its signal.
+    // The present firmware ejects with servos 1 and 2, while ARAEA-I is to fire pyros CH2 and CH3. Until a board
+    // reports a fired pyro, the text names the output by its place in the order and claims neither.
     function ejectionChannelText(text){
       return text
-        .replace(/서보 (?:CH)?([12])[을를] (?:80°로 움직였|설정한 각도로 움직였|85도로 작동했)습니다/, "CH$1로 사출 신호를 보냈습니다")
-        .replace(/서보 (?:CH)?([12])/g, "CH$1");
+        .replace(/서보 (?:CH)?([12])[을를] (?:(?:80°로 |설정한 각도로 )?움직였|85도로 작동했)습니다/, "$1번 사출 출력으로 신호를 보냈습니다")
+        .replace(/서보 (?:CH)?([12])([이가은는을를]?)/g, (_all, output, particle)=>
+          output + "번 사출 출력" + ({"가":"이", "는":"은", "를":"을"}[particle] || particle));
     }
     function singleStageMissionAlarm(title, message, localized){
       return {
@@ -634,11 +635,12 @@
       }
     }
 
+    function readBatteryVoltage(data){
+      return optionalNumber(data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv);
+    }
     function updateBatteryAndChipTemp(data){
-      const battRaw = data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv ?? null;
-      if(battRaw != null && isFinite(Number(battRaw))){
-        lastBatteryV = Number(battRaw);
-      }
+      const batteryV = readBatteryVoltage(data);
+      if(batteryV != null) lastBatteryV = batteryV;
       const battPctRaw = data.bp ?? data.batt_pct ?? data.battery_pct ?? null;
       if(battPctRaw != null && isFinite(Number(battPctRaw))){
         const pct = Math.max(0, Math.min(100, Number(battPctRaw)));
@@ -696,7 +698,7 @@
         applyNumber("countdownSec", data.cd_ms ?? data.countdown_ms ?? data.countdownDurationMs, COUNTDOWN_SEC_RANGE, 1000);
       }
       const pyroChannel = data.daq_seq_pyro ?? data.daq_pyro ?? data.pyro_ch ?? null;
-      if(pyroChannel != null && activeEl !== el.daqSequencePyroSelect){
+      if(pyroChannel != null && activeEl !== el.daqSequencePyroSelect && !isSingleStageMission()){
         apply("daqSequencePyroChannel", normalizePyroChannel(pyroChannel, uiSettings.daqSequencePyroChannel || 1));
       }
       MISSION_BOARD_SETTINGS.forEach((setting)=>applyNumber(setting.key, data[setting.wire], setting));
@@ -1010,10 +1012,7 @@
         connected:liveHudValues.connected == null
           ? !!(connOk || wsConnected || serialConnected || simEnabled || isReplaySample)
           : !!liveHudValues.connected,
-        pyroChannel:normalizePyroChannel(
-          uiSettings && uiSettings.daqSequencePyroChannel,
-          1
-        ),
+        pyroChannel:getSequenceIgnitionChannel(),
         storagePercent:isFinite(storagePercent) ? storagePercent : null
       });
     }
@@ -1158,7 +1157,9 @@
         flight_phase_code:optionalNumber(data.flight_phase_code) ?? 0,
         gps_fix:optionalFlag(data.gps_fix),
         gps_seen:optionalFlag(data.gps_seen),
-        gps_age_ms:optionalNumber(data.gps_age_ms)
+        gps_age_ms:optionalNumber(data.gps_age_ms),
+        battery_v:readBatteryVoltage(data),
+        sequence_pyro:optionalNumber(data.daq_seq_pyro)
       };
     }
 
@@ -1955,7 +1956,7 @@
       }else if(statusCode===3){
         showToast(t("notArmedToast", {safety:safetyLineSuffix()}),"notice");
       }else if(statusCode===7){
-        const chuteCh = parachuteDeployChannel || normalizePyroChannel(uiSettings && uiSettings.daqSequencePyroChannel, 1);
+        const chuteCh = parachuteDeployChannel || getParachuteChannel();
         addLogLine(t("statusParachuteLog", {ch:chuteCh}), "PYRO");
         showToast(t("statusParachuteToast", {ch:chuteCh}), "info", {key:"parachute-deploy"});
       }else if(statusCode===9){

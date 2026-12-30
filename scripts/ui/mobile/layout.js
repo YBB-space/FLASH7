@@ -517,9 +517,9 @@
       if(sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive){
         return;
       }
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         return;
       }

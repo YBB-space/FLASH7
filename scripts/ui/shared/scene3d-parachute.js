@@ -1,15 +1,19 @@
-/* Recovery sequence of the single-stage ARAEA-I. First ejection: the nose section parts from the avionics
- * bay and the drogue opens. Second ejection: the booster parts from the lower end of that bay and the main
- * canopy leaves the new gap. The main is rigged to the top of the booster, not to the drogue: once it carries
- * the load, the bay, nose and spent drogue tip over and hang below. Both joints are tube ends. Everything is metric;
- * length and canopies are those of the PDR: 3,416 mm (p.40), drogue 30 in (p.132), main 96 in (p.133).
+/* Recovery sequence of the single-stage ARAEA-I, as in its PDR (p.128-130). First ejection: the booster parts from
+ * the aft end of the avionics bay and the drogue opens between them; the upper airframe turns nose-down beside its
+ * harness. Second ejection: the nose with the payload parts from the main bay and the main canopy leaves that gap.
+ * From the main hang the nose on its own cord and the bay, below it the spent drogue and the booster.
+ * Both joints are tube ends of the 3D file. Everything is metric: length 3,416 mm (p.40), drogue 30 in (p.132),
+ * main 96 in (p.133). The cords keep the 10/30/20/10 ft of p.129 in proportion but are drawn at about a third,
+ * otherwise the airframe would be too small to read.
  * It visualizes ejection signals (or simulator state). It is not evidence that a real canopy opened. */
 const GYRO_RECOVERY=Object.freeze({
-  lengthM:3.416, jointFromNoseM:1.687, mainJointFromNoseM:1.993, couplerM:.1, cordM:2.6, mainCordM:1.7, mainRingM:.35, noseDropM:.6, noseOffsetM:.42,
+  lengthM:3.416, drogueJointFromNoseM:1.993, mainJointFromNoseM:.924, couplerM:.1,
+  // Cords from the drogue swivel to the bay and the booster, from the main swivel to the nose and the bay.
+  drogueBayCordM:1.05, drogueBoosterCordM:3.15, mainNoseCordM:1.05, mainBayCordM:2.1,
   drogue:Object.freeze({radiusM:.381,lineM:1.2,gores:8,delaySec:.25,inflateSec:.6,packed:.1}),
   main:Object.freeze({radiusM:1.219,lineM:3.5,gores:16,delaySec:.45,inflateSec:1.4,packed:.045}),
   riserM:.42,
-  // Side of the airframe where the nose hangs: across the default camera, so both halves stay visible.
+  // Side where the parts hang and turn over: across the default camera, so that they stay visible.
   side:Object.freeze([.743,0,-.669]), across:Object.freeze([.669,0,.743]),
   canopyColors:Object.freeze({drogue:[[.72,.36,.26],[.66,.32,.23]],main:[[.93,.92,.89],[.76,.33,.22]]})
 });
@@ -24,7 +28,8 @@ function updateGyroRecoverySignals(data,now=Date.now()){
   if(state.source!=="signal"){resetGyroRecovery();state.source="signal";}
   const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0,phase=Number(data?.flight_phase_code)||0;
   const primary=(deployment>=2 && !(flags&(1<<3))) || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
-  const secondary=(deployment>=3 && !(flags&(1<<5))) || missionAlarmSignalsSecondaryDeployment(data) ||
+  // Bit 5 reports the second ejection, bit 6 its failure (as in the flight report and the mission sequence).
+  const secondary=((deployment>=3 || flags&(1<<5)) && !(flags&(1<<6))) || missionAlarmSignalsSecondaryDeployment(data) ||
     (parachuteDeployLatched && state.channel>0 && parachuteDeployChannel!==state.channel);
   if(deployment===0 && phase===0 && !primary && !secondary){
     // Boards that report only a relay pulse keep phase 0, so the pulse stays latched until the next countdown.
@@ -88,21 +93,23 @@ function applyGyroRecoveryMesh(mesh,key){
   gyroGl.recovery=null;
   if(previous) for(const buffers of Object.values(previous)) for(const name of ["posBuf","normBuf","colBuf"]) gl.deleteBuffer(buffers[name]);
   if(key!=="araea_i") return;
-  const scale=GYRO_ROCKET_TARGET_LENGTH/GYRO_RECOVERY.lengthM,joint=getGyroRecoveryJointM()*scale,mainJoint=getGyroMainJointM()*scale;
-  const {forward,aft:lower,radius}=splitGyroMeshAtHeight(mesh,joint),{forward:middle,aft,radius:mainRadius}=splitGyroMeshAtHeight(lower,mainJoint);
+  const scale=GYRO_ROCKET_TARGET_LENGTH/GYRO_RECOVERY.lengthM,joint=getGyroDrogueJointM()*scale,mainJoint=getGyroMainJointM()*scale;
+  const {forward,aft:lower,radius:mainRadius}=splitGyroMeshAtHeight(mesh,mainJoint),{forward:middle,aft,radius}=splitGyroMeshAtHeight(lower,joint);
   if(!forward.count || !middle.count || !aft.count || !radius || !mainRadius) return;
   const coupler=GYRO_RECOVERY.couplerM*scale,recess=.004*scale,tube=[.12,.125,.135],bulkhead=[.05,.052,.056];
-  // The avionics bay keeps both coupler ends; the sections that leave it show an open, recessed tube.
-  appendGyroRecoveryTube(middle,radius*.965,joint,joint+coupler,tube);
-  appendGyroRecoveryTube(middle,mainRadius*.965,mainJoint,mainJoint-coupler,tube);
-  appendGyroRecoveryTube(forward,radius*.985,joint+recess,joint+recess,bulkhead);
-  appendGyroRecoveryTube(aft,mainRadius*.985,mainJoint-recess,mainJoint-recess,bulkhead);
+  // The coupler of the avionics bay reaches into the booster, that of the nose (payload) into the main bay.
+  // The tubes they leave show an open, recessed end.
+  appendGyroRecoveryTube(middle,radius*.965,joint,joint-coupler,tube);
+  appendGyroRecoveryTube(forward,mainRadius*.965,mainJoint,mainJoint-coupler,tube);
+  appendGyroRecoveryTube(aft,radius*.985,joint-recess,joint-recess,bulkhead);
+  appendGyroRecoveryTube(middle,mainRadius*.985,mainJoint-recess,mainJoint-recess,bulkhead);
   const upload=part=>({count:part.count,posBuf:createGyroArrayBuffer(gl,new Float32Array(part.pos),gl.STATIC_DRAW),
     normBuf:createGyroArrayBuffer(gl,new Float32Array(part.norm),gl.STATIC_DRAW),colBuf:createGyroArrayBuffer(gl,new Float32Array(part.col),gl.STATIC_DRAW)});
   gyroGl.recovery={forward:upload(forward),middle:upload(middle),aft:upload(aft),fabric:{posBuf:gl.createBuffer(),normBuf:gl.createBuffer(),colBuf:gl.createBuffer()}};
 }
 
-function getGyroRecoveryJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.jointFromNoseM;}
+// Heights above the middle of the vehicle.
+function getGyroDrogueJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.drogueJointFromNoseM;}
 function getGyroMainJointM(){return GYRO_RECOVERY.lengthM/2-GYRO_RECOVERY.mainJointFromNoseM;}
 function quatBetweenGyroVectors(from,to){
   const dot=from[0]*to[0]+from[1]*to[1]+from[2]*to[2];
@@ -113,89 +120,82 @@ function getGyroCanopyInflation(seconds,spec){
   const time=(seconds-spec.delaySec)/spec.inflateSec;
   return time<=0 ? 0 : (1-Math.exp(-3.6*time*Math.min(1,time+.25))*Math.cos(4.6*time));
 }
-/* Pure pose in meters. center/quaternion are the displayed vehicle pose; in flight the booster keeps
- * exactly that attitude. Only the simulator may lay it down after touchdown, telemetry is never overridden. */
+/* Pure pose in meters. center/quaternion are the displayed vehicle pose. The booster hangs at center. The simulator's
+ * attitude is that of the booster. A real attitude is measured in the avionics bay, which hangs nose-down under the
+ * drogue: that section keeps it exactly and the booster hangs level. */
 function getGyroRecoveryPose(times,center,quaternion){
   const add=(point,vector,amount=1)=>point.map((value,i)=>value+vector[i]*amount),mix=(a,b,t)=>a.map((value,i)=>value+(b[i]-value)*t);
-  const R=GYRO_RECOVERY,{side,across}=R,joint=getGyroRecoveryJointM(),mainJoint=getGyroMainJointM(),half=R.lengthM/2,t=times.deployed,m=times.main,l=times.landed,down=l>=0;
-  const rest=down?Math.exp(-l*1.6):1,hang=smoothGyroStep(.2,1.9,t);
+  const R=GYRO_RECOVERY,{side,across}=R,joint=getGyroDrogueJointM(),mainJoint=getGyroMainJointM(),half=R.lengthM/2,noseHalf=(half-mainJoint)/2,bayHalf=(mainJoint-joint)/2;
+  const t=times.deployed,m=times.main,l=times.landed,down=l>=0,measured=!times.simulated,away=side.map(value=>-value);
+  const rest=down?Math.exp(-l*1.6):1,hang=smoothGyroStep(.2,1.9,t),pushed=1.5*(1-Math.exp(-3.2*t));
   const up=vec3Normalize([.045*Math.sin(t*1.15)*rest,1,.04*Math.cos(t*.87)*rest]),axisOf=q=>quatRotateVector(q,[0,1,0]);
-  let aft={center:center.slice(),quaternion};
-  const flightAxis=axisOf(quaternion),flightTop=add(center,flightAxis,joint);
-  const level=quatMul(quatBetweenGyroVectors(flightAxis,up),quaternion);
-  // Second ejection: the bay is pushed off the booster.
-  const steady=m>=0?smoothGyroStep(.1,1.5,m):0,rise=m>=0?(R.mainCordM-R.mainRingM)*(1-Math.exp(-3.4*m)):0;
-  // The main takes the load at the booster, so everything above it tips over like a chain, link after link.
-  const away=side.map(value=>-value),tipAxis=vec3Normalize(vec3Cross(up,away));
-  const tip=(from,to,angle)=>quatFromAxisAngle(tipAxis,m>=0?smoothGyroStep(from,to,m)*angle:0);
-  const cordTip=tip(.05,2.3,Math.PI-.24),bayTip=tip(.15,2.5,Math.PI-.1),harnessTip=tip(.2,2.9,Math.PI-.04);
-  const boosterTop=add(center,flightAxis,mainJoint);
-  let mainRing=add(boosterTop,vec3Normalize(mix(flightAxis,up,steady)),m>=0?R.mainRingM*smoothGyroStep(0,.5,m):0);
-  const sectionAt=(bottom,q)=>({quaternion:q,center:add(bottom,axisOf(q),-mainJoint)}),pointOn=(section,height)=>add(section.center,axisOf(section.quaternion),height);
-  let middle=sectionAt(add(mainRing,quatRotateVector(cordTip,vec3Normalize(mix(flightAxis,up,steady))),rise),quatMul(bayTip,quatSlerpShortest(quaternion,level,steady)));
-  const middleTop=pointOn(middle,joint);
-  let ring=add(middleTop,quatRotateVector(harnessTip,add(flightAxis.map(value=>value*1.5*(1-Math.exp(-3.2*t))*(1-hang)),up,R.cordM*hang)));
-  // Forward section: pushed off along the airframe, then turned nose-down beside the harness.
-  const across3=vec3Normalize(vec3Cross(up,side)),turn=Math.PI-.13;
-  const hangQuat=quatMul(quatFromAxisAngle(across3,turn),level);
-  const forwardMiddle=(joint+half)/2,forwardHalf=(half-joint)/2,pushed=1.5*(1-Math.exp(-3.2*t));
-  const inline=add(add(center,flightAxis,forwardMiddle+pushed),vec3Sub(middleTop,flightTop));
-  const hanging=add(add(add(ring,up,-R.noseDropM),side,R.noseOffsetM),axisOf(hangQuat),forwardHalf);
-  let forward={center:add(mix(inline,hanging,hang),side,.7*Math.sin(Math.PI*hang)),
-    quaternion:quatNormalize(quatMul(quatFromAxisAngle(across3,turn*hang),quatSlerpShortest(quaternion,level,hang)))};
+  const level=measured?quatBetweenGyroVectors([0,1,0],up):quatMul(quatBetweenGyroVectors(axisOf(quaternion),up),quaternion);
+  const pointOn=(section,height)=>add(section.center,axisOf(section.quaternion),height);
+  const aft={center:center.slice(),quaternion:measured?quatSlerpShortest(quaternion,level,hang):quaternion},boosterAxis=axisOf(aft.quaternion),boosterTop=pointOn(aft,joint);
+  // Angles from straight up through `side`: PI hangs straight down.
+  const flip=vec3Normalize(vec3Cross(up,side)),turned=angle=>quatFromAxisAngle(flip,angle),toward=angle=>quatRotateVector(turned(angle),up);
+  const after=(from,to)=>m>=0?1-smoothGyroStep(from,to,m):1,cordHung=Math.PI-.41,noseDown=Math.PI-.13;
+  // First ejection: pushed apart along the airframe, then the upper airframe turns nose-down beside the swivel.
+  // Second ejection: the main pulls the bay up by its open forward end, link after link, until all hang in line.
+  let ring=add(add(boosterTop,boosterAxis,pushed*(1-hang)),up,R.drogueBoosterCordM*hang);
+  const bayAft=add(mix(add(boosterTop,boosterAxis,pushed),add(ring,toward(cordHung*after(.2,2.3)),R.drogueBayCordM),hang),side,.35*Math.sin(Math.PI*hang));
+  const settled=quatSlerpShortest(quaternion,level,hang),hungQuat=quatNormalize(quatMul(turned(noseDown*hang),settled));
+  const bayQuat=quatNormalize(quatMul(turned(noseDown*hang*after(.1,2.1)),settled));
+  const bayAt=(middle,q)=>({quaternion:q,center:add(middle,axisOf(q),-(joint+mainJoint)/2)});
+  let middle=bayAt(add(bayAft,axisOf(bayQuat),bayHalf),measured?quaternion:bayQuat);
+  const attachedNose=()=>({quaternion:middle.quaternion,center:pointOn(middle,(mainJoint+half)/2)});
+  let forward=attachedNose(),mainRing=null;
+  const gap=pointOn(middle,mainJoint);
+  if(m>=0){
+    mainRing=add(gap,toward(noseDown*hang*after(.05,1.8)),R.mainBayCordM*(1-Math.exp(-2.4*m)));
+    const noseQuat=measured?quatSlerpShortest(quaternion,hungQuat,smoothGyroStep(0,.8,m)):hungQuat;
+    forward={quaternion:noseQuat,center:add(add(mainRing,toward(cordHung),R.mainNoseCordM*smoothGyroStep(0,1.2,m)),axisOf(noseQuat),noseHalf)};
+  }
   const clearance=center[1]-half,ground=[center[0],Math.max(0,clearance),center[2]];
-  if(down && times.simulated){
-    const fall=Math.min(1,l/1.5)**2,base=add(center,flightAxis,-half);
-    const tipped=quatNormalize(quatMul(quatFromAxisAngle(vec3Cross([0,1,0],away),fall*(Math.PI/2-.02)),quaternion));
-    aft={quaternion:tipped,center:add(base,axisOf(tipped),half)};aft.center[1]+=.13*fall;
-  }
-  // Under the main the hanging parts reach the ground first and are laid down while the booster still descends.
-  const early=m>=0?smoothGyroStep(5.6,.4,clearance)*smoothGyroStep(1.5,3,m):0;
-  if(down || early>0){
-    const floor=down?ground[1]:0,settle=Math.max(early,down?smoothGyroStep(0,1.3,l):0),drop=Math.max(early,down?smoothGyroStep(.2,1.5,l):0);
+  if(down){
+    // The booster touches first and tips over. The rest comes down after it and is laid out beside it.
+    const floor=ground[1],base=add(center,boosterAxis,-half),at=(a,c,height)=>add(add([base[0],floor+height,base[2]],away,a),across,c);
+    const fall=Math.min(1,l/1.5)**2,lay=(q,a,c,amount)=>quatSlerpShortest(q,quatNormalize(quatMul(quatBetweenGyroVectors(axisOf(q),vec3Normalize(add(away.map(value=>value*a),across,c))),q)),amount);
+    aft.quaternion=quatNormalize(quatMul(quatFromAxisAngle(vec3Cross([0,1,0],away),fall*(Math.PI/2-.02)),aft.quaternion));
+    aft.center=add(base,axisOf(aft.quaternion),half);aft.center[1]+=.13*fall;
+    const settle=smoothGyroStep(0,1.6,l),late=smoothGyroStep(.1,2,l),bay=vec3Normalize(add(away.map(value=>value*-.25),across,-1));
+    const onFloor=(section,low,high)=>{
+      const lift=floor+.075-Math.min(pointOn(section,low)[1],pointOn(section,high)[1]);if(lift>0) section.center[1]+=lift*settle;
+    };
+    ring=mix(ring,at(2.3,-.5,.04),settle);
+    middle=bayAt(mix(pointOn(middle,(joint+mainJoint)/2),add(at(2,-1.2,.075),bay,bayHalf),settle),measured?quaternion:lay(middle.quaternion,-.25,-1,settle));
+    onFloor(middle,joint,m>=0?mainJoint:half);
     if(m>=0){
-      const end=down && !times.simulated?ground:pointOn(aft,mainJoint),bed=[end[0],floor+.075,end[2]],lyingBay=quatNormalize(quatMul(quatBetweenGyroVectors(axisOf(middle.quaternion),vec3Normalize(add(away,across,-.35))),middle.quaternion));
-      middle=sectionAt(mix(pointOn(middle,mainJoint),add(add(bed,away,.9),across,-.2),settle),quatSlerpShortest(middle.quaternion,lyingBay,settle));
-      if(down) mainRing=mix(mainRing,add([end[0],floor+.04,end[2]],across,-R.mainRingM),smoothGyroStep(.2,1.5,l));
-    }else middle=aft;
-    const top=pointOn(middle,joint);
-    const ringRest=add(add([times.simulated || m>=0?top[0]:ground[0],floor+.04,times.simulated || m>=0?top[2]:ground[2]],away,1.5),across,-.5);
-    ring=mix(ring,ringRest,settle);
-    // The nose touches first and then lies down.
-    const lying=vec3Normalize(add(across,away,.35)),hungAxis=axisOf(forward.quaternion);
-    const laid=quatNormalize(quatMul(quatBetweenGyroVectors(hungAxis,lying),forward.quaternion));
-    forward={quaternion:quatSlerpShortest(forward.quaternion,laid,drop),center:mix(forward.center,add(add([ringRest[0],floor+.085,ringRest[2]],across,1.5),away,.1),drop)};
-    for(const [section,low,high]of [[middle,mainJoint,joint],[forward,-forwardHalf,forwardHalf]]){
-      const rise=floor+.075-Math.min(pointOn(section,low)[1],pointOn(section,high)[1]);if(rise>0) section.center[1]+=rise;
-    }
-    ring[1]=Math.max(ring[1],floor+.04);
+      mainRing=mix(mainRing,at(.9,-3,.04),late);
+      forward={quaternion:lay(forward.quaternion,-.6,.8,late),center:mix(forward.center,at(-.17,-1.93,.085),late)};
+      onFloor(forward,-noseHalf,noseHalf);
+    }else forward=attachedNose();
   }
-  const forwardAxis=axisOf(forward.quaternion);
   const cords=[
-    [pointOn(middle,joint+R.couplerM),ring,R.cordM],
-    [add(forward.center,forwardAxis,-forwardHalf),ring,R.noseDropM+.35]
+    [pointOn(aft,joint),ring,R.drogueBoosterCordM],
+    [pointOn(middle,joint-R.couplerM),ring,R.drogueBayCordM-R.couplerM]
   ];
-  if(m>=0) cords.push([pointOn(aft,mainJoint),mainRing,R.mainRingM],[pointOn(middle,mainJoint-R.couplerM),mainRing,R.mainCordM-R.mainRingM-R.couplerM]);
-  const canopies=[],collapse=down?smoothGyroStep(.3,3.4,l):0;
+  if(m>=0) cords.push([pointOn(middle,mainJoint),mainRing,R.mainBayCordM],[pointOn(forward,-noseHalf-R.couplerM),mainRing,R.mainNoseCordM-R.couplerM]);
+  const canopies=[],collapse=down?smoothGyroStep(.3,3.4,l):0,groundM=down?ground[1]:-Infinity;
   const place=(spec,seconds,{colors,rest:restOffset,anchor=ring,opening=null,direction=up,limp=0})=>{
     const extend=smoothGyroStep(0,.55,seconds-.1),inflation=getGyroCanopyInflation(seconds,spec)*(1-.86*limp);
     const breathing=1+.012*Math.sin(seconds*5.3)*Math.min(1,inflation)*(1-collapse);
     const open=add(anchor,direction,.12+spec.lineM*extend);
-    // The main leaves the lower gap and passes beside the bay on its way up.
+    // The main leaves the forward gap and passes beside the bay on its way up.
     const flying=opening?add(mix(opening,open,extend),across,.45*Math.sin(Math.PI*extend)):open;
     const resting=add(add([anchor[0],ground[1]+.03,anchor[2]],away,restOffset[0]),across,restOffset[1]);
     const skirt=mix(flying,resting,collapse),axis=vec3Normalize(mix(direction,[0,1,0],collapse));
     canopies.push({skirt,axis,radiusM:spec.radiusM*(spec.packed+(1-spec.packed)*(inflation+(limp*.6*collapse)))*breathing*(1+.1*collapse),
-      heightM:spec.radiusM*(1.05-.35*Math.min(1,inflation)+.35*limp)*Math.max(.08,extend)*(1-.87*collapse),gores:spec.gores,collapse,colors,seconds,inflation:Math.min(1,inflation),groundM:down?ground[1]:early>0?0:-Infinity,anchor});
+      heightM:spec.radiusM*(1.05-.35*Math.min(1,inflation)+.35*limp)*Math.max(.08,extend)*(1-.87*collapse),gores:spec.gores,collapse,colors,seconds,inflation:Math.min(1,inflation),groundM,anchor});
   };
   const colors=R.canopyColors;
   if(m>=0){
-    place(R.main,m,{colors:colors.main,rest:[-1.5,-2.9],anchor:mainRing,opening:boosterTop});
-    // The slow descent leaves the drogue almost no air: it trails limp beside its own harness, far below the main.
-    const lean=smoothGyroStep(.1,1.6,m)*.62+.05*Math.sin(m*1.7)*Math.min(1,m/2)*rest;
-    place(R.drogue,t,{colors:colors.drogue,rest:[.3,-1.35],direction:add(up.map(value=>value*Math.cos(lean)),away,Math.sin(lean)),limp:.85*smoothGyroStep(.2,1.6,m)});
-  }else place(R.drogue,t,{colors:colors.drogue,rest:[1.6,-.35]});
-  return {aft,middle,forward,ring,mainRing:m>=0?mainRing:null,cords,canopies,groundM:down?ground[1]:early>0?0:-Infinity};
+    place(R.main,m,{colors:colors.main,rest:[-2.1,-1.2],anchor:mainRing,opening:gap});
+    // The slow descent leaves the drogue almost no air: it trails limp beside the bay, on the side away from the turn.
+    const lean=smoothGyroStep(0,1.2,m)*.8+.05*Math.sin(m*1.7)*Math.min(1,m/2)*rest;
+    place(R.drogue,t,{colors:colors.drogue,rest:[.9,.6],direction:add(up.map(value=>value*Math.cos(lean)),away,Math.sin(lean)),limp:.85*smoothGyroStep(.2,1.6,m)});
+  }else place(R.drogue,t,{colors:colors.drogue,rest:[.9,.6]});
+  return {aft,middle,forward,ring,mainRing,cords,canopies,groundM};
 }
 
 // Gored dome with a crown vent. Every gore billows between its seams and the free skirt edge flutters.
@@ -270,12 +270,11 @@ function buildGyroCordPoints(from,to,lengthM,groundM=-Infinity){
 }
 
 function getGyroRecoveryFraming(times){
-  const opened=smoothGyroStep(0,2,times.deployed),main=times.main>=0?smoothGyroStep(0,.9,times.main):0,tail=times.main>=0?smoothGyroStep(.9,2.9,times.main):0,landed=times.landed>=0?smoothGyroStep(.2,3.2,times.landed):0;
-  const airborne=1.25+(2.1-1.25)*main+(-.7-2.1)*tail,extent=6+(11.4-6)*main+(12.6-11.4)*tail,mix=(a,b,t)=>a+(b-a)*t;
-  // First keep the opening canopy in view, then make room for what hangs below the booster.
-  const slide=landed*(times.main>=0?-1.6:-2);
-  return {extentM:mix(mix(GYRO_RECOVERY.lengthM,extent,opened),times.main>=0?10:9.5,landed),
-    offsetM:[slide*GYRO_RECOVERY.side[0],mix(airborne*opened,-1.1,landed),slide*GYRO_RECOVERY.side[2]]};
+  const opened=smoothGyroStep(0,2,times.deployed),main=times.main>=0?smoothGyroStep(0,2.2,times.main):0,landed=times.landed>=0?smoothGyroStep(.6,3.6,times.landed):0,mix=(a,b,t)=>a+(b-a)*t;
+  // Everything hangs above the booster. On the ground the parts lie on one side of it.
+  const {side,across}=GYRO_RECOVERY,slide=landed*-.8,turn=landed*(times.main>=0?-2.2:-1);
+  return {extentM:mix(mix(GYRO_RECOVERY.lengthM,mix(6.5,13.6,main),opened),times.main>=0?10:8.5,landed),
+    offsetM:[slide*side[0]+turn*across[0],mix(mix(1.45,4.9,main)*opened,-1.1,landed),slide*side[2]+turn*across[2]]};
 }
 // Vehicle pose to draw this frame, or null while the airframe is in one piece.
 function getGyroRecoveryFrame(position,quaternion,metersPerUnit,now=Date.now()){
@@ -288,7 +287,7 @@ function getGyroRecoveryFrame(position,quaternion,metersPerUnit,now=Date.now()){
 }
 // The forward mesh keeps the full vehicle origin; its own middle is the pose reference.
 function getGyroRecoveryForwardOrigin(pose){
-  const middle=(getGyroRecoveryJointM()+GYRO_RECOVERY.lengthM/2)/2,axis=quatRotateVector(pose.forward.quaternion,[0,1,0]);
+  const middle=(getGyroMainJointM()+GYRO_RECOVERY.lengthM/2)/2,axis=quatRotateVector(pose.forward.quaternion,[0,1,0]);
   return {quaternion:pose.forward.quaternion,center:pose.forward.center.map((value,i)=>value-axis[i]*middle)};
 }
 function getGyroRecoverySectionModel(section,frame,scale){
@@ -315,7 +314,7 @@ function drawGyroRecovery(frame,scale,view,viewProj,eye,style){
     const placed=points.map(place),shaded=radiusM/units>pixel(placed[0])*2.2;
     return buildGyroTrailGeometry(placed,eye,point=>Math.max(pixel(point)*.72,radiusM/units),()=>color,shaded?GYRO_CORD_PROFILE:GYRO_STROKE_PROFILE);
   })),gl.TRIANGLE_STRIP,viewProj);
-  // Swivels: one for the drogue harness, one for the main at the booster.
+  // Swivels under the drogue and the main.
   for(const swivel of [pose.ring,pose.mainRing]) if(swivel) drawGyroColorGeometry(buildGyroDotGeometry(place(swivel),view,.035/units,[.66,.68,.70]),gl.TRIANGLES,viewProj);
   gl.depthMask(true);
 }

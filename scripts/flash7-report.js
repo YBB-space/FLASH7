@@ -236,6 +236,7 @@
       const singleStage = isSingleStageMission();
       const primaryName = singleStage ? DROGUE_EJECTION_LABEL : "단분리";
       const secondaryName = singleStage ? MAIN_EJECTION_LABEL : "사출";
+      const primaryCh = "CH" + (singleStage ? ARAEA_PYRO.drogue : 1), secondaryCh = "CH" + (singleStage ? ARAEA_PYRO.main : 2);
       const servo = singleStage ? "" : "서보 ";
       const servoAngle = singleStage ? "" : " 85°";
       const append = (row, tag, message, uniqueKey)=>{
@@ -306,10 +307,10 @@
             primaryEventRow,
             singleStage ? "DROGUE_EJECTION" : "STAGE_SEPARATION",
             primaryFailed
-              ? primaryName + " 명령 실패 (" + servo + "CH1)"
+              ? primaryName + " 명령 실패 (" + servo + primaryCh + ")"
               : (inferredFromSecondary
-                ? primaryName + " 실행 (" + servo + "CH1" + servoAngle + " · CH2 시점에서 1초 역산)"
-                : primaryName + " 실행 (" + servo + "CH1" + servoAngle + ")"),
+                ? primaryName + " 실행 (" + servo + primaryCh + servoAngle + " · " + secondaryCh + " 시점에서 1초 역산)"
+                : primaryName + " 실행 (" + servo + primaryCh + servoAngle + ")"),
             "stage-separation-ch1"
           );
           primaryDeploymentLogged = true;
@@ -320,8 +321,8 @@
             row,
             singleStage ? "MAIN_EJECTION" : "SECONDARY_DEPLOYMENT",
             secondaryFailed
-              ? secondaryName + " 명령 실패 (" + servo + "CH2)"
-              : secondaryName + " 실행 (" + servo + "CH2" + servoAngle + ")",
+              ? secondaryName + " 명령 실패 (" + servo + secondaryCh + ")"
+              : secondaryName + " 실행 (" + servo + secondaryCh + servoAngle + ")",
             "secondary-deployment-ch2"
           );
         }
@@ -343,15 +344,21 @@
     function isReportExportedUpToDate(){
       return !!reportExportedOnce;
     }
+    // Without a board, a running operation or received data a refresh loses nothing, so nobody is asked.
     function shouldWarnBeforeClose(){
-      return !!(!uiSettings || uiSettings.refreshGuard !== false);
+      if(uiSettings && uiSettings.refreshGuard === false) return false;
+      return connOk || serialConnected || wsConnected || simEnabled || logData.length > 0 ||
+        isFirmwareSequenceRunningState(currentSt) || sequenceActive || missionStandbyUiActive ||
+        virtualMissionActive || localTplusActive;
     }
     function blockUiRefreshShortcut(ev){
-      if(uiSettings && uiSettings.refreshGuard === false) return;
       if(!ev) return;
       const key = String(ev.key || "").toLowerCase();
-      const refreshKey = key === "f5" || ((ev.ctrlKey || ev.metaKey) && key === "r");
-      if(!refreshKey) return;
+      // The R key arrives as a Korean letter while Hangul input is on.
+      const refreshKey = key === "f5" || ((ev.ctrlKey || ev.metaKey) && ["r", "ㄱ", "ㄲ"].includes(key));
+      if(!refreshKey || !shouldWarnBeforeClose()) return;
+      // The start screen hides the notices, so the browser asks there instead of a refresh that silently does nothing.
+      if(isWelcomeStartVisible()) return;
       ev.preventDefault();
       ev.stopPropagation();
       showToast(t("refreshGuardBlockedToast"), "warn", {key:"ui-refresh-blocked", duration:3000});
@@ -730,8 +737,8 @@
         const pointIndex = point.pointIndex;
         const estimatedSpeedMps = Number(rawTrajectorySpeedMps[pointIndex]);
         const eventLabels = [];
-        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push(singleStage ? "DROGUE_EJECTION_CH1" : "STAGE_SEPARATION_CH1");
-        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push(singleStage ? "MAIN_EJECTION_CH2" : "EJECTION_CH2");
+        if(stageSeparationEvent && pointIndex === stageSeparationEvent.index) eventLabels.push(singleStage ? "DROGUE_EJECTION_CH" + ARAEA_PYRO.drogue : "STAGE_SEPARATION_CH1");
+        if(ejectionEvent && pointIndex === ejectionEvent.index) eventLabels.push(singleStage ? "MAIN_EJECTION_CH" + ARAEA_PYRO.main : "EJECTION_CH2");
         dataRows.push([
           Number((point.elapsedSec - trajectoryStartElapsedSec).toFixed(3)),
           Number(point.eastM.toFixed(3)),
@@ -2593,8 +2600,8 @@
           )], style:3},
           {cells:["궤적 기울기 판정: 발사 자세 대비 3° 초과부터 횡가속도 반영"], style:3},
           {cells:["궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증"], style:3},
-          {cells:[(singleStage ? DROGUE_EJECTION_LABEL + " 시점 (CH1): " : "단분리 시점 (서보 CH1): ") + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
-          {cells:[(singleStage ? MAIN_EJECTION_LABEL + " 시점 (CH2): " : "사출 시점 (서보 CH2): ") + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
+          {cells:[(singleStage ? DROGUE_EJECTION_LABEL + " 시점 (CH" + ARAEA_PYRO.drogue + "): " : "단분리 시점 (서보 CH1): ") + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec)], style:3},
+          {cells:[(singleStage ? MAIN_EJECTION_LABEL + " 시점 (CH" + ARAEA_PYRO.main + "): " : "사출 시점 (서보 CH2): ") + formatReportEventTPlus(trajectory3d.ejectionTPlusSec)], style:3},
           {cells:["이벤트 원본: BIN/텔레메트리 저장 레코드"], style:3},
           {cells:["발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")], style:3}
         ];

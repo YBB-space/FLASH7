@@ -614,7 +614,7 @@
           <div class="alarm-control-more-grid">
           <button type="button" data-control-center-proxy="igniteBtn" data-row-action="시작"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z"/><circle cx="12" cy="12" r="9"/></svg><span>시퀀스 시작</span><small>카운트다운을 시작합니다</small></button>
           <button type="button" data-control-center-proxy="missionStandbyBtn" data-row-action="시작"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>미션 대기</span><small>발사가 감지되면 T+를 시작합니다</small></button>
-          <button type="button" data-control-center-proxy="virtualMissionBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 8-12h-6z"/></svg><span>강제 구동</span><small>시간 기준으로 미션을 진행합니다</small></button>
+          <button type="button" data-control-center-proxy="virtualMissionBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 8-12h-6z"/></svg><span>강제 구동</span><small data-single-stage="지상 시험 전용입니다. 실제로 사출합니다">시간 기준으로 미션을 진행합니다</small></button>
           <button type="button" data-control-center-proxy="flightLoggingBtn" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg><span>비행 로깅</span><small>비행 데이터를 기록합니다</small></button>
           </div>
         </section>
@@ -1383,8 +1383,8 @@
                   <button class="hardware-pyro-preset-btn" type="button" data-pyro-ms="2000">2000</button>
                 </div>
               </div>
-              <button id="hardwarePyroFireCh1Btn" class="settings-btn" type="button">CH1 동작</button>
-              <button id="hardwarePyroFireCh2Btn" class="settings-btn" type="button">CH2 동작</button>
+              <button id="hardwarePyroFireCh1Btn" class="settings-btn" type="button" data-single-stage="CH1 점화 동작">CH1 동작</button>
+              <button id="hardwarePyroFireCh2Btn" class="settings-btn" type="button" data-single-stage="CH2 Drogue 동작">CH2 동작</button>
             </div>
           </div>
           
@@ -2242,7 +2242,7 @@
               <button id="virtualMissionBtn" class="control-tile is-btn force-mission-tile" type="button" aria-label="시간 기반 강제 미션 시작">
                 <span class="force-mission-copy">
                   <span id="virtualMissionBtnLabel" class="control-tile-label">미션 강제 구동</span>
-                  <span class="control-tile-sub">시간 기준 가상 시퀀스</span>
+                  <span class="control-tile-sub" data-single-stage="지상 시험 전용 · 실제 사출">시간 기준 가상 시퀀스</span>
                 </span>
                 <span id="virtualMissionBtnStatus" class="pill pill-gray">TIME BASED</span>
               </button>
@@ -3402,7 +3402,7 @@
                 <div class="settings-row">
                   <div>
                     <div class="settings-label" data-i18n="settingsRefreshGuardLabel">새로고침 방지</div>
-                    <div class="hint-mini" data-i18n="settingsRefreshGuardHint">F5/Cmd+R 및 페이지 이탈 확인으로 데이터/차트 손실을 줄입니다.</div>
+                    <div class="hint-mini" data-i18n="settingsRefreshGuardHint">보드가 연결돼 있거나 받은 데이터가 있을 때 F5/Cmd+R을 막고, 페이지를 나가기 전에 확인합니다.</div>
                   </div>
                   <label class="switch">
                     <input type="checkbox" id="refreshGuardToggle" checked>
@@ -4234,7 +4234,7 @@
     <div id="missionForceOverlay" class="confirm-overlay mission-force-overlay hidden" style="display:none;">
       <div class="confirm-dialog mission-force-dialog" role="dialog" aria-modal="true" aria-labelledby="missionForceTitle">
         <div class="confirm-icon" aria-hidden="true"><span>!</span></div>
-        <div id="missionForceTitle" class="confirm-title">시간 기반 강제 미션을 실행할까요?</div>
+        <div id="missionForceTitle" class="confirm-title" data-single-stage="지상 시험용 강제 미션을 실행할까요?">시간 기반 강제 미션을 실행할까요?</div>
         <div class="confirm-text">
           센서 판정과 ARM 하강을 건너뛰고 펌웨어 T+를 즉시 시작합니다.
           <span data-single-stage="실제 사출 장치가 작동하며, 연결된 파이로가 점화될 수 있습니다.">파이로 출력은 발생하지 않지만 실제 서보가 작동합니다.</span>
@@ -4244,7 +4244,7 @@
           <div><span id="missionForceS1Time">T+2.0</span><strong id="missionForceS1Action">CH1 서보 80°</strong></div>
           <div><span id="missionForceS2Time">T+3.0</span><strong id="missionForceS2Action">CH2 서보 80° · 파인딩 버저</strong></div>
         </div>
-        <div class="confirm-note" data-single-stage="기체 주변과 사출 방향을 비운 뒤 실행하세요.">기체 주변과 서보 가동부를 비운 뒤 실행하세요.</div>
+        <div class="confirm-note" data-single-stage="지상 시험에서만 사용하세요. 모터 점화기를 분리하고, 기체 주변과 사출 방향을 비운 뒤 실행하세요.">기체 주변과 서보 가동부를 비운 뒤 실행하세요.</div>
         <div class="confirm-actions mission-force-actions">
           <button id="missionForceCancel" class="confirm-cancel" type="button">취소</button>
           <button id="missionForceConfirm" class="loadcell-primary mission-force-confirm" type="button" data-single-stage="실제 사출 동작 실행">실제 서보 동작 실행</button>
@@ -5038,9 +5038,9 @@
           <div class="pyro-control-selector">
             <div class="settings-label pyro-control-channel-label">채널 선택</div>
             <section class="pyro-channel-grid" aria-label="파이로 채널">
-              <button class="pyro-channel-btn is-active" type="button" data-pyro-modal-channel="1" aria-pressed="true"><span>CH1</span></button>
-              <button class="pyro-channel-btn" type="button" data-pyro-modal-channel="2" aria-pressed="false"><span>CH2</span></button>
-              <button class="pyro-channel-btn" type="button" data-pyro-modal-channel="3" data-single-stage-only aria-pressed="false"><span>CH3</span></button>
+              <button class="pyro-channel-btn is-active" type="button" data-pyro-modal-channel="1" aria-pressed="true"><span data-single-stage="CH1 점화">CH1</span></button>
+              <button class="pyro-channel-btn" type="button" data-pyro-modal-channel="2" aria-pressed="false"><span data-single-stage="CH2 Drogue">CH2</span></button>
+              <button class="pyro-channel-btn" type="button" data-pyro-modal-channel="3" data-single-stage-only aria-pressed="false"><span>CH3 Main</span></button>
             </section>
           </div>
           <section class="pyro-control-panel" aria-label="파이로 지속시간">

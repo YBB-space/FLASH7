@@ -512,6 +512,30 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 :is(.alarm-history-toggle,.control-center-toggle):is(:hover,.is-open,.is-active){color:#fff;background:transparent}
 :is(.alarm-history-toggle,.control-center-toggle):focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:2px}
 .alarm-history-toggle.has-unread{color:#fff}
+/* On phones the two words would cover the board name or the countdown: icons next to the settings gear instead. */
+@media(max-width:900px) and (pointer:coarse){
+  body.mobile-board-header-active :is(.alarm-history-toggle,.control-center-toggle),
+  html.phone-landscape-layout body.dashboard-view-active :is(.alarm-history-toggle,.control-center-toggle){
+    --phone-icon-right:calc(var(--page-pad-x) + 29px);
+    top:calc(1px + var(--mobile-board-safe-top,0px));left:auto;right:var(--phone-icon-right);
+    width:36px;height:36px;font-size:0;transform:none !important;
+  }
+  html.phone-landscape-layout body.dashboard-view-active :is(.alarm-history-toggle,.control-center-toggle){
+    --phone-icon-right:calc(8px + env(safe-area-inset-right,0px));top:6px;
+  }
+  body:is(.mobile-board-header-active,.dashboard-view-active) .alarm-history-toggle{margin-right:36px}
+  body:is(.mobile-board-header-active,.dashboard-view-active) :is(.alarm-history-toggle,.control-center-toggle)::before{
+    content:"";width:19px;height:19px;background:currentColor;
+    -webkit-mask:var(--phone-icon) center/contain no-repeat;mask:var(--phone-icon) center/contain no-repeat;
+  }
+  /* One line with the board name, clear of the panels that open below. */
+  html:not(.phone-landscape-layout) body.mobile-board-header-active .mobile-board-header .mobile-board-actions{top:calc(8px + var(--mobile-board-safe-top,0px))}
+  .alarm-history-toggle{--phone-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 9a6 6 0 0 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 15 18 9M10 20.5a2.3 2.3 0 0 0 4 0'/%3E%3C/svg%3E")}
+  .control-center-toggle{--phone-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h8M18 7h2M4 17h2M12 17h8'/%3E%3Ccircle cx='15' cy='7' r='3'/%3E%3Ccircle cx='9' cy='17' r='3'/%3E%3C/svg%3E")}
+  body:is(.mobile-board-header-active,.dashboard-view-active) .alarm-history-toggle.has-unread::after{
+    content:"";position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:#ef4444;
+  }
+}
 .alarm-history-panel{
   --center-bg:#151618;
   --center-surface:#1b1d20;

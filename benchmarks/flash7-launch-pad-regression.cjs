@@ -89,7 +89,7 @@ for(let tick=0;tick<18000;tick++){
 assert.deepEqual(steps,['count','powered','coasting','braking','apogee','drogue-ejection','drogue-descent','main-ejection','main-descent','landed']);
 near((entered.braking.ms-entered.coasting.ms)/1000,1,.05);assert.equal(entered.braking.sample.simulation_airbrake.phase,'BRAKING');assert.equal(entered.coasting.sample.simulation_airbrake.phase,'COASTING');
 near((entered['drogue-ejection'].sim.drogueDeployedMs-entered.apogee.sim.apogeeMs)/1000,1,.021);
-assert.ok(entered['main-ejection'].sample.alt_m<=450&&entered['main-ejection'].sample.alt_m>448,'main at 450 m');
+assert.ok(entered['main-ejection'].sample.alt_m<=457.2&&entered['main-ejection'].sample.alt_m>455,'main at 1,500 ft');
 near(entered['main-ejection'].previous.vertical_speed_mps,-24.8,.05);near(entered.landed.previous.vertical_speed_mps,-6.1,2);assert.ok(Math.abs(entered.landed.previous.vertical_speed_mps)<6.1);
 for(const [name,deployment] of [['powered',1],['apogee',1],['drogue-ejection',2],['drogue-descent',2],['main-ejection',3],['landed',3]]){assert.equal(entered[name].sample.deployment_state,deployment,name);assert.equal(entered[name].sample.deployment_flags,1,'no failure and no two-stage bits');}
 assert.ok(sawLocked&&exit!==null&&sawFreeMotion,'actual simulation transitions from constrained rail travel into free flight');assert.ok(Math.abs(peak-3048)<3,'rail guidance preserves the closed-loop 10,000 ft flight');assert.equal(sim().stageSeparated,false);assert.equal(sim().landed,true);assert.equal(sim().railExitMs,exit,'descent and touchdown cannot reset rail departure');

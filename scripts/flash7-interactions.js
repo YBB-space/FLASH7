@@ -227,9 +227,9 @@
       if(isAraeaFlightSimulation()) return startAraeaFlightSimulation();
       hideMobileControlsPanel();
       if(!(await ensureFlightLoggingForMission("시퀀스 시작"))) return;
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         return;
       }
@@ -263,9 +263,9 @@
         showFlightLoggingGuardModal("시퀀스 시작");
         return;
       }
-      const storageGuard = getSequenceStorageGuard();
-      if(storageGuard.blocked){
-        showSequenceStorageGuardToast(true);
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
         setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         return;
       }

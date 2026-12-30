@@ -1,6 +1,7 @@
 /* Every desktop modal opens where the split-screen card does and looks like it.
    setOverlayVisible() adds .side-modal; tools docked in the control center use its detail panel.
    :not(#_) only raises specificity above the per-modal layers in the older style files. */
+.side-modal-icon{display:none}
 @media(min-width:768px) and (pointer:fine){
   body{--side-card-top:calc(var(--camera-bar-height,36px) + 6px);--side-card-left:18px}
   .side-modal:not(#_):not(#_){
@@ -21,7 +22,7 @@
 
   /* Heading and copy */
   .side-modal:not(#_):not(#_) :is(.confirm-icon,[class$="-kicker"],.mission-arm-risk-level){display:none !important}
-  .side-modal-icon{position:absolute;top:17px;left:16px;width:26px;height:26px;fill:none;stroke:#c8cdd3;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+  .side-modal-icon{display:block;position:absolute;top:17px;left:16px;width:26px;height:26px;fill:none;stroke:#c8cdd3;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
   .side-modal:not(#_):not(#_) :is(.settings-header,.launcher-header,.connection-guide-header,.mobile-chart-picker-head,.flash-role-config-header,.replay-link-status-head,.replay-hud-live-head){display:contents !important}
   .side-modal:not(#_):not(#_) :is(.confirm-title,.disconnect-title,.brownout-warning-title,.ws-alert-title,.settings-title,.launcher-title,.mobile-chart-picker-title,.flash-role-config-title,.connection-guide-header h2,.replay-link-status-head h2,.replay-hud-live-head h2,.replay-legacy-protocol-title){
     display:block !important;min-height:0 !important;height:auto !important;margin:0 !important;padding:0 0 0 38px !important;border:0 !important;background:transparent !important;color:#eef0f3 !important;
