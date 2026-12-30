@@ -167,6 +167,37 @@
         return {ok:false, status:0, reason};
       }
     }
+    // ARAEA-I on a real board (team decision of 2026-12-30). Pyro and sequence tests may go over the radio, so that
+    // people can stand back, but never while the vehicle waits for its launch or flies. The motor has an igniter of
+    // its own, so the radio carries no forced ignition.
+    function isVehicleCommitted(){
+      return missionStandbyUiActive || localTplusActive || sequenceActive || virtualMissionActive ||
+        isFirmwareSequenceRunningState(currentSt);
+    }
+    function getCommandRefusal(path){
+      if(simEnabled || !isSingleStageMission()) return "";
+      if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundStorageUi() ? "ignite" : "";
+      if(!isVehicleCommitted()) return "";
+      if(/^\/pyro_test\b/.test(path)) return "pyro";
+      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|mission_\w+)=/.test(path)) return "settings";
+      if(/^\/firmware\//.test(path)) return "update";
+      return "";
+    }
+    const COMMAND_REFUSAL_TEXTS = Object.freeze({
+      ignite:"무선 연결에서는 강제 점화를 할 수 없습니다\n모터는 별도 점화기로 점화합니다. 점화 채널을 시험하려면 파이로 제어에서 CH1을 고르세요.",
+      pyro:"지금은 파이로 시험을 할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 시험하세요.",
+      settings:"지금은 보드 설정을 바꿀 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 저장하세요.",
+      update:"지금은 펌웨어를 업데이트할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요."
+    });
+    // True when the command must not go out; the operator is told why.
+    function refuseCommand(path){
+      const refusal = getCommandRefusal(path);
+      if(!refusal) return false;
+      showToast(COMMAND_REFUSAL_TEXTS[refusal], "error", {key:"command-refused-" + refusal, duration:6000});
+      addLogLine("Command not sent :: " + path + " :: " + refusal, "SAFE");
+      return true;
+    }
+
     async function sendCommand(cmd, logIt){
       if(simEnabled){
         handleSimCommand(cmd);
@@ -186,6 +217,7 @@
         showToast(t("lockoutCmdDenied", {name}), "error");
         return {ok:false, reason:"LOCKOUT"};
       }
+      if(refuseCommand(normalizedPath || serLine)) return {ok:false, reason:"NOT_ALLOWED_NOW"};
 
       const canSerialTx = !!(serialEnabled && serialConnected && serLine && (serialTxEnabled || isCoreConfigCmd));
       const apiBase = getApiBaseForCommands();

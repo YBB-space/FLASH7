@@ -1820,6 +1820,7 @@
       resetSequenceState();
       resetParachuteDeployState();
       resetGyroPathTracking();
+      flightRecord = createFlightRecord();
       resetReplayMissionRuntime();
       showSequenceIdle();
       autoScrollChart = true;

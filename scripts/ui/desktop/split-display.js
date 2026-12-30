@@ -14,7 +14,6 @@ function createSplitMissionTimeline(root){
     const visible=items.filter(item=>keys.includes(item.dataset.sequenceStep));
     const active=visible.findIndex(item=>item.dataset.sequenceStep===payload?.active);
     root.classList.toggle("is-waiting",active<0);
-    root.classList.toggle("is-detailed",visible.length>9);
     root.style.setProperty("--sequence-steps",String(Math.max(1,visible.length)));
     const progress=Number(payload?.progress);
     root.style.setProperty("--sequence-progress",String(active<0 ? 0 : Math.max(0,Math.min(1,Number.isFinite(progress) ? progress : active/Math.max(1,visible.length-1)))));
@@ -30,97 +29,43 @@ function createSplitMissionTimeline(root){
     });
   };
 }
-/* Local visual mock plus owner simulation feedback; never sends actuator commands. */
-function createSplitAirbrakePreview(root){
-  const valueNode = root.querySelector("[data-airbrake-value]");
-  const servoAngleNode = root.querySelector("[data-airbrake-servo-angle]");
-  const servoCore = root.querySelector("[data-airbrake-servo-core]");
-  const mockServoTravelDeg = 64; // Full travel of the PDR (p.118). Visual simulation only; not hardware calibration.
-  const statusNode = root.querySelector("[data-airbrake-status]");
-  const modeNode = root.querySelector("[data-airbrake-mode]");
-  const meter = root.querySelector(".split-airbrake-meter");
-  const automaticNode = root.querySelector("[data-airbrake-auto]");
-  const predictionNode = root.querySelector("[data-airbrake-prediction]");
-  const buttons = Array.from(root.querySelectorAll("[data-airbrake-target]"));
-  const panels = Array.from(root.querySelectorAll("[data-airbrake-panel]"));
-  const stowedPanelTipY = 64 - Math.sqrt(37 * 37 - 11 * 11);
-  let enabled = false, stage = null, value = 0, target = 0, frame = 0, disposed = false, feedbackState = null;
-  function render(){
-    const rounded = Math.round(value);
-    const percent = value !== target && rounded === target ? (target === 100 ? 99 : 1) : rounded;
-    root.classList.toggle("is-unknown", !enabled);
-    root.classList.toggle("is-auto", !!feedbackState);
-    if(automaticNode) automaticNode.hidden = !feedbackState;
-    if(predictionNode) predictionNode.textContent = feedbackState && Number.isFinite(feedbackState.predictedApogeeM)
-      ? Math.round(feedbackState.predictedApogeeM / .3048).toLocaleString("en-US") + " ft" : "--";
-    root.style.setProperty("--airbrake-open", enabled ? String(value / 100) : "0");
-    // A radius-37 cap follows the hull exactly when stowed; its inner edge stays anchored.
-    const extension = enabled ? value * .2 : 0;
-    const tipY = stowedPanelTipY - extension;
-    const outline = `M69 33V${tipY}A37 37 0 0 1 91 ${tipY}V33Z`;
-    panels.forEach(panel=>panel.setAttribute("d", outline));
-    valueNode.textContent = enabled ? String(percent) : "--";
-    servoAngleNode.textContent = enabled ? (feedbackState ? feedbackState.servoAngleDeg : percent * mockServoTravelDeg / 100).toFixed(1) : "--";
-    servoCore.setAttribute("transform", `rotate(${enabled ? value * mockServoTravelDeg / 100 : 0} 80 64)`);
-    modeNode.textContent = feedbackState ? "AUTO" : enabled ? "SIMULATION" : "WAITING";
-    const text = feedbackState ? ({PRE_FLIGHT:"발사 대기 · 수납",POWERED_FLIGHT:"상승 · 에어브레이크 수납",COASTING:"상승 · 에어브레이크 수납",BRAKING:"목표 고도 제어 중",DESCENT:"하강 · 에어브레이크 수납",LANDED:"착륙 · 수납"}[feedbackState.phase] || "목표 고도 제어 중") : !enabled ? "전개 데이터 대기" : value === target
-      ? (value === 0 ? "수납" : "전개 완료") : (target > value ? "전개 중" : "수납 중");
-    if(statusNode.textContent !== text) statusNode.textContent = text;
-    if(enabled) meter.setAttribute("aria-valuenow", String(percent));
-    else meter.removeAttribute("aria-valuenow");
-    meter.setAttribute("aria-valuetext", enabled ? "시뮬레이션 " + percent + "%" : text);
-    buttons.forEach(button=>{
-      const selected = enabled && Number(button.dataset.airbrakeTarget) === target;
-      button.disabled = !enabled || !!feedbackState;
-      button.setAttribute("aria-pressed", String(selected));
-    });
+// RECOVERY panel. It only shows the flight record that the main screen keeps.
+function createSplitRecoveryPanel(root){
+  const nodes = {};
+  root.querySelectorAll("[data-flight-record]").forEach(node=>{ nodes[node.dataset.flightRecord] = node; });
+  const known = value=>typeof value === "number" && Number.isFinite(value);
+  const number = (value, digits = 0)=>known(value)
+    ? value.toLocaleString("en-US", {minimumFractionDigits:digits,maximumFractionDigits:digits}) : "--";
+  const directions = ["북","북동","동","남동","남","남서","서","북서"];
+  const write = (key, text)=>{ if(nodes[key].textContent !== text) nodes[key].textContent = text; };
+  function writeOutput(key, output){
+    const near = output?.approximate ? "약 " : "";
+    write(key, !output ? "--" : known(output.seconds) ? near + "T+" + number(output.seconds,output.seconds < 100 ? 1 : 0) + " s" : "출력됨");
+    write(key + "Note", known(output?.altitudeM) ? near + number(output.altitudeM) + " m" : "");
   }
-  function cancel(){
-    if(frame) cancelAnimationFrame(frame);
-    frame = 0;
-  }
-  function move(next){
-    if(!enabled || disposed || feedbackState) return;
-    cancel();target = next;
-    const from = value, start = performance.now();
-    const duration = 900 * Math.abs(target - from) / 100;
-    if(!duration || window.matchMedia("(prefers-reduced-motion: reduce)").matches){
-      value = target;render();return;
-    }
-    function tick(now){
-      frame = 0;
-      if(!enabled || disposed) return;
-      const progress = Math.min(1, Math.max(0, (now - start) / duration));
-      value = progress === 1 ? target : from + (target - from) * (1 - Math.pow(1 - progress, 3));
-      render();
-      if(progress < 1) frame = requestAnimationFrame(tick);
-    }
-    render();frame = requestAnimationFrame(tick);
-  }
-  function clicked(event){
-    const button = event.target.closest("[data-airbrake-target]");
-    if(!button || !root.contains(button)) return;
-    const next = Number(button.dataset.airbrakeTarget);
-    if(next === 0 || next === 100) move(next);
-  }
-  root.addEventListener("click", clicked);
-  render();
-  return {
-    setSimulation(simulation, stageId, feedback){
-      if(disposed) return;
-      const next = simulation === true;
-      const automatic = next && Number(stageId)===1 && feedback && feedback.profile === "araea_i" &&
-        feedback.automatic === true && Number.isFinite(feedback.deploymentPercent) && Number.isFinite(feedback.servoAngleDeg);
-      if(automatic){
-        cancel();enabled=next;stage=stageId;feedbackState=feedback;
-        value=target=Math.max(0,Math.min(100,feedback.deploymentPercent));render();return;
-      }
-      if(enabled===next && stage===stageId && !feedbackState) return;
-      cancel();enabled=next;stage=stageId;feedbackState=null;value=0;target=0;render();
-    },
-    dispose(){
-      cancel();disposed = true;root.removeEventListener("click", clicked);
-    }
+  return function(payload, singleStage){
+    const record = payload || {}, warning = {fast:"하강 속도 빠름",slow:"하강 속도 느림"}[record.descentWarning], far = record.distanceM >= 1000;
+    write("state", warning || (record.landed ? "착륙" : record.inFlight ? "비행 중" : "비행 전"));
+    root.classList.toggle("is-warning", !!warning);
+    write("altitude", number(record.peakAltitudeM));
+    write("altitudeNote", known(record.peakAltitudeM) ? number(record.peakAltitudeM / .3048) + " ft" : "");
+    write("speed", number(record.peakSpeedMps));
+    write("speedNote", known(record.peakMach) ? "Mach " + number(record.peakMach,2) : "");
+    // Two-stage missions separate first and eject second, as their sequence says.
+    write("firstName", singleStage ? "DROGUE" : "SEPARATION");
+    write("secondName", singleStage ? "MAIN" : "EJECTION");
+    writeOutput("first", record.drogue);
+    writeOutput("second", record.main);
+    write("descent", number(record.descentMps,1));
+    // Both limits are always there; the one that applies now is brighter. Two-stage missions have none.
+    nodes.limits.hidden = !singleStage;
+    nodes.drogueLimit.classList.toggle("is-current", known(record.descentMps) && !record.main);
+    nodes.mainLimit.classList.toggle("is-current", known(record.descentMps) && !!record.main);
+    write("distance", far ? number(record.distanceM / 1000,2) : number(record.distanceM));
+    write("distanceUnit", far ? "km" : "m");
+    write("distanceNote", known(record.bearingDeg)
+      ? (record.positionOld ? "마지막 위치 · " : "") + directions[Math.round(record.bearingDeg / 45) % 8] + " " + Math.round(record.bearingDeg) % 360 + "°"
+      : record.inFlight ? (record.launchPointKnown ? "GPS 대기" : "발사 위치 없음") : "");
   };
 }
 
@@ -133,7 +78,7 @@ function createSplitAirbrakePreview(root){
   if(!/^[a-f0-9]{32}$/.test(session)) session="";
   const history = {altitude:[],speed:[],gforce:[],x:[],y:[],z:[]};
   const linkQuality = {metric:"rssi",samples:[],current:{},singleStage:false};
-  const airbrakePreview = createSplitAirbrakePreview(document.getElementById("splitAirbrake"));
+  const updateRecovery = createSplitRecoveryPanel(document.getElementById("splitRecovery"));
   let link, discovery, heartbeat, lastSeen = 0, lastSample = 0, activeStage = 0, peer = null, expectedHost=null, live = false, disposed = false;
   let disconnectedAt=Date.now();
   const offers=new Map();
@@ -208,6 +153,7 @@ function createSplitAirbrakePreview(root){
     updateTimeline(snapshot.timeline);
     write("splitDisplayAltitude", format(snapshot.altitude,1));
     write("splitDisplaySpeed", format(snapshot.speed,1));
+    write("splitDisplayMach", typeof snapshot.mach === "number" ? "Mach " + format(snapshot.mach,2) : "");
     write("splitDisplayGforce", format(snapshot.gforce,2));
     const quick = snapshot.quick || {};
     write("splitQuickConnectionText",quick.connection || "DISCONNECTED");
@@ -218,7 +164,7 @@ function createSplitAirbrakePreview(root){
     document.getElementById("splitQuickArmLock").hidden = !quick.armLocked;
     ["X","Y","Z"].forEach((axis,index)=>write("splitQuickAttitude"+axis,format(quick.attitude?.[index],1)));
     applyLinkQuality(snapshot.linkQuality);
-    airbrakePreview.setSimulation(snapshot.simulation === true, snapshot.stageId, snapshot.airbrake);
+    updateRecovery(snapshot.flightRecord, linkQuality.singleStage);
     ["X","Y","Z"].forEach((axis,index)=>write("splitDisplayGyro"+axis,format(snapshot.gyro[index],1)));
     if(activeStage !== snapshot.stageId){
       Object.values(history).forEach(values=>{ values.length = 0; });
@@ -237,7 +183,6 @@ function createSplitAirbrakePreview(root){
   function disconnected(){
     if(peer) offers.delete(peer);
     live = false;peer = null;expectedHost=null;disconnectedAt=Date.now();
-    airbrakePreview.setSimulation(false, null);
     wait.classList.remove("hidden");
     write("splitDisplayWaitTitle", "메인 화면 연결을 기다리고 있습니다");
     write("splitDisplayWaitCopy", "이 화면을 열어두면 메인 화면과 자동으로 다시 연결됩니다.");
@@ -288,7 +233,6 @@ function createSplitAirbrakePreview(root){
     clearInterval(heartbeat);
     discovery?.close();
     releaseChartControls();
-    airbrakePreview.dispose();
     qualityRoot.removeEventListener("click",chooseLinkMetric);
     if(link){ link.send("closed");link.close(); }
     window.removeEventListener("resize",draw);
@@ -328,7 +272,7 @@ function createSplitAirbrakePreview(root){
   }
   if(document.body.classList.contains("online-mission-viewer")){
     window.Flash7=window.Flash7||{};
-    window.Flash7.remoteTelemetry={apply,clear(){Object.values(history).forEach(values=>{values.length=0;});linkQuality.samples=[];linkQuality.current={};activeStage=0;lastSample=0;draw();},seed(points){
+    window.Flash7.remoteTelemetry={apply,clear(){Object.values(history).forEach(values=>{values.length=0;});linkQuality.samples=[];linkQuality.current={};activeStage=0;lastSample=0;updateRecovery(null,linkQuality.singleStage);draw();},seed(points){
       Object.values(history).forEach(values=>{values.length=0;});
       const stage=points.at(-1)?.telemetry?.stageId;
       points.filter(point=>point.telemetry?.stageId===stage).slice(-SPLIT_DISPLAY_HISTORY_LIMIT).forEach(point=>{const s=point.telemetry,values=[s.altitude,s.speed,s.gforce,...s.gyro];Object.keys(history).forEach((key,index)=>history[key].push(values[index]));});activeStage=stage||0;lastSample=points.at(-1)?.telemetry?.receivedAt||0;draw();

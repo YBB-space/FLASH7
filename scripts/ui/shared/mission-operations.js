@@ -79,10 +79,8 @@ function initMissionOperations(appScope) {
             coasting: 'COASTING',
             braking: 'COASTING',
             apogee: 'DESCENT',
-            'drogue-ejection': 'EJECTION',
-            'drogue-descent': 'DESCENT',
-            'main-ejection': 'EJECTION',
-            'main-descent': 'DESCENT',
+            drogue: 'DESCENT',
+            main: 'DESCENT',
             descent: 'DESCENT',
             landed: 'LANDED',
             ejection: 'EJECTION'

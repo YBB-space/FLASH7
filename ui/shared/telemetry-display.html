@@ -7,8 +7,8 @@
           <button type="button" data-camera-chart-range="full" aria-pressed="false" title="모든 피크를 포함한 전체 범위">FULL</button>
         </div>
       </div><strong id="splitDisplayCountdown" class="split-monitor-time">T- 00:00</strong></div>
-    <section id="splitDisplaySequence" class="split-sequence is-waiting is-detailed" aria-label="미션 비행 단계">
-      <header><h2>MISSION SEQUENCE</h2><div><strong id="splitSequenceCurrent">수신 대기</strong><span id="splitSequenceStep">-- / 12</span></div></header>
+    <section id="splitDisplaySequence" class="split-sequence is-waiting" aria-label="미션 비행 단계">
+      <header><h2>MISSION SEQUENCE</h2><div><strong id="splitSequenceCurrent">수신 대기</strong><span id="splitSequenceStep">-- / 10</span></div></header>
       <div class="split-sequence-rail">
         <div class="split-sequence-line" aria-hidden="true"><i></i></div>
         <ol>
@@ -22,10 +22,8 @@
           <li data-sequence-step="descent" hidden><i aria-hidden="true"></i><span>DESCENT</span></li>
           <li data-sequence-step="braking"><i aria-hidden="true"></i><span>BRAKING</span></li>
           <li data-sequence-step="apogee"><i aria-hidden="true"></i><span>APOGEE</span></li>
-          <li data-sequence-step="drogue-ejection"><i aria-hidden="true"></i><span>DROGUE EJECTION</span></li>
-          <li data-sequence-step="drogue-descent"><i aria-hidden="true"></i><span>DROGUE DESCENT</span></li>
-          <li data-sequence-step="main-ejection"><i aria-hidden="true"></i><span>MAIN EJECTION</span></li>
-          <li data-sequence-step="main-descent"><i aria-hidden="true"></i><span>MAIN DESCENT</span></li>
+          <li data-sequence-step="drogue"><i aria-hidden="true"></i><span>DROGUE</span></li>
+          <li data-sequence-step="main"><i aria-hidden="true"></i><span>MAIN</span></li>
           <li data-sequence-step="landed"><i aria-hidden="true"></i><span>LANDED</span></li>
         </ol>
       </div>
@@ -43,7 +41,7 @@
       <div class="split-quick-body">
         <div class="split-quick-primary">
           <div><small>ALTITUDE</small><strong><span id="splitDisplayAltitude">--</span><em>m</em></strong></div>
-          <div><small>SPEED</small><strong><span id="splitDisplaySpeed">--</span><em>m/s</em></strong></div>
+          <div><small>SPEED<i id="splitDisplayMach"></i></small><strong><span id="splitDisplaySpeed">--</span><em>m/s</em></strong></div>
         </div>
         <div class="split-quick-details">
           <div><small>STATE</small><strong id="splitQuickState">--</strong></div>
@@ -62,7 +60,7 @@
       <section class="camera-telemetry-chart" aria-label="고도 및 속도 차트"><div class="camera-chart-header"><strong class="camera-chart-heading">ALTITUDE / SPEED</strong><div class="camera-chart-legend"><span class="camera-chart-legend-item camera-chart-legend-item--alt"><i></i>ALT</span><span class="camera-chart-legend-item camera-chart-legend-item--speed"><i></i>SPEED</span></div></div><div class="camera-chart-plot"><canvas id="splitDisplayAltitudeChart"></canvas></div></section>
       <section class="camera-telemetry-chart" aria-label="가속도 및 자이로 차트"><div class="camera-chart-header"><strong class="camera-chart-heading">TELEMETRY</strong><div class="camera-chart-legend"><span class="camera-chart-legend-item camera-chart-legend-item--g"><i></i>G</span><span class="camera-chart-legend-item camera-chart-legend-item--gyro-x"><i></i>X <b id="splitDisplayGyroX">--</b></span><span class="camera-chart-legend-item camera-chart-legend-item--gyro-y"><i></i>Y <b id="splitDisplayGyroY">--</b></span><span class="camera-chart-legend-item camera-chart-legend-item--gyro-z"><i></i>Z <b id="splitDisplayGyroZ">--</b></span></div></div><div class="camera-chart-plot"><canvas id="splitDisplayDynamicsChart"></canvas></div></section>
     </div>
-    <div class="split-monitor-systems" aria-label="링크 품질 및 에어브레이크">
+    <div class="split-monitor-systems" aria-label="링크 품질 및 사출·회수">
       <section class="comm-v3-quality-stage" data-split-quality-stage="1" aria-label="기체 링크 품질">
         <header class="comm-v3-panel-head"><div><span id="splitLinkStage">ROCKET</span><strong>링크 품질</strong></div><em>최근 30초</em></header>
         <div class="comm-v3-metrics" role="group" aria-label="링크 지표 선택">
@@ -72,6 +70,6 @@
         </div>
         <div class="comm-v3-chart"><span id="splitLink1Value" class="comm-v3-chart-value">-- dBm</span><canvas id="splitLink1Chart" aria-label="최근 30초 링크 품질"></canvas></div>
       </section>
-<!-- @include ui/desktop/airbrake-preview.html -->
+<!-- @include ui/desktop/recovery-summary.html -->
     </div>
   </main>

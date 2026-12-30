@@ -166,6 +166,23 @@ const names=parent=>parent.children.map(node=>node.name).join();
   assert.equal(kind({single:true,simEnabled:true}),'');assert.equal(kind({simEnabled:false,connOk:false}),'','without a board the connection is the reason, not GPS');
  }
  {
+  // What ARAEA-I may send: tests over the radio, but no forced ignition there and nothing that fires or changes the board once it is committed.
+  const idle={simEnabled:false,single:true,radio:false,missionStandbyUiActive:false,localTplusActive:false,sequenceActive:false,virtualMissionActive:false,currentSt:0};
+  const k=vm.createContext({...idle,isSingleStageMission:()=>k.single,isFlashLinkGroundUi:()=>k.radio,isFlashLinkGroundStorageUi:()=>false,isFirmwareSequenceRunningState:st=>st===1||st===2});
+  vm.runInContext(['isVehicleCommitted','getCommandRefusal'].map(n=>sourceFunction('flash7-command.js',n)).join(''),k);
+  const why=(path,set={})=>{Object.assign(k,idle,set);return k.getCommandRefusal(path);};
+  const tests=['/pyro_test?ch=2&ms=500&node=1','/countdown_start','/precount?uw=0&cd=10000','/mission_force_timed','/mission_standby'];
+  for(const path of tests)for(const radio of [false,true])assert.equal(why(path,{radio}),'',path);
+  for(const path of ['/ignite','/force_ignite'])assert.deepEqual([why(path),why(path,{radio:true}),why(path,{radio:true,single:false}),why(path,{radio:true,simEnabled:true})],['','ignite','','']);
+  for(const busy of [{missionStandbyUiActive:true},{localTplusActive:true},{sequenceActive:true},{virtualMissionActive:true},{currentSt:2}])for(const radio of [false,true]){
+   const set={...busy,radio};
+   assert.equal(why('/pyro_test?ch=3&ms=500',set),'pyro');assert.equal(why('/firmware/begin?size=1',set),'update');
+   for(const path of ['/set?ign_ms=1000','/set?cd_ms=10000','/set?daq_seq_pyro=1','/set?mission_launch_grace_ms=1&mission_link_loss_ms=2'])assert.equal(why(path,set),'settings',path);
+   for(const path of ['/abort','/sequence_end','/set?safe=1','/set?safe=1&arm_lock=1&inspection=0','/set?arm_lock=1','/set?stream=1','/set?storage_logging=1','/settings','/reset','/buzzer'])assert.equal(why(path,set),'',path+' always goes out');
+   assert.equal(why('/pyro_test?ch=1&ms=500',{...set,single:false}),'','two-stage missions keep their own rules');
+  }
+ }
+ {
   // A refresh is stopped only while there is something to lose, and never without a visible reason.
   const idle={connOk:false,serialConnected:false,wsConnected:false,simEnabled:false,logData:[],currentSt:0,sequenceActive:false,missionStandbyUiActive:false,virtualMissionActive:false,localTplusActive:false,welcome:false,uiSettings:{refreshGuard:true}};
   const g=vm.createContext({...idle,isFirmwareSequenceRunningState:st=>st===1||st===2,isWelcomeStartVisible:()=>g.welcome,t:key=>key,shown:0,showToast(){g.shown++;}});
@@ -181,5 +198,5 @@ const names=parent=>parent.children.map(node=>node.name).join();
   assert.deepEqual(press({connOk:true},'ㄱ',{}),[false,0],'typing the letter is no refresh');assert.deepEqual(press({connOk:true},'p'),[false,0]);
   assert.deepEqual(press({connOk:true,welcome:true},'r'),[false,0],'the start screen hides notices, so the browser asks');
  }
- console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, pyro channels and refusals, launch conditions, forced mission, refresh guard, report lines)');
+ console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, pyro channels and refusals, launch conditions, forced mission, commands kept back, refresh guard, report lines)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

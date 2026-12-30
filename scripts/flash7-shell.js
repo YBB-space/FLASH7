@@ -1315,8 +1315,7 @@
     function ingestStageTelemetryBundle(data, src, isReplaySample, renderUi){
       if(!data || typeof data !== "object") return;
       // A local one-stage flight must not inherit the previous ground link's
-      // selected stage or separation latch. The companion gates its airbrake
-      // feedback by stage, so a retained STAGE 2 would otherwise hold it at 0%.
+      // selected stage or separation latch.
       if(simEnabled && !isReplaySample && /^(SIM|SIMULATION)$/.test(String(src).toUpperCase()) &&
          data.simulation_profile === "araea_i_10000ft"){
         stageTelemetryModeActive = false;
@@ -4486,15 +4485,6 @@
         apogee_m:simState.apogeeM,
         simulation_profile:araeaFlight ? "araea_i_10000ft" : null,
         stage_node_id:araeaFlight ? 1 : null,
-        simulation_airbrake:araeaFlight && (hasFlight || simState.st===1) ? {
-          profile:"araea_i", automatic:true,
-          deploymentPercent:simState.araeaFlight.deployment*100,
-          servoAngleDeg:simState.araeaFlight.servoAngleDeg,
-          targetAltitudeM:ARAEA_FLIGHT_SIM.targetAltitudeM,
-          predictedApogeeM:simState.apogeeMs ? simState.apogeeM :
-            (simState.araeaFlight.mode === "APOGEE_CONTROL" ? simState.araeaFlight.predictedApogeeM : null),
-          phase:flightStep === "braking" ? "BRAKING" : simState.flightPhase
-        } : null,
         flight_phase_ms:Math.max(0, now - (simState.flightPhaseStartedMs || now)),
         deployment_state:araeaFlight && simState.drogueDeployed
           ? (simState.mainDeployed ? 3 : 2)

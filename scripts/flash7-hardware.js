@@ -894,12 +894,14 @@
         return;
       }
       hideForceConfirm();
+      if(refuseCommand("/force_ignite")) return;
       sendCommand({http:"/force_ignite", ser:"FORCE"}, true);
       suppressIgnitionToastUntil = Date.now() + 3000;
       showToast(t("forceRequestedToast", {safety:safetyLineSuffix()}),"ignite");
     }
     function showForceConfirm(){
       hideMobileControlsPanel();
+      if(refuseCommand("/force_ignite")) return;
       if(lockoutLatched){
         showToast(t("lockoutForceDenied"), "error");
         return;

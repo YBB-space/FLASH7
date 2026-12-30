@@ -21,15 +21,21 @@ const gyroRecoveryState={source:"",deployedMs:null,mainMs:null,landedMs:null,cha
 
 function resetGyroRecovery(){Object.assign(gyroRecoveryState,{source:"",deployedMs:null,mainMs:null,landedMs:null,channel:0});}
 
+// What the board reports: bit 3 is a failed first ejection, bit 5 the second ejection and bit 6 its failure
+// (as in the flight report and the mission sequence).
+function readEjectionReport(data){
+  const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0;
+  return {deployment,primary:deployment>=2 && !(flags&(1<<3)),secondary:(deployment>=3 || !!(flags&(1<<5))) && !(flags&(1<<6))};
+}
+
 // Received telemetry (live or replay). First ejection opens the drogue, a second one the main canopy.
 function updateGyroRecoverySignals(data,now=Date.now()){
   const state=gyroRecoveryState;
   if(simEnabled && !isReplayDataSourceActive && !isReplayScreenActive) return;
   if(state.source!=="signal"){resetGyroRecovery();state.source="signal";}
-  const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0,phase=Number(data?.flight_phase_code)||0;
-  const primary=(deployment>=2 && !(flags&(1<<3))) || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
-  // Bit 5 reports the second ejection, bit 6 its failure (as in the flight report and the mission sequence).
-  const secondary=((deployment>=3 || flags&(1<<5)) && !(flags&(1<<6))) || missionAlarmSignalsSecondaryDeployment(data) ||
+  const report=readEjectionReport(data),{deployment}=report,phase=Number(data?.flight_phase_code)||0;
+  const primary=report.primary || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
+  const secondary=report.secondary || missionAlarmSignalsSecondaryDeployment(data) ||
     (parachuteDeployLatched && state.channel>0 && parachuteDeployChannel!==state.channel);
   if(deployment===0 && phase===0 && !primary && !secondary){
     // Boards that report only a relay pulse keep phase 0, so the pulse stays latched until the next countdown.

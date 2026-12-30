@@ -2859,6 +2859,7 @@
     // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
     async function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = getSequenceIgnitionChannel();
+      if(getCommandRefusal("/set?daq_seq_pyro=" + channel)) return;
       const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
       if(!reply.refused) return;
       addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");

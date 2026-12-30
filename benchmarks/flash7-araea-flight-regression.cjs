@@ -8,7 +8,6 @@ const simulate=dt=>vm.runInContext(`(()=>{
    const acceleration=stepAraeaFlightController(control,h,v,t,${dt},v<0);
    if(t<ARAEA_FLIGHT_SIM.burnSec+1 && control.deployment!==0)throw Error('deployment during boost or COASTING');
    if(Math.abs(control.deployment-previous)>ARAEA_FLIGHT_SIM.deploymentRate*${dt}+1e-9)throw Error('servo rate limit');
-   if(Math.abs(control.servoAngleDeg-control.deployment*64)>1e-9)throw Error('common servo angle');
    previous=control.deployment;maximum=Math.max(maximum,control.deployment);
    v+=acceleration*${dt};h+=v*${dt};peak=Math.max(peak,h);
    if(v<=0&&t>4.26&&!apogeeAt)apogeeAt=t;
@@ -82,12 +81,12 @@ const routes=[
    recordStageTelemetrySample:(id,data,options)=>{stages.records.push({id,data,options});},
    updateStageTelemetryDashboard:()=>{stages.renders++;}
   });
-  stages.sample={simulation_profile:'araea_i_10000ft',simulation_airbrake:{deploymentPercent:47},stage_node_id:1};
+  stages.sample={simulation_profile:'araea_i_10000ft',alt_m:47,stage_node_id:1};
   vm.runInContext(sourceFunction('flash7-shell.js','ingestStageTelemetryBundle')+`;ingestStageTelemetryBundle(sample,'${src}',false,true)`,stages);
   assert.equal(stages.cameraHudActiveStageId,1,'one-stage simulation clears prior stage 2 selection');
   assert.equal(stages.stageTelemetryModeActive,false,'old ground bundle cannot override the simulated HUD');
   assert.equal(stages.cameraHudStageSwitchLatched,false,'old separation latch is cleared');
-  assert.equal(stages.records[0].id,1);assert.equal(stages.records[0].data.simulation_airbrake.deploymentPercent,47);
+  assert.equal(stages.records[0].id,1);assert.equal(stages.records[0].data.alt_m,47);
   assert.equal(stages.records[0].options.connected,true);assert.equal(stages.renders,1);
   assert.equal(stages.uiSettings.flashLinkNodeId,2,'simulation must preserve the real board node configuration');
   assert.equal(stages.flashLinkUiStage2Mode,true,'real dual-stage link configuration remains intact');

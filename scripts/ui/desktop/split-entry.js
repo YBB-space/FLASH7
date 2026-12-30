@@ -91,9 +91,10 @@ function buildDesktopSplitLinkQuality(includeHistory){
   })};
 }
 
-// ARAEA-I follows the ten flight states of its PDR (p.93), here with the countdown and the ignition after STANDBY.
+// ARAEA-I follows the flight states of its PDR (p.93) with the countdown and the ignition after STANDBY. The ejection
+// and the descent of a parachute are two states there and one step here.
 const SINGLE_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","braking","apogee",
-  "drogue-ejection","drogue-descent","main-ejection","main-descent","landed"]);
+  "drogue","main","landed"]);
 const TWO_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","separation","ejection","descent","landed"]);
 function buildDesktopMissionTimeline(data, options = {}){
   const steps=(options.singleStage ? SINGLE_STAGE_MISSION_STEPS : TWO_STAGE_MISSION_STEPS).slice();
@@ -108,11 +109,12 @@ function buildDesktopMissionTimeline(data, options = {}){
   else if(phase===4) active="landed";
   const primary=deployment>=2 && !(flags & (1<<3)),secondaryFlag=!!(flags & (1<<5)),secondaryFailed=!!(flags & (1<<6));
   if(options.singleStage){
-    // The simulation names its step. A board sends five phases and its ejections: no BRAKING, no end of an ejection.
+    // The simulation names its step. A board sends five phases and its ejections: no BRAKING.
     const main=(deployment>=3 || secondaryFlag) && !secondaryFailed;
-    if(steps.includes(data.flight_step)) active=data.flight_step;
-    else if(active==="descent") active=main ? "main-descent" : (primary ? "drogue-descent" : "apogee");
-    else if(active!=="landed" && (main || primary)) active=main ? "main-ejection" : "drogue-ejection";
+    const named=String(data.flight_step || "").replace(/-(ejection|descent)$/,"");
+    if(steps.includes(named)) active=named;
+    else if(active!=="landed" && (main || primary)) active=main ? "main" : "drogue";
+    else if(active==="descent") active="apogee";
   }else if(!Number.isFinite(phase) || phase<3){
     if(secondaryFlag && !secondaryFailed) active="ejection";
     else if(primary) active="separation";
@@ -139,23 +141,23 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const rates = readCameraGyroRates(getActiveGyroTelemetryData(snapshot.sample));
   const selected = stageTelemetryModeActive ? stageTelemetryStore[cameraHudActiveStageId] : null;
   const hasData = !stageTelemetryModeActive || !!selected?.valid;
+  const singleStage = snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission();
   const finite = value=>hasData && value != null && Number.isFinite(Number(value)) ? Number(value) : null;
   return {
     receivedAt:snapshot.receivedAt || 0, source:snapshot.source || "",
     simulation:!!simEnabled && !isReplayDataSourceActive && !isReplayScreenActive,
-    airbrake:simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
-      snapshot.sample && snapshot.sample.simulation_profile === "araea_i_10000ft"
-      ? snapshot.sample.simulation_airbrake : null,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
     mission:(el.missionName?.value || selectedMotorName || DEFAULT_MISSION_NAME).trim(),
     state:values.stateText || "--", countdown:(el.cameraHudTimerTag?.textContent || "T-") + " " + (el.cameraHudCountdown?.textContent || "00:00"),
-    altitude:finite(values.altitudeM), speed:finite(values.speedMps), gforce:finite(values.gforceG),
+    altitude:finite(values.altitudeM), speed:finite(values.speedMps),
+    mach:getFlightMach(finite(values.speedMps),finite(values.altitudeM)), gforce:finite(values.gforceG),
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
-      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission(),
+      singleStage,
       countdownTotalMs:(Number(uiSettings.countdownSec) || 10)*1000
     }),
+    flightRecord:buildFlightRecordSnapshot(),
     linkQuality:buildDesktopSplitLinkQuality(includeHistory)
   };
 }

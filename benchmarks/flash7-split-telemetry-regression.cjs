@@ -17,6 +17,7 @@ vm.runInContext(read("scripts/ui/shared/link-quality.js"),context);
 const views = read("scripts/flash7-views.js");
 vm.runInContext(views.slice(views.indexOf("function getDashboardStageLinkSnapshot("),views.indexOf("function syncDashboardStageLinkMetrics(")),context);
 vm.runInContext(read("scripts/ui/shared/araea-flight-sim.js"),context);
+vm.runInContext(read("scripts/ui/shared/flight-record.js"),context);
 vm.runInContext(read("scripts/ui/desktop/split-entry.js"),context);
 const buildLink = vm.runInContext("buildDesktopSplitLinkQuality",context);
 const buildQuick = vm.runInContext("buildDesktopSplitQuickData",context);
@@ -84,21 +85,23 @@ assert.equal(timeline({deployment_state:2,deployment_flags:8},available).active,
 assert.equal(timeline({deployment_flags:32},available).active,"ejection");
 assert.equal(timeline({deployment_flags:96},available).active,"standby");
 assert.equal(timeline({flight_phase_code:4,deployment_flags:32},available).active,"landed","landing wins over old deployment bits");
-// One stage: the ten flight states of PDR p.93 with the countdown and the ignition after STANDBY.
+// One stage: the flight states of PDR p.93 with the countdown and the ignition; each parachute is one step.
 const sample={st:0,flight_phase_code:2},one={available:true,singleStage:true},single=timeline(sample,one);
-assert.deepEqual(Array.from(single.steps),["standby","count","ignition","powered","coasting","braking","apogee","drogue-ejection","drogue-descent","main-ejection","main-descent","landed"]);
-assert.equal(single.active,"coasting");assert.equal(single.progress,4/11);
+assert.deepEqual(Array.from(single.steps),["standby","count","ignition","powered","coasting","braking","apogee","drogue","main","landed"]);
+assert.equal(single.active,"coasting");assert.equal(single.progress,4/9);
 assert.equal(timeline({st:0,flight_phase_code:2,flight_step:"braking"},one).active,"braking","the simulation names its step");
 assert.equal(timeline({st:0,flight_phase_code:2,flight_step:"separation"},one).active,"coasting","an unknown step falls back to the board phase");
 assert.equal(timeline({st:0,flight_phase_code:2,flight_step:"braking"},available).active,"coasting","two-stage missions keep their own steps");
 for(const [data,active] of [
   [{st:0},"standby"],[{st:2},"ignition"],[{flight_phase_code:1},"powered"],[{flight_phase_code:3},"apogee"],
-  [{flight_phase_code:3,deployment_state:2},"drogue-descent"],[{flight_phase_code:3,deployment_state:2,deployment_flags:8},"apogee"],
-  [{flight_phase_code:3,deployment_state:3},"main-descent"],[{flight_phase_code:3,deployment_state:2,deployment_flags:32},"main-descent"],
-  [{flight_phase_code:3,deployment_state:3,deployment_flags:64},"drogue-descent"],[{flight_phase_code:4,deployment_state:3},"landed"],
-  [{deployment_state:2},"drogue-ejection"],[{deployment_state:3},"main-ejection"],[{deployment_state:2,deployment_flags:8},"standby"]
+  [{flight_phase_code:3,deployment_state:2},"drogue"],[{flight_phase_code:3,deployment_state:2,deployment_flags:8},"apogee"],
+  [{flight_phase_code:3,deployment_state:3},"main"],[{flight_phase_code:3,deployment_state:2,deployment_flags:32},"main"],
+  [{flight_phase_code:3,deployment_state:3,deployment_flags:64},"drogue"],[{flight_phase_code:4,deployment_state:3},"landed"],
+  [{deployment_state:2},"drogue"],[{deployment_state:3},"main"],[{deployment_state:2,deployment_flags:8},"standby"],
+  [{flight_phase_code:3,flight_step:"drogue-ejection"},"drogue"],[{flight_phase_code:3,flight_step:"drogue-descent"},"drogue"],
+  [{flight_phase_code:3,flight_step:"main-ejection"},"main"],[{flight_phase_code:3,flight_step:"main-descent"},"main"]
 ]) assert.equal(timeline(data,one).active,active,JSON.stringify(data));
-assert.equal(timeline({st:1,td:5000},one).progress,1.5/11);
+assert.equal(timeline({st:1,td:5000},one).progress,1.5/9);
 assert.equal(available.singleStage,undefined);assert.equal(timeline(sample,available).steps.length,9,"two-stage missions keep nine steps");
 assert.equal(timeline(sample,{available:false}).active,null,"unavailable telemetry has no fabricated active phase");
 assert.deepEqual(sample,{st:0,flight_phase_code:2},"timeline derivation cannot mutate the received sample");

@@ -87,7 +87,7 @@ for(let tick=0;tick<18000;tick++){
 }
 // The flight passes the states of PDR p.93 in order (the simulated motor lights at T-0) and reports its ejections like a board.
 assert.deepEqual(steps,['count','powered','coasting','braking','apogee','drogue-ejection','drogue-descent','main-ejection','main-descent','landed']);
-near((entered.braking.ms-entered.coasting.ms)/1000,1,.05);assert.equal(entered.braking.sample.simulation_airbrake.phase,'BRAKING');assert.equal(entered.coasting.sample.simulation_airbrake.phase,'COASTING');
+near((entered.braking.ms-entered.coasting.ms)/1000,1,.05);
 near((entered['drogue-ejection'].sim.drogueDeployedMs-entered.apogee.sim.apogeeMs)/1000,1,.021);
 assert.ok(entered['main-ejection'].sample.alt_m<=457.2&&entered['main-ejection'].sample.alt_m>455,'main at 1,500 ft');
 near(entered['main-ejection'].previous.vertical_speed_mps,-24.8,.05);near(entered.landed.previous.vertical_speed_mps,-6.1,2);assert.ok(Math.abs(entered.landed.previous.vertical_speed_mps)<6.1);

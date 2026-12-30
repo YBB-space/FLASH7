@@ -226,6 +226,8 @@
         status = firmwareUpdateValidationError;
       }else if(firmwareUpdateFile && !firmwareUpdateBuffer){
         status = "펌웨어 파일을 검사하고 있습니다…";
+      }else if(firmwareUpdateBuffer && getCommandRefusal("/firmware/begin")){
+        status = "미션 대기, 시퀀스, 비행이 끝난 뒤에 업데이트할 수 있습니다.";
       }else if(firmwareUpdateBuffer && remoteNode === 0 && !readiness.idle){
         status = readiness.missionWaiting
           ? "미션 대기 상태를 먼저 해제하세요."
@@ -244,6 +246,7 @@
           "is-ready",
           !!firmwareUpdateBuffer &&
           (remoteNode > 0 || readiness.idle) &&
+          !getCommandRefusal("/firmware/begin") &&
           readiness.connected);
       }
       if(el.firmwareUpdateStart){
@@ -252,6 +255,7 @@
           !firmwareUpdateBuffer ||
           !firmwareUpdateSha256 ||
           (remoteNode === 0 && !readiness.idle) ||
+          !!getCommandRefusal("/firmware/begin") ||
           !readiness.connected);
       }
     }

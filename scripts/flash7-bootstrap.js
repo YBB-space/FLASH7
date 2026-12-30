@@ -3748,6 +3748,7 @@
     }
 
     async function runHardwarePyroTest(channel, durationOverrideMs){
+      if(refuseCommand("/pyro_test")) return;
       const ch = normalizePyroChannel(channel, 1);
       let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
       if(!isFinite(durMs)){
@@ -3764,7 +3765,8 @@
       if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
       const targetStage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
       const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
-      if(!ok) return;
+      // The vehicle may have started while the operator was asked.
+      if(!ok || refuseCommand("/pyro_test")) return;
       const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
       showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " " + pyroChannelLabel(ch) + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
       const reply = await sendPyroCommand(path, true);
@@ -3961,6 +3963,7 @@
 
     async function applyIgnitionTime(){
       if(!uiSettings || !el.ignTimeInput) return;
+      if(refuseCommand("/set?ign_ms=")) return applySettingsToUI();
       const before = uiSettings.ignDurationMs;
       const ignMs = clampSettingInt(el.ignTimeInput.value, IGNITION_MS_RANGE, uiSettings.ignDurationMs || IGNITION_MS_RANGE.fallback);
       el.ignTimeInput.value = ignMs;
@@ -3977,6 +3980,7 @@
 
     async function applyCountdownTime(){
       if(!uiSettings || !el.countdownSecInput) return;
+      if(refuseCommand("/set?cd_ms=")) return applySettingsToUI();
       const before = uiSettings.countdownSec;
       const cdSec = clampSettingInt(el.countdownSecInput.value, COUNTDOWN_SEC_RANGE, uiSettings.countdownSec || COUNTDOWN_SEC_RANGE.fallback);
       el.countdownSecInput.value = cdSec;
@@ -4009,6 +4013,7 @@
 
     async function applyMissionTimingSettings(){
       if(!uiSettings) return;
+      if(refuseCommand("/set?mission_timing=")) return applySettingsToUI();
       MISSION_BOARD_SETTINGS.forEach((setting)=>{
         const parsed = Number(el[setting.input] && el[setting.input].value);
         uiSettings[setting.key] = clampToRange(setting, isFinite(parsed) ? parsed : setting.fallback);

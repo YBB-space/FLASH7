@@ -6793,8 +6793,7 @@ function requestMobileMockup3dMesh(){
     function ingestStageTelemetryBundle(data, src, isReplaySample, renderUi){
       if(!data || typeof data !== "object") return;
       // A local one-stage flight must not inherit the previous ground link's
-      // selected stage or separation latch. The companion gates its airbrake
-      // feedback by stage, so a retained STAGE 2 would otherwise hold it at 0%.
+      // selected stage or separation latch.
       if(simEnabled && !isReplaySample && /^(SIM|SIMULATION)$/.test(String(src).toUpperCase()) &&
          data.simulation_profile === "araea_i_10000ft"){
         stageTelemetryModeActive = false;
@@ -9964,15 +9963,6 @@ function requestMobileMockup3dMesh(){
         apogee_m:simState.apogeeM,
         simulation_profile:araeaFlight ? "araea_i_10000ft" : null,
         stage_node_id:araeaFlight ? 1 : null,
-        simulation_airbrake:araeaFlight && (hasFlight || simState.st===1) ? {
-          profile:"araea_i", automatic:true,
-          deploymentPercent:simState.araeaFlight.deployment*100,
-          servoAngleDeg:simState.araeaFlight.servoAngleDeg,
-          targetAltitudeM:ARAEA_FLIGHT_SIM.targetAltitudeM,
-          predictedApogeeM:simState.apogeeMs ? simState.apogeeM :
-            (simState.araeaFlight.mode === "APOGEE_CONTROL" ? simState.araeaFlight.predictedApogeeM : null),
-          phase:flightStep === "braking" ? "BRAKING" : simState.flightPhase
-        } : null,
         flight_phase_ms:Math.max(0, now - (simState.flightPhaseStartedMs || now)),
         deployment_state:araeaFlight && simState.drogueDeployed
           ? (simState.mainDeployed ? 3 : 2)
@@ -13188,6 +13178,7 @@ function updateDaqMockUi(force){
     // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
     async function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = getSequenceIgnitionChannel();
+      if(getCommandRefusal("/set?daq_seq_pyro=" + channel)) return;
       const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
       if(!reply.refused) return;
       addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
@@ -19320,15 +19311,21 @@ const gyroRecoveryState={source:"",deployedMs:null,mainMs:null,landedMs:null,cha
 
 function resetGyroRecovery(){Object.assign(gyroRecoveryState,{source:"",deployedMs:null,mainMs:null,landedMs:null,channel:0});}
 
+// What the board reports: bit 3 is a failed first ejection, bit 5 the second ejection and bit 6 its failure
+// (as in the flight report and the mission sequence).
+function readEjectionReport(data){
+  const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0;
+  return {deployment,primary:deployment>=2 && !(flags&(1<<3)),secondary:(deployment>=3 || !!(flags&(1<<5))) && !(flags&(1<<6))};
+}
+
 // Received telemetry (live or replay). First ejection opens the drogue, a second one the main canopy.
 function updateGyroRecoverySignals(data,now=Date.now()){
   const state=gyroRecoveryState;
   if(simEnabled && !isReplayDataSourceActive && !isReplayScreenActive) return;
   if(state.source!=="signal"){resetGyroRecovery();state.source="signal";}
-  const deployment=Number(data?.deployment_state)||0,flags=Number(data?.deployment_flags)||0,phase=Number(data?.flight_phase_code)||0;
-  const primary=(deployment>=2 && !(flags&(1<<3))) || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
-  // Bit 5 reports the second ejection, bit 6 its failure (as in the flight report and the mission sequence).
-  const secondary=((deployment>=3 || flags&(1<<5)) && !(flags&(1<<6))) || missionAlarmSignalsSecondaryDeployment(data) ||
+  const report=readEjectionReport(data),{deployment}=report,phase=Number(data?.flight_phase_code)||0;
+  const primary=report.primary || parachuteDeployLatched || missionAlarmSignalsPrimaryDeployment(data);
+  const secondary=report.secondary || missionAlarmSignalsSecondaryDeployment(data) ||
     (parachuteDeployLatched && state.channel>0 && parachuteDeployChannel!==state.channel);
   if(deployment===0 && phase===0 && !primary && !secondary){
     // Boards that report only a relay pulse keep phase 0, so the pulse stays latched until the next countdown.
@@ -19622,6 +19619,132 @@ function syncGyroRecoveryNote(visible){
   if(note) note.hidden=!visible || gyroRecoveryState.source!=="signal";
 }
 
+/* Flight record for the RECOVERY panel of the telemetry view: peaks, ejection outputs, descent speed and the distance
+ * from the launch point. Read only. The main screen keeps it, so a display that joins late still gets the whole flight. */
+const FLIGHT_RECORD = Object.freeze({
+  gapMs:1500,          // after a longer pause the moment of an event is only approximate
+  positionAgeMs:5000,  // older GPS fixes are shown as the last known position
+  // Allowed descent speed of a one-stage mission: IREC DTEG 6.3.3 under the Drogue, 6.4.3 under the Main.
+  // ui/desktop/recovery-summary.html shows the two upper limits.
+  drogueMinMps:20, drogueMaxMps:40, mainMaxMps:11,
+  warningHoldMs:1000,  // a warning needs the speed to stay outside for this long (assumption)
+  openingMs:5000       // time a canopy gets to reach its speed (assumption)
+});
+function createFlightRecord(source = ""){
+  return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null,
+    inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0,
+    descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
+}
+let flightRecord = createFlightRecord();
+
+function flightRecordSource(){
+  return isReplayDataSourceActive || isReplayScreenActive ? "replay" : simEnabled ? "sim" : "live";
+}
+// "fast", "slow" or null. The fall before the Drogue output has the upper limit only: it starts at zero.
+function checkFlightDescent(record, now){
+  if(record.descentMps == null) return null;
+  const opened = output=>!!output && now - output.receivedMs >= FLIGHT_RECORD.openingMs;
+  if(record.main) return record.descentMps > FLIGHT_RECORD.mainMaxMps && opened(record.main) ? "fast" : null;
+  if(record.descentMps > FLIGHT_RECORD.drogueMaxMps) return "fast";
+  return record.descentMps < FLIGHT_RECORD.drogueMinMps && opened(record.drogue) ? "slow" : null;
+}
+
+// Clears the flight, not what is known about the board: its last state, its signals and where it stands.
+function clearFlightRecord(){
+  const {seenMs, st, phase, primary, secondary, padCandidate} = flightRecord;
+  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate});
+}
+
+// One received sample as plain values; unknown ones are null. "now" is the clock of the source (recorded time in a replay).
+function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, verticalSpeedMps, boardApogeeM, position, primary, secondary, channel, singleStage}){
+  if(flightRecord.source !== source) flightRecord = createFlightRecord(source);
+  const previous = flightRecord, first = previous.seenMs == null, late = first || now - previous.seenMs > FLIGHT_RECORD.gapMs;
+  const used = previous.inFlight || previous.launchMs != null || !!previous.drogue || !!previous.main;
+  const ignition = st === 2 && previous.st !== 2, liftoff = phase === 1 && previous.phase === 0;
+  // A new flight starts with a countdown, or with ignition or lift-off when the igniter is not fired by the app.
+  if(used && (st === 1 || (ignition && previous.st !== 1) || (liftoff && (previous.landed || previous.drogue)) ||
+     (source === "sim" && st === 0 && phase === 0 && previous.inFlight))) clearFlightRecord();
+  const record = flightRecord;
+
+  if(record.launchMs == null && !late && (ignition || liftoff)) record.launchMs = now;
+  if(phase === 0 && position) record.padCandidate = position;
+  if(phase >= 1 && !record.inFlight){
+    record.inFlight = true;
+    record.pad = record.padCandidate;
+  }
+  if(record.inFlight && phase >= 1 && phase <= 3){
+    if(altitudeM != null) record.peakAltitudeM = Math.max(altitudeM, record.peakAltitudeM ?? altitudeM);
+    if(speedMps != null){
+      record.peakSpeedMps = Math.max(speedMps, record.peakSpeedMps ?? speedMps);
+      record.peakMach = Math.max(calculateFlightMach(record, speedMps, altitudeM), record.peakMach ?? 0);
+    }
+  }
+  // The board keeps its own apogee, which survives a radio gap at the top.
+  if(record.inFlight && phase >= 3 && boardApogeeM > 0) record.peakAltitudeM = Math.max(boardApogeeM, record.peakAltitudeM ?? boardApogeeM);
+
+  // An output counts when it appears. One that was already there with the first sample has no known time.
+  const output = ()=>({receivedMs:now, altitudeM:first ? null : altitudeM, approximate:!first && late,
+    seconds:first || record.launchMs == null ? null : (now - record.launchMs) / 1000});
+  if(primary && !record.primary && !record.drogue){ record.drogue = output(); record.firstChannel = channel; }
+  if(secondary && !record.secondary && !record.main) record.main = output();
+
+  record.landed = phase === 4;
+  record.descentMps = phase === 3 && verticalSpeedMps != null ? Math.max(0, -verticalSpeedMps) : null;
+  const warning = singleStage ? checkFlightDescent(record, now) : null;
+  if(warning !== record.warning) Object.assign(record, {warning, warningSinceMs:warning ? now : null});
+
+  if(position){ record.position = position; record.positionMs = now; }
+  Object.assign(record, {seenMs:now, st, phase, primary, secondary});
+}
+
+// Collects those values from a telemetry sample. Two-stage missions report their ejections through stage 1.
+function recordFlightTelemetry(data, motionData, {now, st, phaseInfo, altitudeM, speedMps}){
+  const finite = value=>value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+  const singleStage = isSingleStageMission(), signals = (stageTelemetryModeActive && stageTelemetryStore[1].data) || data;
+  const report = readEjectionReport(signals), channel = parachuteDeployLatched ? parachuteDeployChannel : 0;
+  const phase = phaseInfo ? FLIGHT_PHASE_CODE_NAMES.indexOf(phaseInfo.phase) : -1;
+  const reportedRate = readTelemetryVerticalSpeedMps(motionData);
+  const geo = Number(motionData.gps_fix ?? 1) !== 0 && !(Number(motionData.gps_age_ms) > FLIGHT_RECORD.positionAgeMs)
+    ? extractTelemetryGeo(motionData, {koreaOnly:false}) : null;
+  updateFlightRecord({
+    source:flightRecordSource(), now, st, phase:phase < 0 ? null : phase, singleStage, channel,
+    altitudeM:finite(altitudeM), speedMps:finite(speedMps), boardApogeeM:finite(motionData.apogee_m),
+    verticalSpeedMps:finite(Number.isFinite(reportedRate) ? reportedRate : phaseInfo?.verticalSpeedMps),
+    position:geo ? {lat:geo.lat, lon:geo.lon, altM:finite(geo.alt)} : null,
+    primary:report.primary || channel > 0 || (!singleStage && missionAlarmSignalsPrimaryDeployment(signals)),
+    secondary:report.secondary || (channel > 0 && flightRecord.firstChannel > 0 && channel !== flightRecord.firstChannel) ||
+      (!singleStage && missionAlarmSignalsSecondaryDeployment(signals))
+  });
+}
+
+// Mach number in the standard atmosphere. The speed of sound follows the height above sea level: launch point plus altitude.
+function calculateFlightMach(record, speedMps, altitudeM){
+  const launchPoint = record.pad || record.padCandidate;
+  const heightM = Math.max(0, Math.min(11000, (launchPoint?.altM || 0) + (altitudeM || 0)));
+  return speedMps / (20.0468 * Math.sqrt(288.15 - .0065 * heightM));
+}
+function getFlightMach(speedMps, altitudeM){
+  if(speedMps == null) return null;
+  return calculateFlightMach(flightRecord.source === flightRecordSource() ? flightRecord : createFlightRecord(), speedMps, altitudeM);
+}
+
+// Part of the display snapshot. null before the flight and when the record belongs to another data source.
+function buildFlightRecordSnapshot(){
+  const record = flightRecord;
+  if(record.source !== flightRecordSource() || !(record.inFlight || record.drogue || record.main)) return null;
+  const output = item=>item && {seconds:item.seconds, altitudeM:item.altitudeM, approximate:item.approximate};
+  const range = record.inFlight && record.pad && record.position
+    ? window.Flash7.recovery.bearingDistance(record.pad, record.position) : null;
+  return {
+    inFlight:record.inFlight, landed:record.landed, peakAltitudeM:record.peakAltitudeM, peakSpeedMps:record.peakSpeedMps, peakMach:record.peakMach,
+    drogue:output(record.drogue), main:output(record.main),
+    descentMps:record.descentMps,
+    descentWarning:record.warning && record.seenMs - record.warningSinceMs >= FLIGHT_RECORD.warningHoldMs ? record.warning : null,
+    launchPointKnown:!!record.pad, distanceM:range ? range.distanceM : null, bearingDeg:range ? range.bearingDeg : null,
+    positionOld:!!range && record.seenMs - record.positionMs > FLIGHT_RECORD.positionAgeMs
+  };
+}
+
 /* Flight overview plots. Each physical unit has its own scale; gyro axes share one. */
 const CAMERA_CHART_COLORS = Object.freeze({
   altitude:"#d5dde4", speed:"#92aec1", gforce:"#bcb6a6",
@@ -19790,19 +19913,19 @@ function drawCameraTelemetryChart(canvas, definitions, options){
 
 /* Frontend demonstration only. No board protocol or actuator commands. Altitudes are AGL.
  * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
- * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Brake travel p.118, canopies p.132-133.
+ * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Canopies p.132-133.
  * The Main opens where both RRC3+ fire it, at 1,500 ft (team decision of 2026-12-30, p.91).
  * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
 const ARAEA_FLIGHT_SIM = Object.freeze({
   targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
   gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
   bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
-  servoTravelDeg:64, deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
+  deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
   drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1, ejectionStateMs:2000
 });
 
 function createAraeaFlightController(){
-  return {deployment:0, target:0, servoAngleDeg:0, predictedApogeeM:0, nextControlSec:0, mode:"STOWED"};
+  return {deployment:0, target:0, nextControlSec:0, mode:"STOWED"};
 }
 
 // Flight state of the PDR (p.93), as a step of the mission sequence.
@@ -19878,8 +20001,6 @@ function stepAraeaFlightController(control, altitude, velocity, elapsedSec, dt, 
   const change = Math.max(-ARAEA_FLIGHT_SIM.deploymentRate*dt,
     Math.min(ARAEA_FLIGHT_SIM.deploymentRate*dt,control.target-control.deployment));
   control.deployment = Math.max(0,Math.min(1,control.deployment+change));
-  control.servoAngleDeg = control.deployment*ARAEA_FLIGHT_SIM.servoTravelDeg;
-  if(coasting) control.predictedApogeeM = predictAraeaApogee(altitude,velocity,control.deployment);
   // Thrust averaged over the step that ends now, so that the flight does not depend on the step length.
   const from = elapsedSec-dt, burning = Math.max(0,Math.min(1,(ARAEA_FLIGHT_SIM.burnSec-from)/dt));
   const u = Math.max(0,(from+burning*dt*.5)/ARAEA_FLIGHT_SIM.burnSec);
@@ -20263,6 +20384,10 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
   const text=(v,n=80)=>typeof v==='string'?v.slice(0,n):'';
   const timestamp=v=>value(v,0,Number.MAX_SAFE_INTEGER);
   const vec=v=>[0,1,2].map(i=>value(Array.isArray(v)?v[i]:null));
+  const output=v=>v?{seconds:value(v.seconds,0,86400),altitudeM:value(v.altitudeM,-1000,1000000),approximate:v.approximate===true}:null;
+  const flightRecord=v=>v&&typeof v==='object'?{inFlight:v.inFlight===true,landed:v.landed===true,peakAltitudeM:value(v.peakAltitudeM,-1000,1000000),peakSpeedMps:value(v.peakSpeedMps,0,10000),peakMach:value(v.peakMach,0,50),
+    drogue:output(v.drogue),main:output(v.main),descentMps:value(v.descentMps,0,1500),descentWarning:['fast','slow'].includes(v.descentWarning)?v.descentWarning:null,
+    launchPointKnown:v.launchPointKnown===true,distanceM:value(v.distanceM,0,1e8),bearingDeg:value(v.bearingDeg,0,360),positionOld:v.positionOld===true}:null;
   function normalize(input){
     if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==1)return null;
     const s=input.telemetry,r=input.recovery;if(!s||!r||![1,2].includes(s.stageId))return null;
@@ -20270,10 +20395,10 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
     const timeline=s.timeline||{},steps=Array.isArray(timeline.steps)?timeline.steps.slice(0,12).filter(p=>typeof p==='string').map(p=>text(p,20)):[];
     const link=s.linkQuality||{};
     return {version:1,runId:text(input.runId,64),sentAt:timestamp(input.sentAt),sampleAgeMs:value(input.sampleAgeMs,0,86400000)??86400000,
-      telemetry:{receivedAt:timestamp(s.receivedAt),source:text(s.source,12),connected:s.connected===true,simulation:s.simulation===true,stageId:s.stageId,mission:text(s.mission),state:text(s.state,40),countdown:text(s.countdown,24),altitude:value(s.altitude),speed:value(s.speed),gforce:value(s.gforce),gyro:vec(s.gyro),
+      telemetry:{receivedAt:timestamp(s.receivedAt),source:text(s.source,12),connected:s.connected===true,simulation:s.simulation===true,stageId:s.stageId,mission:text(s.mission),state:text(s.state,40),countdown:text(s.countdown,24),altitude:value(s.altitude),speed:value(s.speed),mach:value(s.mach,0,50),gforce:value(s.gforce),gyro:vec(s.gyro),
         quick:{connection:text(quick.connection),chip:text(quick.chip,20),perf:text(quick.perf,20),power:text(quick.power,20),storage:text(quick.storage,24),delaySeconds:value(quick.delaySeconds,0,3600),arm:text(quick.arm,24),armLocked:quick.armLocked===true,pyro:text(quick.pyro,40),attitude:vec(quick.attitude)},
         timeline:{steps,active:text(timeline.active,20),progress:value(timeline.progress,0,1)},
-        airbrake:s.simulation===true&&s.airbrake?{deploymentPercent:value(s.airbrake.deploymentPercent,0,100),servoAngleDeg:value(s.airbrake.servoAngleDeg,0,180),predictedApogeeM:value(s.airbrake.predictedApogeeM,0),mode:text(s.airbrake.mode,20)}:null,
+        flightRecord:flightRecord(s.flightRecord),
         linkQuality:{now:timestamp(link.now),stages:Array.isArray(link.stages)?link.stages.slice(0,2).map(p=>({stageId:p.stageId===2?2:1,time:timestamp(p.time),available:p.available===true,rssi:value(p.rssi,-150,0),loss:value(p.loss,0,100),hz:value(p.hz,0,1000)})):[]}},
       recovery:{phase:text(r.phase,30),altitudeM:value(r.altitudeM,-1000,1000000),verticalSpeedMps:value(r.verticalSpeedMps,-1500,1500),chuteCommanded:r.chuteCommanded===true,chuteConfirmed:r.chuteConfirmed===true,
         gps:{lat:value(gps.lat,-90,90),lon:value(gps.lon,-180,180),alt:value(gps.alt,-1000,1000000),fix:gps.fix===true,ageMs:value(gps.ageMs,0,86400000),accuracyM:value(gps.accuracyM,0,10000)}}};
@@ -21210,10 +21335,8 @@ function initMissionOperations(appScope) {
             coasting: 'COASTING',
             braking: 'COASTING',
             apogee: 'DESCENT',
-            'drogue-ejection': 'EJECTION',
-            'drogue-descent': 'DESCENT',
-            'main-ejection': 'EJECTION',
-            'main-descent': 'DESCENT',
+            drogue: 'DESCENT',
+            main: 'DESCENT',
             descent: 'DESCENT',
             landed: 'LANDED',
             ejection: 'EJECTION'
@@ -21691,9 +21814,10 @@ function buildDesktopSplitLinkQuality(includeHistory){
   })};
 }
 
-// ARAEA-I follows the ten flight states of its PDR (p.93), here with the countdown and the ignition after STANDBY.
+// ARAEA-I follows the flight states of its PDR (p.93) with the countdown and the ignition after STANDBY. The ejection
+// and the descent of a parachute are two states there and one step here.
 const SINGLE_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","braking","apogee",
-  "drogue-ejection","drogue-descent","main-ejection","main-descent","landed"]);
+  "drogue","main","landed"]);
 const TWO_STAGE_MISSION_STEPS = Object.freeze(["standby","count","ignition","powered","coasting","separation","ejection","descent","landed"]);
 function buildDesktopMissionTimeline(data, options = {}){
   const steps=(options.singleStage ? SINGLE_STAGE_MISSION_STEPS : TWO_STAGE_MISSION_STEPS).slice();
@@ -21708,11 +21832,12 @@ function buildDesktopMissionTimeline(data, options = {}){
   else if(phase===4) active="landed";
   const primary=deployment>=2 && !(flags & (1<<3)),secondaryFlag=!!(flags & (1<<5)),secondaryFailed=!!(flags & (1<<6));
   if(options.singleStage){
-    // The simulation names its step. A board sends five phases and its ejections: no BRAKING, no end of an ejection.
+    // The simulation names its step. A board sends five phases and its ejections: no BRAKING.
     const main=(deployment>=3 || secondaryFlag) && !secondaryFailed;
-    if(steps.includes(data.flight_step)) active=data.flight_step;
-    else if(active==="descent") active=main ? "main-descent" : (primary ? "drogue-descent" : "apogee");
-    else if(active!=="landed" && (main || primary)) active=main ? "main-ejection" : "drogue-ejection";
+    const named=String(data.flight_step || "").replace(/-(ejection|descent)$/,"");
+    if(steps.includes(named)) active=named;
+    else if(active!=="landed" && (main || primary)) active=main ? "main" : "drogue";
+    else if(active==="descent") active="apogee";
   }else if(!Number.isFinite(phase) || phase<3){
     if(secondaryFlag && !secondaryFailed) active="ejection";
     else if(primary) active="separation";
@@ -21739,23 +21864,23 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const rates = readCameraGyroRates(getActiveGyroTelemetryData(snapshot.sample));
   const selected = stageTelemetryModeActive ? stageTelemetryStore[cameraHudActiveStageId] : null;
   const hasData = !stageTelemetryModeActive || !!selected?.valid;
+  const singleStage = snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission();
   const finite = value=>hasData && value != null && Number.isFinite(Number(value)) ? Number(value) : null;
   return {
     receivedAt:snapshot.receivedAt || 0, source:snapshot.source || "",
     simulation:!!simEnabled && !isReplayDataSourceActive && !isReplayScreenActive,
-    airbrake:simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
-      snapshot.sample && snapshot.sample.simulation_profile === "araea_i_10000ft"
-      ? snapshot.sample.simulation_airbrake : null,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
     mission:(el.missionName?.value || selectedMotorName || DEFAULT_MISSION_NAME).trim(),
     state:values.stateText || "--", countdown:(el.cameraHudTimerTag?.textContent || "T-") + " " + (el.cameraHudCountdown?.textContent || "00:00"),
-    altitude:finite(values.altitudeM), speed:finite(values.speedMps), gforce:finite(values.gforceG),
+    altitude:finite(values.altitudeM), speed:finite(values.speedMps),
+    mach:getFlightMach(finite(values.speedMps),finite(values.altitudeM)), gforce:finite(values.gforceG),
     gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
-      singleStage:snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission(),
+      singleStage,
       countdownTotalMs:(Number(uiSettings.countdownSec) || 10)*1000
     }),
+    flightRecord:buildFlightRecordSnapshot(),
     linkQuality:buildDesktopSplitLinkQuality(includeHistory)
   };
 }
@@ -24352,6 +24477,7 @@ function bindPlatformLayoutEvents(scope){
       resetSequenceState();
       resetParachuteDeployState();
       resetGyroPathTracking();
+      flightRecord = createFlightRecord();
       resetReplayMissionRuntime();
       showSequenceIdle();
       autoScrollChart = true;
@@ -29969,6 +30095,8 @@ function bindPlatformLayoutEvents(scope){
         status = firmwareUpdateValidationError;
       }else if(firmwareUpdateFile && !firmwareUpdateBuffer){
         status = "펌웨어 파일을 검사하고 있습니다…";
+      }else if(firmwareUpdateBuffer && getCommandRefusal("/firmware/begin")){
+        status = "미션 대기, 시퀀스, 비행이 끝난 뒤에 업데이트할 수 있습니다.";
       }else if(firmwareUpdateBuffer && remoteNode === 0 && !readiness.idle){
         status = readiness.missionWaiting
           ? "미션 대기 상태를 먼저 해제하세요."
@@ -29987,6 +30115,7 @@ function bindPlatformLayoutEvents(scope){
           "is-ready",
           !!firmwareUpdateBuffer &&
           (remoteNode > 0 || readiness.idle) &&
+          !getCommandRefusal("/firmware/begin") &&
           readiness.connected);
       }
       if(el.firmwareUpdateStart){
@@ -29995,6 +30124,7 @@ function bindPlatformLayoutEvents(scope){
           !firmwareUpdateBuffer ||
           !firmwareUpdateSha256 ||
           (remoteNode === 0 && !readiness.idle) ||
+          !!getCommandRefusal("/firmware/begin") ||
           !readiness.connected);
       }
     }
@@ -32184,6 +32314,10 @@ function bindPlatformLayoutEvents(scope){
       if(!isFastReplaySeek) recordIncomingSampleToApp(data, src, isReplaySample);
       const {ascentAccelG, quickTotalAccelG, firmwareFlightPhaseInfo, flightPhaseInfo, quickAltitudeRateMps} =
         measureFlightPhase(motionTelemetryData, {quickAltitudeM, quickSpeedMps}, timeMs);
+      recordFlightTelemetry(data, motionTelemetryData, {
+        now:isReplaySample ? timeMs : nowOk, st:sequenceStateCode, phaseInfo:flightPhaseInfo,
+        altitudeM:quickAltitudeM, speedMps:quickSpeedMps
+      });
       if(!stageTelemetryModeActive){
         updateGyroPathFromTelemetry(motionTelemetryData, timeMs, {
           altitudeM:quickAltitudeM,
@@ -40634,12 +40768,14 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       hideForceConfirm();
+      if(refuseCommand("/force_ignite")) return;
       sendCommand({http:"/force_ignite", ser:"FORCE"}, true);
       suppressIgnitionToastUntil = Date.now() + 3000;
       showToast(t("forceRequestedToast", {safety:safetyLineSuffix()}),"ignite");
     }
     function showForceConfirm(){
       hideMobileControlsPanel();
+      if(refuseCommand("/force_ignite")) return;
       if(lockoutLatched){
         showToast(t("lockoutForceDenied"), "error");
         return;
@@ -44061,6 +44197,37 @@ function bindPlatformLayoutEvents(scope){
         return {ok:false, status:0, reason};
       }
     }
+    // ARAEA-I on a real board (team decision of 2026-12-30). Pyro and sequence tests may go over the radio, so that
+    // people can stand back, but never while the vehicle waits for its launch or flies. The motor has an igniter of
+    // its own, so the radio carries no forced ignition.
+    function isVehicleCommitted(){
+      return missionStandbyUiActive || localTplusActive || sequenceActive || virtualMissionActive ||
+        isFirmwareSequenceRunningState(currentSt);
+    }
+    function getCommandRefusal(path){
+      if(simEnabled || !isSingleStageMission()) return "";
+      if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundStorageUi() ? "ignite" : "";
+      if(!isVehicleCommitted()) return "";
+      if(/^\/pyro_test\b/.test(path)) return "pyro";
+      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|mission_\w+)=/.test(path)) return "settings";
+      if(/^\/firmware\//.test(path)) return "update";
+      return "";
+    }
+    const COMMAND_REFUSAL_TEXTS = Object.freeze({
+      ignite:"무선 연결에서는 강제 점화를 할 수 없습니다\n모터는 별도 점화기로 점화합니다. 점화 채널을 시험하려면 파이로 제어에서 CH1을 고르세요.",
+      pyro:"지금은 파이로 시험을 할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 시험하세요.",
+      settings:"지금은 보드 설정을 바꿀 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 저장하세요.",
+      update:"지금은 펌웨어를 업데이트할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요."
+    });
+    // True when the command must not go out; the operator is told why.
+    function refuseCommand(path){
+      const refusal = getCommandRefusal(path);
+      if(!refusal) return false;
+      showToast(COMMAND_REFUSAL_TEXTS[refusal], "error", {key:"command-refused-" + refusal, duration:6000});
+      addLogLine("Command not sent :: " + path + " :: " + refusal, "SAFE");
+      return true;
+    }
+
     async function sendCommand(cmd, logIt){
       if(simEnabled){
         handleSimCommand(cmd);
@@ -44080,6 +44247,7 @@ function bindPlatformLayoutEvents(scope){
         showToast(t("lockoutCmdDenied", {name}), "error");
         return {ok:false, reason:"LOCKOUT"};
       }
+      if(refuseCommand(normalizedPath || serLine)) return {ok:false, reason:"NOT_ALLOWED_NOW"};
 
       const canSerialTx = !!(serialEnabled && serialConnected && serLine && (serialTxEnabled || isCoreConfigCmd));
       const apiBase = getApiBaseForCommands();
@@ -48093,6 +48261,7 @@ function bindPlatformLayoutEvents(scope){
     }
 
     async function runHardwarePyroTest(channel, durationOverrideMs){
+      if(refuseCommand("/pyro_test")) return;
       const ch = normalizePyroChannel(channel, 1);
       let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
       if(!isFinite(durMs)){
@@ -48109,7 +48278,8 @@ function bindPlatformLayoutEvents(scope){
       if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
       const targetStage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
       const ok = await askHardwarePyroConfirm(ch, durMs, targetStage);
-      if(!ok) return;
+      // The vehicle may have started while the operator was asked.
+      if(!ok || refuseCommand("/pyro_test")) return;
       const path = hardwareControlPathForNode("/pyro_test?ch=" + ch + "&ms=" + durMs, targetStage);
       showToast("파이로 테스트 명령을 보냅니다\n" + missionStageNameKo(targetStage) + " " + pyroChannelLabel(ch) + "에 " + durMs + "ms 동안 전기가 흐릅니다. 접근하지 마세요.", "warn", {key:"hardware-pyro-fire-ch" + ch, duration:2400});
       const reply = await sendPyroCommand(path, true);
@@ -48306,6 +48476,7 @@ function bindPlatformLayoutEvents(scope){
 
     async function applyIgnitionTime(){
       if(!uiSettings || !el.ignTimeInput) return;
+      if(refuseCommand("/set?ign_ms=")) return applySettingsToUI();
       const before = uiSettings.ignDurationMs;
       const ignMs = clampSettingInt(el.ignTimeInput.value, IGNITION_MS_RANGE, uiSettings.ignDurationMs || IGNITION_MS_RANGE.fallback);
       el.ignTimeInput.value = ignMs;
@@ -48322,6 +48493,7 @@ function bindPlatformLayoutEvents(scope){
 
     async function applyCountdownTime(){
       if(!uiSettings || !el.countdownSecInput) return;
+      if(refuseCommand("/set?cd_ms=")) return applySettingsToUI();
       const before = uiSettings.countdownSec;
       const cdSec = clampSettingInt(el.countdownSecInput.value, COUNTDOWN_SEC_RANGE, uiSettings.countdownSec || COUNTDOWN_SEC_RANGE.fallback);
       el.countdownSecInput.value = cdSec;
@@ -48354,6 +48526,7 @@ function bindPlatformLayoutEvents(scope){
 
     async function applyMissionTimingSettings(){
       if(!uiSettings) return;
+      if(refuseCommand("/set?mission_timing=")) return applySettingsToUI();
       MISSION_BOARD_SETTINGS.forEach((setting)=>{
         const parsed = Number(el[setting.input] && el[setting.input].value);
         uiSettings[setting.key] = clampToRange(setting, isFinite(parsed) ? parsed : setting.fallback);

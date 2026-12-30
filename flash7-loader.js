@@ -31,6 +31,7 @@
       "ui/shared/scene3d-ground-view.js",
       "ui/shared/scene3d-auto-view.js",
       "ui/shared/scene3d-parachute.js",
+      "ui/shared/flight-record.js",
       "ui/shared/flight-charts.js",
       "ui/shared/araea-flight-sim.js",
       "ui/shared/countdown-audio.js",

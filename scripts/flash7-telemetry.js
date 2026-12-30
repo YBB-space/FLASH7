@@ -1377,6 +1377,10 @@
       if(!isFastReplaySeek) recordIncomingSampleToApp(data, src, isReplaySample);
       const {ascentAccelG, quickTotalAccelG, firmwareFlightPhaseInfo, flightPhaseInfo, quickAltitudeRateMps} =
         measureFlightPhase(motionTelemetryData, {quickAltitudeM, quickSpeedMps}, timeMs);
+      recordFlightTelemetry(data, motionTelemetryData, {
+        now:isReplaySample ? timeMs : nowOk, st:sequenceStateCode, phaseInfo:flightPhaseInfo,
+        altitudeM:quickAltitudeM, speedMps:quickSpeedMps
+      });
       if(!stageTelemetryModeActive){
         updateGyroPathFromTelemetry(motionTelemetryData, timeMs, {
           altitudeM:quickAltitudeM,
