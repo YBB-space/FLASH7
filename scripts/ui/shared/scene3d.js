@@ -25,6 +25,14 @@ function smoothGyroStep(low,high,value){
 }
 
 // Home studio light in clip space: from is the home panel, to is the canvas showing it.
+// Two triangles per segment between neighbouring rings; add(stop,index) places one corner.
+function addGyroRingTriangles(stops,segments,add){
+  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
+    const a=stops[ring],b=stops[ring+1];
+    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
+  }
+}
+
 function buildWelcomeBackdropGeometry(from,to,opacity){
   const sx=from.width/to.width,sy=from.height/to.height;
   const cx=2*(from.left+from.width/2-to.left)/to.width-1,cy=1-2*(from.top+from.height/2-to.top)/to.height;
@@ -34,10 +42,7 @@ function buildWelcomeBackdropGeometry(from,to,opacity){
     const angle=index/segments*Math.PI*2;
     pos.push(cx+Math.cos(angle)*stop[0]*sx,cy+Math.sin(angle)*stop[0]*sy,0);col.push(stop[1],stop[2],stop[3],opacity);
   };
-  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
-    const a=stops[ring],b=stops[ring+1];
-    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
-  }
+  addGyroRingTriangles(stops,segments,add);
   return {pos,col,count:pos.length/3};
 }
 

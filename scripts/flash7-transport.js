@@ -747,16 +747,6 @@
       const upper = raw.toUpperCase();
       if(upper.startsWith("ACK ")){
         const msg = raw.slice(4).trim();
-        const scale = parseLoadcellReplyValue(msg, "SCALE");
-        if(scale != null){
-          lastLoadcellScale = scale;
-          updateLoadcellCalcPanel(lastLoadcellCalWeight);
-        }
-        const offset = parseLoadcellReplyValue(msg, "OFFSET");
-        if(offset != null){
-          lastLoadcellOffset = offset;
-          updateLoadcellCalcPanel(lastLoadcellCalWeight);
-        }
         const spiStatusInfo = parseSpiFlashStatusAckMessage(msg);
         if(spiStatusInfo){
           updateSpiFlashStatusUi(spiStatusInfo, null);

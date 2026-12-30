@@ -24,7 +24,7 @@ function node(){const classes=new Set();return{hidden:false,disabled:false,textC
   serialEnabled:true,serialConnected:false,serialConnectedRole:'ground',serialConnectBusy:false,serialSessionId:1,
   connOk:false,wsConnected:false,lastOkMs:now,latestTelemetry:{},DISCONNECT_GRACE_MS:3000,
   simEnabled:false,isReplayScreenActive:false,isReplayDataSourceActive:false,welcomeDashboardEntered:false,welcomeBoardSearchBusy:false,
-  welcomeConnectCompleted:false,welcomeConnectionVerifiedAtMs:0,welcomeConnectAttempted:false,welcomeDiscoveryEpoch:0,
+  welcomeConnectAttempted:false,welcomeDiscoveryEpoch:0,
   uiSettings:{opMode:'flight',selectedMission:'araea_i'},BUILTIN_MISSION_PROFILES:{araea_i:{name:'ARAEA-I'}},normalizeSelectedMission:value=>value||'araea_i',window:{__flashSetActiveView:view=>assert.equal(view,'Dashboard')},
   setFlashLinkDisplayDataMode(){},saveSettings(){},applySettingsToUI(){},syncSimulationModeLabels(){},resetDaqMockState(){},
   setSimEnabled:on=>{c.simEnabled=on;simulationStarts.push(c.uiSettings.opMode);},
@@ -36,7 +36,7 @@ function node(){const classes=new Set();return{hidden:false,disabled:false,textC
  c.ensureGyroTerrain=()=>{};
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/dom-helpers.js'),'utf8')+fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/welcome-screen.js'),'utf8'),c);
  for(const name of ['isVerifiedBoardTransportConnected','isSupportedBoardTelemetry','welcomeConnectedBoardRole','connectedBoardRoleLabel',
-  'isWelcomeAvionicsConnected','isWelcomeConnectionReady','markWelcomeConnectionReady','clearWelcomeConnectionReady',
+  'isWelcomeAvionicsConnected','isWelcomeConnectionReady',
   'syncWelcomePrimaryAction','syncWelcomeConnectCopy','setWelcomeConnectStatus','syncWelcomeConnectScreen','enterWelcomeDashboard','handleWelcomePrimaryAction','startWelcomeSimulation']){
   vm.runInContext(sourceFunction('flash7-shell.js',name),c);
  }

@@ -97,7 +97,7 @@
   html.sim-active.mode-daq body.daq-simulation-main .page-wrap{overflow:hidden!important}
   html.sim-active.mode-daq .daq-console{display:grid;height:calc(100dvh - 70px);min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:74px minmax(0,1fr);gap:14px;padding-bottom:0;overflow:hidden}
   .daq-console .daq-console-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,28vw,420px);min-height:0;gap:14px}
-  .daq-console .daq-pid-panel{--daq-pid-head-height:56px;display:grid;grid-template-rows:56px minmax(0,1fr);min-height:0}
+  .daq-console .daq-pid-panel{display:grid;grid-template-rows:56px minmax(0,1fr);min-height:0}
   .daq-console .daq-pid-stage{height:auto;min-height:0;padding:12px}
   .daq-console .daq-pid-svg{height:100%;max-height:100%}
   .daq-console .daq-side-stack{grid-template-rows:minmax(0,1fr);height:100%;min-height:0;align-content:stretch}
@@ -127,7 +127,6 @@
   .daq-console .daq-sequence-track>i{min-width:4px;margin:0 5px}
   .daq-console .daq-sequence-track>span em{font-size:8px}
   .daq-console .daq-sequence-panel h2,.daq-console .daq-sequence-panel>header>div{font-size:10px}
-  .daq-console .daq-pid-panel{--daq-pid-head-height:64px}
   .daq-console .daq-pid-panel>.daq-panel-head{min-height:64px;align-items:center;flex-wrap:nowrap}
   .daq-console .daq-pid-head-tools{gap:6px}
   .daq-console .daq-pid-stage{display:block;place-items:start;text-align:left;min-height:0;overflow:auto;padding:12px;overscroll-behavior-x:contain}

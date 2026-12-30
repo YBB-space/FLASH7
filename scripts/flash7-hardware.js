@@ -8,16 +8,12 @@
     let loadcellStabilitySamples = [];
     let loadcellStabilityStartedMs = 0;
     let loadcellStabilizedAtMs = 0;
-    const LOADCELL_SCALE_FALLBACK = 6510.0;
 
-    let pendingLoadcellWeight = null;
-    let pendingLoadcellZero = false;
     const REBOOT_WAIT_AUTO_HIDE_MS = 5000;
     const REBOOT_RECOVERY_POLL_MS = 650;
     const REBOOT_RECOVERY_FIRST_PING_MS = 900;
     const REBOOT_RECOVERY_PING_TIMEOUT_MS = 800;
     const REBOOT_RECOVERY_HARD_RELOAD_MS = 10000;
-    let loadcellStabilityFailed = false;
     const LOADCELL_SERIAL_REPLY_TIMEOUT_MS = 3000;
     const GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS = 3200;
     const LOADCELL_CALIBRATION_SUPPORTED = true;
@@ -429,7 +425,6 @@
       loadcellStabilitySamples = [];
       loadcellStabilityStartedMs = Date.now();
       loadcellStabilizedAtMs = 0;
-      loadcellStabilityFailed = false;
     }
     function updateLoadcellWorkflowUi(){
       clearLoadcellDialogStateClasses();
@@ -571,45 +566,7 @@
       const n = Number(m[1]);
       return isFinite(n) ? n : null;
     }
-    function estimateLoadcellScale(weight){
-      const w = Number(weight);
-      if(!(isFinite(w) && w > 0)) return null;
-      const currentKgf = Number(lastThrustKgf);
-      if(!isFinite(currentKgf)) return null;
-      const refScale = (lastLoadcellScale != null && isFinite(lastLoadcellScale))
-        ? Number(lastLoadcellScale)
-        : LOADCELL_SCALE_FALLBACK;
-      if(!(isFinite(refScale) && refScale > 0)) return null;
-      const predicted = (currentKgf * refScale) / w;
-      return isFinite(predicted) ? predicted : null;
-    }
-    function updateLoadcellCalcPanel(weight){
-      const w = (isFinite(Number(weight)) && Number(weight) > 0) ? Number(weight) : null;
-      if(el.loadcellWeightPreview){
-        el.loadcellWeightPreview.textContent = (w != null) ? (w.toFixed(3) + " kg") : "--";
-      }
-      if(el.loadcellScaleValue){
-        const saved = (lastLoadcellScale != null && isFinite(lastLoadcellScale)) ? Number(lastLoadcellScale) : null;
-        const estimated = (w != null) ? estimateLoadcellScale(w) : null;
-        const viewScale = (estimated != null) ? estimated : saved;
-        const prefix = (saved == null && estimated != null) ? "~ " : "";
-        el.loadcellScaleValue.textContent = (viewScale != null && isFinite(viewScale))
-          ? (prefix + Number(viewScale).toFixed(6))
-          : "--";
-      }
-      if(el.loadcellOffsetValue){
-        el.loadcellOffsetValue.textContent = (lastLoadcellOffset != null && isFinite(lastLoadcellOffset))
-          ? String(Math.round(lastLoadcellOffset))
-          : "--";
-      }
-    }
     function refreshLoadcellInputPreview(){
-      const raw = el.loadcellWeightInput ? el.loadcellWeightInput.value : "";
-      const weight = parseFloat(raw || "");
-      if(isFinite(weight) && weight > 0){
-        lastLoadcellCalWeight = weight;
-      }
-      updateLoadcellCalcPanel(weight);
       if(loadcellModalStage === LOADCELL_MODAL_STAGE_WEIGHT){
         updateLoadcellWorkflowUi();
       }
@@ -623,12 +580,9 @@
       setOverlayVisible(el.loadcellOverlay, true);
       clearLoadcellDialogStateClasses();
       if(el.loadcellWeightInput) el.loadcellWeightInput.value = "";
-      pendingLoadcellWeight = null;
-      pendingLoadcellZero = false;
       loadcellWarningMode = "";
       const initialDisplayValue = (lastLoadcellOffsetValid === 0) ? 0 : lastThrustKgf;
       updateLoadcellLiveValue(initialDisplayValue);
-      updateLoadcellCalcPanel(lastLoadcellCalWeight);
       startLoadcellStabilizationStep();
       requestAnimationFrame(()=>{
         refreshLoadcellInputPreview();
@@ -658,7 +612,6 @@
     }
     function hideLoadcellWarning(){
       if(el.loadcellDialog) el.loadcellDialog.classList.remove("show-warning");
-      pendingLoadcellZero = false;
       loadcellWarningMode = "";
     }
     async function sendGyroZeroCommand(path){
@@ -765,11 +718,9 @@
       return await sendBoardActionHttp(path);
     }
     async function saveLoadcellCalibration(weight){
-      lastLoadcellCalWeight = weight;
       if(simEnabled){
         addLogLine(t("loadcellSaveLog", {weight:weight.toFixed(3)}), "CFG");
         showToast(t("loadcellSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(weight);
         hideLoadcellWarning();
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_COMPLETE);
         return;
@@ -778,11 +729,9 @@
       const result = await sendLoadcellCommand(path, "SCALE=");
       if(result.ok){
         const nextScale = parseLoadcellReplyValue(result.reason, "SCALE");
-        if(nextScale != null) lastLoadcellScale = nextScale;
         addLogLine(t("loadcellSaveLog", {weight:weight.toFixed(3)}), "CFG");
         if(nextScale != null) addLogLine("Loadcell SCALE=" + Number(nextScale).toFixed(6), "CFG");
         showToast(t("loadcellSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(weight);
         hideLoadcellWarning();
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_COMPLETE);
       }else{
@@ -815,7 +764,6 @@
       if(simEnabled){
         addLogLine(t("loadcellZeroSaveLog"), "CFG");
         showToast(t("loadcellZeroSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(lastLoadcellCalWeight);
         lastLoadcellOffsetValid = 1;
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_NOISE);
         return;
@@ -823,12 +771,10 @@
       const result = await sendLoadcellCommand("/loadcell_zero", "OFFSET=");
       if(result.ok){
         const nextOffset = parseLoadcellReplyValue(result.reason, "OFFSET");
-        if(nextOffset != null) lastLoadcellOffset = nextOffset;
         lastLoadcellOffsetValid = 1;
         addLogLine(t("loadcellZeroSaveLog"), "CFG");
         if(nextOffset != null) addLogLine("Loadcell OFFSET=" + Math.round(nextOffset), "CFG");
         showToast(t("loadcellZeroSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(lastLoadcellCalWeight);
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_NOISE);
       }else{
         addLogLine("Loadcell zero failed: " + result.reason, "ERR");
@@ -841,11 +787,8 @@
         return;
       }
       const applyResetState = ()=>{
-        lastLoadcellScale = LOADCELL_SCALE_FALLBACK;
-        lastLoadcellOffset = 0;
         lastLoadcellOffsetValid = 0;
         lastLoadcellNoiseDeadband = LOADCELL_NOISE_DB_FALLBACK;
-        updateLoadcellCalcPanel(null);
         updateLoadcellLiveValue(0);
       };
       if(simEnabled){
@@ -883,7 +826,6 @@
       forceSlideEl.style.setProperty("--slide-x", "0px");
       forceSlideEl.style.setProperty("--slide-pct", "0%");
       forceSlideActive = false;
-      updateTabletAbortButton();
       forceSlidePointerId = null;
       forceSlideDragOffset = 0;
     }
@@ -1277,7 +1219,7 @@
       rebootConfirmWaiting = true;
       rebootConfirmStartedMs = Date.now();
       rebootWaitForRemoteLink =
-        isFlashLinkGroundUi() || isFlashLinkGroundStorageUi();
+        isFlashLinkGroundUi() || isFlashLinkGroundModeSelected();
       rebootRemoteLinkDropped = false;
       // In A.I LINK ground mode only the selected avionics node reboots.
       // Keep the ground WebSocket alive so the UI can observe link recovery.

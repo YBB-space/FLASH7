@@ -74,7 +74,7 @@ feed(100,{phase:1,speedMps:308,altitudeM:700});feed(200,{phase:2,speedMps:200,al
 // What a telemetry sample is read as.
 const views=read('scripts/flash7-views.js'),cut=(from,to)=>views.slice(views.indexOf('    function '+from),views.indexOf('    function '+to));
 const parachute=read('scripts/ui/shared/scene3d-parachute.js');
-vm.runInContext(cut('extractTelemetryGeo(','extractTelemetryLatLon(')+cut('readTelemetryVerticalSpeedMps(','updateDerivedFlightPhase(')+
+vm.runInContext(read('scripts/flash7-core.js').match(/^    function firstFiniteNumber\([\s\S]*?^    \}\n/m)[0]+cut('extractTelemetryGeo(','extractTelemetryLatLon(')+cut('readTelemetryVerticalSpeedMps(','updateDerivedFlightPhase(')+
   parachute.slice(parachute.indexOf('function readEjectionReport('),parachute.indexOf('// Received telemetry (live or replay)')),c);
 Object.assign(c,{single:true,isSingleStageMission:()=>c.single,stageTelemetryModeActive:false,stageTelemetryStore:{1:{data:null}},parachuteDeployLatched:false,parachuteDeployChannel:2,
   FLIGHT_PHASE_CODE_NAMES:['PRE_FLIGHT','POWERED_FLIGHT','COASTING','DESCENT','LANDED'],alarm:false,missionAlarmSignalsPrimaryDeployment:()=>c.alarm,missionAlarmSignalsSecondaryDeployment:()=>false});

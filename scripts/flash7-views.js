@@ -99,9 +99,8 @@
       }
     });
     const silentExceptionState = {};
-    const VIRTUAL_MISSION_CH1_MS = 2000;
-    const VIRTUAL_MISSION_CH2_MS = 3000;
-    const VIRTUAL_MISSION_COMPLETE_MS = 4500;
+    const VIRTUAL_MISSION_END_MS = 1500; // after the second output
+    let virtualMissionTimes = {ch1Ms:0, ch2Ms:0};
     let virtualMissionStartMs = 0;
     let virtualMissionTimer = null;
     let virtualMissionCh1Logged = false;
@@ -3232,18 +3231,11 @@
     }
     function readTelemetryVerticalSpeedMps(data){
       if(!data || typeof data !== "object") return NaN;
-      const candidates = [
+      return firstFiniteNumber([
         data.vertical_speed_mps, data.verticalSpeedMps,
         data.flight_vertical_speed_mps, data.flightVerticalSpeedMps,
         data.climb_rate_mps, data.climbRateMps
-      ];
-      for(let i=0;i<candidates.length;i++){
-        const raw = candidates[i];
-        if(raw == null || (typeof raw === "string" && raw.trim() === "")) continue;
-        const value = Number(raw);
-        if(isFinite(value)) return value;
-      }
-      return NaN;
+      ]);
     }
     function updateDerivedFlightPhase(altitudeM, speedMps, specificForceG, nowMs){
       const now = nowMs || Date.now();
@@ -5067,13 +5059,6 @@
           btn.setAttribute("aria-disabled", blocked ? "true" : "false");
         });
       }
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        const blocked = isTabletPanelModeBlocked();
-        el.replayOpenBtns.forEach(btn=>{
-          btn.classList.toggle("disabled", blocked);
-          btn.setAttribute("aria-disabled", blocked ? "true" : "false");
-        });
-      }
       updateInspectionPill();
       updateMobileControlPills();
       syncMobileControlButtons();
@@ -5245,9 +5230,6 @@
       const controlsActive = replayToolsActive || (!isMobileLayout() &&
         document.documentElement.classList.contains("control-drawer-open") &&
         !panelModeActive);
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>btn.classList.toggle("is-active", replayActive));
-      }
       if(el.controlsToggleBtns && el.controlsToggleBtns.length){
         el.controlsToggleBtns.forEach(btn=>{
           btn.classList.toggle("is-active", controlsActive);
@@ -5365,9 +5347,6 @@
       const label = isTplus ? "STOP" : "ABORT";
       tplusUiActive = !!isTplus;
       if(el.abortBtn) el.abortBtn.textContent = label;
-      if(el.mobileAbortBtn) el.mobileAbortBtn.textContent = label;
-      if(el.tabletAbortBtn) el.tabletAbortBtn.textContent = label;
-      updateTabletAbortButton();
       updateDesktopNavAbortButton();
     }
 
@@ -5862,14 +5841,22 @@
       }
     }
 
+    // The firmware runs the forced mission with the times stored on the board.
+    function getForcedMissionTimes(){
+      const ch1Ms = Math.max(0, Number(uiSettings.missionStage1SeparationBackupMs) || 0);
+      return {ch1Ms, ch2Ms:ch1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0)};
+    }
+    function formatForcedMissionSeconds(ms){
+      return String(Number((ms / 1000).toFixed(2))) + "초";
+    }
+
     function updateMissionStandbyReviewValues(){
       const single = isSingleStageMission();
       syncMissionStageLabels();
       const sec = value=>(Math.max(0, Number(value) || 0) / 1000).toFixed(1) + " s";
-      const forceS1Ms = Math.max(0, Number(uiSettings.missionStage1SeparationBackupMs) || 0);
-      const forceS2Ms = forceS1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0);
-      if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (forceS1Ms / 1000).toFixed(1);
-      if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (forceS2Ms / 1000).toFixed(1);
+      const force = getForcedMissionTimes();
+      if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (force.ch1Ms / 1000).toFixed(1);
+      if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (force.ch2Ms / 1000).toFixed(1);
       if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH" + ARAEA_PYRO.drogue : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
       if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH" + ARAEA_PYRO.main : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
       if(el.missionReviewS1Separation){
@@ -5996,32 +5983,32 @@
       if(el.countdown) el.countdown.textContent = timeLabel;
       if(el.countdownMobile) el.countdownMobile.textContent = timeLabel;
       
-      void (Math.min(1, elapsedMs / VIRTUAL_MISSION_CH2_MS));
       syncMobileSequenceTime();
 
+      const {ch1Ms, ch2Ms} = virtualMissionTimes;
       const single = isSingleStageMission();
       const drogueCh = single ? ARAEA_PYRO.drogue : 1, mainCh = single ? ARAEA_PYRO.main : 2;
       let statusText = "시간 기반 강제 미션 실행 중";
       let statusPillText = "FORCED";
-      if(elapsedMs >= VIRTUAL_MISSION_CH2_MS){
+      if(elapsedMs >= ch2Ms){
         statusText = "강제 CH" + mainCh + " · " + (single ? MAIN_EJECTION_LABEL : "회수 시퀀스");
         statusPillText = "CH" + mainCh;
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
-          addLogLine("강제 미션 CH" + mainCh + " 시점 도달 · T+3.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + mainCh + " 시점 도달 · T+" + (ch2Ms / 1000).toFixed(3) + " s", "MISSION");
           showToast(single
-            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH" + mainCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
-            : "이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
+            ? "이륙 " + formatForcedMissionSeconds(ch2Ms) + " 후: " + MAIN_EJECTION_LABEL + "(CH" + mainCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 " + formatForcedMissionSeconds(ch2Ms) + " 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
-      }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
+      }else if(elapsedMs >= ch1Ms){
         statusText = "강제 CH" + drogueCh + " · " + (single ? DROGUE_EJECTION_LABEL : "단분리 시퀀스");
         statusPillText = "CH" + drogueCh;
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
-          addLogLine("강제 미션 CH" + drogueCh + " 시점 도달 · T+2.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + drogueCh + " 시점 도달 · T+" + (ch1Ms / 1000).toFixed(3) + " s", "MISSION");
           showToast(single
-            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH" + drogueCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
-            : "이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
+            ? "이륙 " + formatForcedMissionSeconds(ch1Ms) + " 후: " + DROGUE_EJECTION_LABEL + "(CH" + drogueCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 " + formatForcedMissionSeconds(ch1Ms) + " 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
 
@@ -6049,7 +6036,7 @@
       
       syncExpandedHud();
 
-      if(elapsedMs >= VIRTUAL_MISSION_COMPLETE_MS){
+      if(elapsedMs >= ch2Ms + VIRTUAL_MISSION_END_MS){
         stopVirtualMission("complete");
       }
     }
@@ -6161,11 +6148,12 @@
       }
       virtualMissionActive = true;
       virtualMissionStartMs = Date.now();
+      virtualMissionTimes = getForcedMissionTimes();
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
       const single = isSingleStageMission();
       addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "지상 시험 · 사출 CH" + ARAEA_PYRO.drogue + "·CH" + ARAEA_PYRO.main + " 작동" : "파이로 출력 없음"), "MISSION");
-      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
+      showToast("강제 미션을 요청했습니다\n" + formatForcedMissionSeconds(virtualMissionTimes.ch1Ms) + "와 " + formatForcedMissionSeconds(virtualMissionTimes.ch2Ms) + " 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);

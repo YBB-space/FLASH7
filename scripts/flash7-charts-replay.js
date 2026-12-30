@@ -80,11 +80,7 @@
     }
 
     function calcAscentAccelG(ax, ay, az){
-      const x = Number(ax);
-      const y = Number(ay);
-      const z = Number(az);
-      if(!isFinite(x) || !isFinite(y) || !isFinite(z)) return NaN;
-      return Math.sqrt((x * x) + (y * y) + (z * z)) - 1;
+      return calcTotalAccelG(ax, ay, az) - 1;
     }
 
     function calcTotalAccelG(ax, ay, az){
@@ -697,6 +693,25 @@
       el.mobileChartSelectBtn.textContent = text;
     }
 
+    // Grid of 4 × 3 cells behind a small chart; pad is [top, right, bottom, left].
+    function drawMobileChartPreviewGrid({w:width, h:height, ctx}, [padT, padR, padB, padL], color){
+      const plotW = Math.max(20, width - padL - padR);
+      const plotH = Math.max(20, height - padT - padB);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      const line = (x0, y0, x1, y1)=>{
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      };
+      for(let i=0;i<=3;i++) line(padL, padT + (plotH * i / 3), width - padR, padT + (plotH * i / 3));
+      for(let i=0;i<=4;i++) line(padL + (plotW * i / 4), padT, padL + (plotW * i / 4), height - padB);
+      ctx.restore();
+      return {padL, padT, plotW, plotH};
+    }
+
     function drawMobileChartPreviewLines(canvas, defs){
       const size = ensureCanvasSize(canvas);
       if(!size) return false;
@@ -714,31 +729,7 @@
         .filter(def=>def.values.length >= 2);
       if(!series.length) return false;
 
-      const padL = 4;
-      const padR = 3;
-      const padT = 3;
-      const padB = 4;
-      const plotW = Math.max(20, width - padL - padR);
-      const plotH = Math.max(20, height - padT - padB);
-
-      ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,.075)";
-      ctx.lineWidth = 1;
-      for(let i=0;i<=3;i++){
-        const y = padT + (plotH * i / 3);
-        ctx.beginPath();
-        ctx.moveTo(padL, y);
-        ctx.lineTo(width - padR, y);
-        ctx.stroke();
-      }
-      for(let i=0;i<=4;i++){
-        const x = padL + (plotW * i / 4);
-        ctx.beginPath();
-        ctx.moveTo(x, padT);
-        ctx.lineTo(x, height - padB);
-        ctx.stroke();
-      }
-      ctx.restore();
+      const {padL, padT, plotW, plotH} = drawMobileChartPreviewGrid(size, [3, 3, 4, 4], "rgba(255,255,255,.075)");
 
       series.forEach(def=>{
         const values = def.values;
@@ -777,29 +768,8 @@
       if(!size) return false;
       const {w:width, h:height, ctx} = size;
       ctx.clearRect(0, 0, width, height);
-      const padL = 6;
-      const padR = 6;
-      const padT = 6;
-      const padB = 7;
-      const plotW = Math.max(20, width - padL - padR);
-      const plotH = Math.max(20, height - padT - padB);
+      const {padL, padT, plotW, plotH} = drawMobileChartPreviewGrid(size, [6, 6, 7, 6], "rgba(255,255,255,.085)");
       ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,.085)";
-      ctx.lineWidth = 1;
-      for(let i=0;i<=3;i++){
-        const y = padT + (plotH * i / 3);
-        ctx.beginPath();
-        ctx.moveTo(padL, y);
-        ctx.lineTo(width - padR, y);
-        ctx.stroke();
-      }
-      for(let i=0;i<=4;i++){
-        const x = padL + (plotW * i / 4);
-        ctx.beginPath();
-        ctx.moveTo(x, padT);
-        ctx.lineTo(x, height - padB);
-        ctx.stroke();
-      }
       const defaults = [
         {color:"#22c55e", phase:0.2, amp:0.28, lift:0.54},
         {color:"#38bdf8", phase:1.6, amp:0.22, lift:0.48},
@@ -1103,7 +1073,6 @@
         setIgniteButtonLabel("sequenceStartBtn");
         updateAbortButtonLabel(running);
         updateControlAccessUI(st);
-        updateTabletAbortButton();
         updateVirtualMissionButtonUi();
         return;
       }
@@ -1113,7 +1082,6 @@
         setIgniteButtonLabel("sequenceStartBtn");
         updateAbortButtonLabel(true);
         updateControlAccessUI(st);
-        updateTabletAbortButton();
         updateMobileSequenceStatusLabel(true, st, lockout);
         updateVirtualMissionButtonUi();
         return;
@@ -1170,7 +1138,6 @@
         setIgniteButtonLabel("sequenceStartBtn");
       }
       updateControlAccessUI(st);
-      updateTabletAbortButton();
       updateMobileSequenceStatusLabel(seqActive, st, lockout);
       updateMissionStandbyButtonUi();
       updateVirtualMissionButtonUi();
@@ -1802,6 +1769,8 @@
       if(activeDataSource === next) return;
       activeDataSource = next;
       isReplayDataSourceActive = (next === DATA_SOURCE_REPLAY);
+      // Readings of a recording and of a connected board never fill in for each other.
+      clearBoardReadings();
       if(isReplayDataSourceActive){
         prepareReplayMissionRuntime();
       }else{
@@ -2346,31 +2315,11 @@
       ctx.font = "10px -apple-system,BlinkMacSystemFont,system-ui,sans-serif";
       ctx.textBaseline = "middle";
       ctx.lineWidth = 1;
-      for(let line = 0; line <= 4; line++){
-        const ratio = line / 4;
-        const y = plotTop + (plotHeight * ratio);
-        const value = definition.max - (valueSpan * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(plotLeft, y);
-        ctx.lineTo(plotRight, y);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = "right";
-        ctx.fillText(value.toFixed(definition.digits), plotLeft - 7, y);
-      }
-      for(let line = 0; line <= 4; line++){
-        const ratio = line / 4;
-        const x = plotLeft + (plotWidth * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(x, plotTop);
-        ctx.lineTo(x, plotBottom);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = line === 0 ? "left" : (line === 4 ? "right" : "center");
-        ctx.fillText(formatReplayMs(timeSpan * ratio), x, plotBottom + 15);
-      }
+      drawLinkChartGrid(ctx, {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight}, {
+        rows:4, columns:4, gridColor, textColor, valueGap:7, timeGap:15,
+        valueLabel:ratio=>(definition.max - (valueSpan * ratio)).toFixed(definition.digits),
+        timeLabel:ratio=>formatReplayMs(timeSpan * ratio)
+      });
 
       if(valid.length >= 2){
         const maxPoints = Math.max(120, Math.floor(plotWidth * 2));
@@ -2430,12 +2379,6 @@
         el.replayPanel.setAttribute("aria-hidden", isReplayScreenActive ? "false" : "true");
       }
       syncReplayDockVisibility();
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>{
-          btn.setAttribute("aria-label", "Replay");
-          btn.setAttribute("title", "Replay");
-        });
-      }
       const hasSamples = replayState.samples.length > 0;
       const controlsDisabled = replaySeekProcessing;
       if(el.replayPanel){
@@ -3052,7 +2995,6 @@
     function activateReplayModeAfterSelection(){
       if(el.welcomeConnectScreen && !el.welcomeConnectScreen.classList.contains("hidden")){
         welcomeConnectAttempted = true;
-        markWelcomeConnectionReady();
         setWelcomeConnectStatus("connected", "리플레이");
         setWelcomeConnectVisible(false);
       }
@@ -3275,7 +3217,6 @@
     function returnToWelcomeAfterReplay(){
       welcomeDashboardEntered = false;
       if(!isVerifiedBoardTransportConnected()){
-        clearWelcomeConnectionReady();
         setWelcomeConnectStatus("idle", "연결 대기중");
       }
       syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());

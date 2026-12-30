@@ -205,14 +205,6 @@
     }
 
     function bindReplayFileControls(){
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>{
-          btn.addEventListener("click",()=>{
-            if(isReplayScreenActive) return;
-            showReplayDataPicker();
-          });
-        });
-      }
       replayFileLoader = loadReplayFiles;
       if(el.replayDataPickerClose){
         el.replayDataPickerClose.addEventListener("click",()=>setReplayDataPickerVisible(false));
@@ -528,8 +520,6 @@
       el.alarmHistoryCount = document.getElementById("alarmHistoryCount");
       el.alarmHistoryClear = document.getElementById("alarmHistoryClear");
       el.alarmHistoryList = document.getElementById("alarmHistoryList");
-      el.daqControlEventCount = document.getElementById("daqControlEventCount");
-      el.daqControlEventList = document.getElementById("daqControlEventList");
       el.alarmControlButtons = document.querySelectorAll("[data-control-center-action]");
       el.alarmControlMorePanel = document.getElementById("alarmControlMorePanel");
       el.alarmControlProxyButtons = document.querySelectorAll("[data-control-center-proxy]");
@@ -555,11 +545,10 @@
       el.cameraHudTimerTag = document.getElementById("cameraHudTimerTag");
       el.cameraHudSpeedGauge = document.getElementById("cameraHudSpeedGauge");
       el.cameraHudAltitudeGauge = document.getElementById("cameraHudAltitudeGauge");
-      el.cameraSystemStatusBar = document.getElementById("cameraSystemStatusBar");
       el.cameraSystemClock = document.getElementById("cameraSystemClock");
       el.cameraNotificationsBtn = document.getElementById("cameraNotificationsBtn");
       el.cameraControlsBtn = document.getElementById("cameraControlsBtn");
-      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct", "BatteryFill"].forEach((suffix)=>{
+      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct"].forEach((suffix)=>{
         el["cameraStage" + suffix] = document.getElementById("cameraStage" + suffix);
       });
     }
@@ -567,15 +556,12 @@
     function cacheCameraAndMapElements(){
       el.webcamPanel = document.getElementById("webcamPanel");
       el.webcamVideo = document.getElementById("webcamVideo");
-      el.webcamSimImage = document.getElementById("webcamSimImage");
-      el.webcamPlaceholder = document.getElementById("webcamPlaceholder");
       el.webcamPlaceholderTitle = document.getElementById("webcamPlaceholderTitle");
       el.webcamPlaceholderDesc = document.getElementById("webcamPlaceholderDesc");
       el.cameraOpenSettingsBtn = document.getElementById("cameraOpenSettingsBtn");
       el.logView = document.getElementById("logView");
       el.termInput = document.getElementById("termInput");
       el.termSendBtn = document.getElementById("termSendBtn");
-      el.termTitle = document.getElementById("termTitle");
 
       el.statusPill = document.getElementById("statusPill");
       
@@ -674,8 +660,6 @@
       el.dashboardCommunicationCard = document.getElementById("dashboardCommunicationCard");
       el.dashboardCommunicationRoute = document.getElementById("dashboardCommunicationRoute");
       el.dashboardCommunicationPeer = document.getElementById("dashboardCommunicationPeer");
-      el.dashboardCommunicationTopology = document.getElementById("dashboardCommunicationTopology");
-      el.dashboardCommunicationQuality = document.getElementById("dashboardCommunicationQuality");
       el.dashboardStageLinkMetricButtons = document.querySelectorAll("[data-dashboard-stage-link-metric]");
       el.dashboardStage1CommunicationRssi = document.getElementById("dashboardStage1CommunicationRssi");
       el.dashboardStage1CommunicationLoss = document.getElementById("dashboardStage1CommunicationLoss");
@@ -715,7 +699,6 @@
       el.gyro3dHudMetricSecondaryValue = document.getElementById("gyro3dHudMetricSecondaryValue");
 
       el.cameraControlMenuLayer = document.getElementById("cameraControlMenuLayer");
-      el.cameraControlMenu = document.getElementById("cameraControlMenu");
       el.cameraControlMenuClose = document.getElementById("cameraControlMenuClose");
       el.cameraControlLinkState = document.getElementById("cameraControlLinkState");
       el.cameraControlFlightState = document.getElementById("cameraControlFlightState");
@@ -799,7 +782,6 @@
       el.commStatus = document.getElementById("commStatus");
       el.statusBar = document.getElementById("statusBar");
       el.batteryFill = document.getElementById("batteryFill");
-      el.connStatusLabel = document.getElementById("connStatusLabel");
       el.connStatusText = document.getElementById("connStatusText");
       el.motorDelay = document.getElementById("motorDelay");
       el.motorBurn = document.getElementById("motorBurn");
@@ -875,7 +857,6 @@
     function cacheSettingsAndMissionElements(){
       el.settingsOverlay = document.getElementById("settingsOverlay");
       el.settingsClose = el.settingsOverlay ? el.settingsOverlay.querySelector("#settingsClose") : null;
-      el.settingsSave = el.settingsOverlay ? el.settingsOverlay.querySelector("#settingsSave") : null;
       el.launcherAutoOverlay = document.getElementById("launcherAutoOverlay");
       el.launcherAutoConfirm = document.getElementById("launcherAutoConfirm");
       el.launcherAutoCancel = document.getElementById("launcherAutoCancel");
@@ -895,7 +876,6 @@
       el.missionOverlay = document.getElementById("missionOverlay");
       el.missionDialog = document.getElementById("missionDialog");
       el.missionFirmwareLockNotice = document.getElementById("missionFirmwareLockNotice");
-      el.inspectionDialog = document.getElementById("inspectionDialog");
 
       el.missionExportBtn = document.getElementById("missionExportBtn");
       el.missionImportInput = document.getElementById("missionImportInput");
@@ -910,7 +890,6 @@
       el.missionGrainMass = document.getElementById("missionGrainMass");
       el.missionTotalMass = document.getElementById("missionTotalMass");
       el.missionVendor = document.getElementById("missionVendor");
-      el.missionBlockEditor = document.getElementById("missionBlockEditor");
       el.missionBlockPalette = document.getElementById("missionBlockPalette");
       el.missionBlockCanvas = document.getElementById("missionBlockCanvas");
 
@@ -926,8 +905,6 @@
       el.missionBackBtn = document.getElementById("missionBackBtn");
       el.missionPresetGrid = document.getElementById("missionPresetGrid");
       el.missionPresetViewport = document.getElementById("missionPresetViewport");
-      el.missionPresetDivider = document.getElementById("missionPresetDivider");
-      el.missionPresetWrap = document.getElementById("missionPresetWrap");
       el.missionPresetBlock = document.getElementById("missionPresetBlock");
       el.missionScrollLeft = document.getElementById("missionScrollLeft");
       el.missionScrollRight = document.getElementById("missionScrollRight");
@@ -984,7 +961,6 @@
       el.firmwareUpdateProgressView = document.getElementById("firmwareUpdateProgressView");
       el.firmwareUpdateTransport = document.getElementById("firmwareUpdateTransport");
       el.firmwareUpdateDropzone = document.getElementById("firmwareUpdateDropzone");
-      el.firmwareUpdateDropTitle = document.getElementById("firmwareUpdateDropTitle");
       el.firmwareUpdateFileInput = document.getElementById("firmwareUpdateFileInput");
       el.firmwareUpdateFileCard = document.getElementById("firmwareUpdateFileCard");
       el.firmwareUpdateFileLabel = document.getElementById("firmwareUpdateFileLabel");
@@ -1125,7 +1101,6 @@
       el.mobileInspectionPanel = document.getElementById("mobileInspectionPanel");
 
       el.launcherPitchAngleTablet = document.getElementById("launcherPitchAngleTablet");
-      el.replayOpenBtns = document.querySelectorAll(".js-replay-open");
       el.replayPanel = document.getElementById("replayPanel");
       el.replayCloseBtn = document.getElementById("replayCloseBtn");
       el.replayDockMinimizeBtn = document.getElementById("replayDockMinimizeBtn");
@@ -1200,7 +1175,6 @@
       el.muteModeToggle = document.getElementById("muteModeToggle");
       el.rollControlToggle = document.getElementById("rollControlToggle");
       el.rollControlForm = document.getElementById("rollControlForm");
-      el.rollControlSaveBtn = document.getElementById("rollControlSaveBtn");
       el.rollControlResetBtn = document.getElementById("rollControlResetBtn");
       el.rollControlSaveStatus = document.getElementById("rollControlSaveStatus");
       el.missionProfileSelect = document.getElementById("missionProfileSelect");
@@ -1333,7 +1307,6 @@
       el.intelligentCalibrationMap = document.getElementById("intelligentCalibrationMap");
       el.intelligentCalibrationMapEmpty = document.getElementById("intelligentCalibrationMapEmpty");
       el.intelligentCalibrationCoordText = document.getElementById("intelligentCalibrationCoordText");
-      el.tabletAbortBtn = document.getElementById("tabletAbortBtn");
 
       el.mobileControlsHeadTitle = el.mobileControlsPanel ? el.mobileControlsPanel.querySelector(".mobile-controls-head-title") : null;
       el.mobileControlButtons = el.mobileControlsPanel ? el.mobileControlsPanel.querySelectorAll("[data-mobile-control]") : null;
@@ -2324,15 +2297,6 @@
     }
 
     function bindAbortAndForceSlide(){
-      if(el.tabletAbortBtn){
-        el.tabletAbortBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          if(el.abortBtn && !el.abortBtn.disabled){
-            el.abortBtn.click();
-          }
-        });
-      }
-
       const forceBtn=null;
       const forceCancel=document.getElementById("forceConfirmCancel");
       if(forceBtn && forceCancel){
@@ -2344,7 +2308,6 @@
           if(e.button != null && e.button !== 0) return;
           e.preventDefault();
           forceSlideActive = true;
-          updateTabletAbortButton();
           forceSlidePointerId = e.pointerId;
           forceSlideEl.setPointerCapture(e.pointerId);
           const thumbRect = forceSlideThumbEl.getBoundingClientRect();
@@ -2369,7 +2332,6 @@
           const pct = setForceSlidePosition(x);
           forceSlideEl.classList.remove("dragging");
           forceSlideActive = false;
-          updateTabletAbortButton();
           forceSlidePointerId = null;
           if(pct >= 90){
             forceSlideEl.classList.add("unlocked");
@@ -2402,7 +2364,6 @@
 
       if(el.wsAlertClose){
         el.wsAlertClose.addEventListener("click", ()=>{
-          wsAlertDismissed = true;
           if(devWsOff){
             devWsOff = false;
             updateDevToolsUI();
@@ -3266,7 +3227,6 @@
       }
       updateAbortButtonLabel(false);
       updateMobileControlPills();
-      updateTabletAbortButton();
       updateMobileArmLockWideButton();
       if(el.mobileControlsHandle){
         let handleDragActive = false;

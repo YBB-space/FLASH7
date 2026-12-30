@@ -4,10 +4,8 @@
  * preserving the independent mobile sheet layouts.
  */
 html[data-theme="dark"] body{
-  --ui-canvas:#0b0d10;
   --ui-surface:#151618;
   --ui-surface-raised:#1b1c1f;
-  --ui-surface-control:#202226;
   --ui-border:#34363b;
   --ui-divider:#2c2e32;
   --ui-text:#f2f3f5;
@@ -15,7 +13,6 @@ html[data-theme="dark"] body{
   --ui-muted:#858a94;
   --ui-faint:#666b74;
   --ui-success:#55d68b;
-  --ui-danger:#e08d93;
   --ui-radius:8px;
   --ui-control-radius:6px;
   --ui-gap:12px;
@@ -255,9 +252,6 @@ html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-panel{
   border-radius:0 !important;
   background:transparent !important;
   box-shadow:none !important;
-}
-html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-head{
-  margin:0 0 16px !important;
 }
 html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-row{
   gap:12px !important;
@@ -2051,36 +2045,8 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
 }
 
 /* Dashboard communication switcher and live network state. */
-body.dashboard-view-active #dashboardView .dashboard-communication-card{
-  display:flex;
-  flex-direction:column;
-  width:100%;
-  height:auto !important;
-  min-height:0 !important;
-  align-self:flex-start;
-  min-width:0;
-  padding:0 !important;
-  overflow:hidden;
-  border:1px solid var(--ui-border) !important;
-  border-radius:var(--ui-radius) !important;
-  background:var(--ui-surface) !important;
-  box-shadow:none !important;
-}
-body.dashboard-view-active #dashboardView .dashboard-communication-card::before,
-body.dashboard-view-active #dashboardView .dashboard-communication-card::after{
-  content:none !important;
+body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   display:none !important;
-}
-body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden,
-body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
-  display:none !important;
-}
-.dashboard-communication-section-head span{
-  color:var(--ui-faint);
-  font-size:9px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.16em;
 }
 .dashboard-section-tabs{
   display:grid;
@@ -2114,300 +2080,6 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
   background:#e8e9eb !important;
   color:#121315;
 }
-.dashboard-communication-body{
-  display:grid;
-  flex:1 1 0;
-  grid-template-columns:minmax(0,1.35fr) minmax(360px,.9fr);
-  align-items:stretch;
-  height:auto;
-  min-width:0;
-  min-height:0;
-}
-.dashboard-network-section,
-.dashboard-link-quality-section{
-  min-width:0;
-  padding:10px 14px 8px;
-}
-.dashboard-network-section{
-  display:flex;
-  flex-direction:column;
-}
-.dashboard-link-quality-stack{
-  display:grid;
-  height:100%;
-  min-width:0;
-  grid-template-rows:repeat(2,minmax(0,1fr));
-  align-content:stretch;
-  border-left:1px solid var(--ui-divider);
-}
-.dashboard-link-quality-section{
-  display:flex;
-  flex-direction:column;
-  height:auto !important;
-  min-height:0;
-}
-.dashboard-link-quality-section + .dashboard-link-quality-section{
-  border-top:1px solid var(--ui-divider);
-}
-.dashboard-communication-section-head{
-  display:flex;
-  min-height:22px;
-  align-items:flex-start;
-  justify-content:space-between;
-  gap:12px;
-}
-.dashboard-communication-section-head > div{
-  display:flex;
-  align-items:baseline;
-  gap:10px;
-}
-.dashboard-communication-section-head strong{
-  color:var(--ui-text-soft);
-  font-size:11px;
-  line-height:1;
-  font-weight:620;
-}
-.dashboard-communication-section-head em{
-  overflow:hidden;
-  color:var(--ui-muted);
-  font-size:9px;
-  line-height:1.2;
-  font-style:normal;
-  font-weight:560;
-  text-align:right;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.dashboard-network-map{
-  position:relative;
-  flex:1 1 auto;
-  height:auto;
-  min-height:0;
-  min-width:0;
-  margin-top:2px;
-}
-.dashboard-network-links{
-  position:absolute;
-  inset:0;
-  width:100%;
-  height:100%;
-  overflow:visible;
-}
-.dashboard-network-links path{
-  fill:none;
-  stroke:#3b3e44;
-  stroke-width:1.4;
-  vector-effect:non-scaling-stroke;
-  transition:stroke .18s ease,opacity .18s ease;
-}
-.dashboard-network-links path.is-wireless{stroke-dasharray:6 6}
-.dashboard-network-links path.is-online{stroke:#6d9b84;opacity:1}
-.dashboard-network-links path.is-standby{stroke:#6a7079;opacity:.88}
-.dashboard-network-links path[data-dashboard-link="stage2-ground"].is-standby{
-  stroke:#6d9b84;
-  opacity:1;
-}
-.dashboard-network-links path.is-offline{stroke:#33363b;opacity:.42}
-.dashboard-network-route-label{
-  position:absolute;
-  z-index:2;
-  min-height:18px;
-  padding:0 6px;
-  display:inline-flex;
-  align-items:center;
-  border:1px solid #3a3d43;
-  border-radius:4px;
-  background:#151619;
-  color:#787e87;
-  font-size:6px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.08em;
-  white-space:nowrap;
-  transform:translate(-50%,-50%);
-  pointer-events:none;
-}
-.dashboard-network-route-label.is-online{
-  border-color:#4a5b52;
-  color:#8cc7a5;
-}
-.dashboard-network-route-label.is-standby{
-  border-color:#4b4f56;
-  color:#a0a5ad;
-}
-.dashboard-network-route-label.is-stage2-direct.is-standby{
-  border-color:#4a5b52;
-  color:#8cc7a5;
-}
-.dashboard-network-route-label.is-offline{
-  opacity:.34;
-}
-.dashboard-network-route-label.is-stage2-relay{left:12%;top:50%}
-.dashboard-network-route-label.is-stage2-direct{left:33%;top:30%}
-.dashboard-network-route-label.is-stage1-uplink{left:33%;top:70%}
-.dashboard-network-node{
-  position:absolute;
-  z-index:3;
-  display:flex;
-  width:20%;
-  min-width:92px;
-  height:54px;
-  padding:8px 10px 7px 14px;
-  flex-direction:column;
-  justify-content:center;
-  border:1px solid #393c42;
-  border-radius:6px;
-  background:#18191c;
-  color:var(--ui-text-soft);
-  box-shadow:none;
-}
-.dashboard-network-node::before{
-  content:"";
-  position:absolute;
-  top:10px;
-  left:7px;
-  width:4px;
-  height:4px;
-  border-radius:50%;
-  background:#62666e;
-}
-.dashboard-network-node > span{
-  color:#696e77;
-  font-size:7px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.12em;
-}
-.dashboard-network-node > strong{
-  margin-top:3px;
-  color:#d9dce1;
-  font-size:12px;
-  line-height:1;
-  font-weight:650;
-  letter-spacing:.03em;
-}
-.dashboard-network-node > em{
-  margin-top:4px;
-  color:#777c85;
-  font-size:7px;
-  line-height:1;
-  font-style:normal;
-  font-weight:650;
-  letter-spacing:.08em;
-}
-.dashboard-network-node.is-online{
-  border-color:#49564f;
-  background:#191c1b;
-}
-.dashboard-network-node.is-online::before{background:var(--ui-success)}
-.dashboard-network-node.is-online > em{color:#8cc7a5}
-.dashboard-network-node.is-current{border-color:#5a5e66}
-.dashboard-network-node.is-disabled{opacity:.42}
-.dashboard-network-node.is-stage2{left:2%;top:4px}
-.dashboard-network-node.is-stage1{left:2%;bottom:4px}
-.dashboard-network-node.is-ground{left:43%;top:calc(50% - 27px);width:18%}
-.dashboard-network-node.is-mobile{right:2%;top:4px}
-.dashboard-network-node.is-pc{right:2%;bottom:4px}
-.dashboard-network-legend{
-  display:flex;
-  min-height:24px;
-  align-items:center;
-  gap:16px;
-  border-top:1px solid var(--ui-divider);
-  color:var(--ui-muted);
-  font-size:8px;
-  font-weight:600;
-}
-.dashboard-network-legend > span{
-  display:inline-flex;
-  align-items:center;
-  gap:6px;
-}
-.dashboard-network-legend i{
-  display:block;
-  width:22px;
-  height:0;
-  border-top:1px solid #686d75;
-}
-.dashboard-network-legend i.is-wireless{border-top-style:dashed}
-.dashboard-network-legend b{
-  min-width:0;
-  margin-left:auto;
-  overflow:hidden;
-  color:#6f747d;
-  font-size:8px;
-  font-weight:600;
-  letter-spacing:.07em;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.dashboard-link-metrics{
-  display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  margin:0 0 6px;
-  border-top:1px solid var(--ui-divider);
-  border-bottom:1px solid var(--ui-divider);
-}
-.dashboard-link-metrics > button{
-  display:grid;
-  min-width:0;
-  min-height:46px;
-  padding:7px 10px 6px;
-  grid-template-columns:1fr auto;
-  grid-template-rows:auto 1fr;
-  align-items:end;
-  border:0;
-  border-radius:0;
-  background:transparent;
-  box-shadow:none;
-  text-align:left;
-}
-.dashboard-link-metrics > button + button{border-left:1px solid var(--ui-divider)}
-.dashboard-link-metrics > button:hover{background:#191a1d}
-.dashboard-link-metrics > button.is-active{background:#1d1f22}
-.dashboard-link-metrics small{
-  grid-column:1/-1;
-  color:var(--ui-faint);
-  font-size:8px;
-  line-height:1;
-  font-weight:700;
-  letter-spacing:.11em;
-}
-.dashboard-link-metrics strong{
-  margin-top:3px;
-  color:var(--ui-text);
-  font-size:17px;
-  line-height:1;
-  font-weight:560;
-}
-.dashboard-link-metrics i{
-  padding-bottom:1px;
-  color:var(--ui-muted);
-  font-size:8px;
-  line-height:1;
-  font-style:normal;
-  font-weight:600;
-}
-.dashboard-link-chart-stage{
-  position:relative;
-  flex:1 1 auto;
-  height:auto;
-  min-height:0;
-}
-.dashboard-link-chart-stage canvas{
-  display:block;
-  width:100%;
-  height:100%;
-}
-.dashboard-link-chart-value{
-  position:absolute;
-  z-index:1;
-  top:6px;
-  right:3px;
-  font-size:10px;
-  font-weight:600;
-  pointer-events:none;
-}
 
 @media (min-width:1101px) and (pointer:fine){
   body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active .page-wrap{
@@ -2431,56 +2103,14 @@ body.dashboard-view-active #dashboardView .dashboard-communication-card.hidden{
   body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-section-tabs{
     flex:0 0 auto;
   }
-  body:not(.flight-dashboard-view-active).dashboard-view-active.dashboard-communication-active #dashboardView .dashboard-communication-card{
-    flex:1 1 0;
-    align-self:stretch;
-    min-height:0 !important;
-  }
 }
 
 @media (max-width:767px){
   body.dashboard-view-active #dashboardView .dashboard-section-tabs{
     order:0;
   }
-  body.dashboard-view-active #dashboardView .dashboard-communication-card{
-    order:1;
-  }
-  body.dashboard-view-active #dashboardView .dashboard-communication-body{
-    grid-template-columns:minmax(0,1fr);
-    height:auto;
-    min-height:0;
-  }
-  body.dashboard-view-active #dashboardView .dashboard-link-quality-stack{
-    height:auto;
-    grid-template-rows:repeat(2,minmax(303px,auto));
-    border-top:1px solid var(--ui-divider);
-    border-left:0;
-  }
-  body.dashboard-view-active #dashboardView .dashboard-network-map{
-    height:360px;
-    min-height:360px;
-  }
-  body.dashboard-view-active #dashboardView .dashboard-link-chart-stage{
-    min-height:174px;
-  }
 }
 
-@media (min-width:768px) and (max-width:1100px){
-  body.dashboard-view-active #dashboardView .dashboard-communication-body{
-    grid-template-columns:minmax(0,1fr);
-    height:auto;
-    min-height:0;
-  }
-  body.dashboard-view-active #dashboardView .dashboard-link-quality-stack{
-    height:auto;
-    grid-template-rows:repeat(2,minmax(303px,auto));
-    border-top:1px solid var(--ui-divider);
-    border-left:0;
-  }
-  body.dashboard-view-active #dashboardView .dashboard-link-chart-stage{
-    min-height:174px;
-  }
-}
 
 /*
  * Communication workspace v3

@@ -1017,19 +1017,6 @@
           </div>
           <div class="panel-action-status" data-inspection-panel-result>점검 대기중…</div>
         </div>
-        <div id="mobileDownloadsPanel" class="downloads-panel mobile-downloads-panel" aria-hidden="true">
-          <div class="mobile-launcher-head">
-            <div class="mobile-launcher-title">DOWNLOAD FILES</div>
-            <button id="mobileDownloadsBackBtn" class="mobile-launcher-back" type="button" aria-label="Back">×</button>
-          </div>
-          <div id="mobileDownloadStatus" class="panel-action-note">앱에서 내려받은 비행 로그를 리플레이할 수 있습니다.</div>
-          <div class="mobile-download-actions">
-            <button id="mobileDownloadDumpBtn" class="panel-action-btn" type="button">SPI Flash 다운로드</button>
-            <button id="mobileReplayLatestBtn" class="panel-action-btn" type="button">최근 파일 리플레이</button>
-            <button id="mobileOpenReplayBtn" class="panel-action-btn js-replay-open" type="button">Replay 열기</button>
-          </div>
-          <div id="mobileDownloadList" class="mobile-download-list" aria-live="polite"></div>
-        </div>
       </div>
       <div class="mobile-abort-wrapper">
         
@@ -1187,7 +1174,6 @@
             <button id="daqControlCenterBtn" type="button" aria-label="Open control" aria-controls="controlCenterPanel" aria-expanded="false">CONTROL</button>
           </div>
         </div>
-        <button id="tabletAbortBtn" class="tablet-header-abort hidden" type="button" aria-label="Abort sequence">ABORT</button>
       </div>
     </header>
     <div class="status-runtime-cache" aria-hidden="true">
@@ -4241,8 +4227,8 @@
         </div>
         <div class="mission-force-timeline" aria-label="강제 미션 실행 순서">
           <div><span>T+0.0</span><strong>가상 비행 시간 시작</strong></div>
-          <div><span id="missionForceS1Time">T+2.0</span><strong id="missionForceS1Action">CH1 서보 80°</strong></div>
-          <div><span id="missionForceS2Time">T+3.0</span><strong id="missionForceS2Action">CH2 서보 80° · 파인딩 버저</strong></div>
+          <div><span id="missionForceS1Time">T+2.5</span><strong id="missionForceS1Action">CH1 서보 80°</strong></div>
+          <div><span id="missionForceS2Time">T+3.5</span><strong id="missionForceS2Action">CH2 서보 80° · 파인딩 버저</strong></div>
         </div>
         <div class="confirm-note" data-single-stage="지상 시험에서만 사용하세요. 모터 점화기를 분리하고, 기체 주변과 사출 방향을 비운 뒤 실행하세요.">기체 주변과 서보 가동부를 비운 뒤 실행하세요.</div>
         <div class="confirm-actions mission-force-actions">
@@ -4273,7 +4259,7 @@
         <div class="confirm-text">보드에 저장된 타이머와 인터록을 확인한 뒤 발사 감시를 시작합니다.</div>
         <div class="mission-standby-review-grid">
           <div><span>발사 인식</span><strong data-single-stage="ARM 해제">1단 ARM 해제</strong></div>
-          <div><span data-single-stage="Drogue 사출">1단 단분리</span><strong id="missionReviewS1Separation">T+2.0 s 백업</strong></div>
+          <div><span data-single-stage="Drogue 사출">1단 단분리</span><strong id="missionReviewS1Separation">T+2.5 s 백업</strong></div>
           <div><span data-single-stage="Main 사출">1단 사출</span><strong id="missionReviewS1Ejection">2단 ARM +1.0 s</strong></div>
           <div data-two-stage-only><span>통신 단절</span><strong id="missionReviewLinkFallback">단분리 +1.0 s</strong></div>
           <div data-two-stage-only><span>링크 단절 판정</span><strong id="missionReviewLinkLoss">0.5 s 연속 미수신</strong></div>

@@ -8,7 +8,6 @@ body.welcome-connect-active :is(.app-shell,.footer-nav,.toast-container){display
   --welcome-muted:#a3a9b1;
   --welcome-radius:12px;
   --welcome-inner-radius:8px;
-  --welcome-gap:clamp(10px,1vw,16px);
   --welcome-label:clamp(11px,.82vw,13px);
   --welcome-inset:clamp(28px,3.6vw,64px);
   --welcome-footer-pad:18px;

@@ -663,7 +663,6 @@ if (typeof window !== "undefined") {
     let gyroZeroRollOffsetDeg = 0;
     let gyroZeroPitchOffsetDeg = 0;
     let gyroZeroYawOffsetDeg = 0;
-    let gyroZeroQuat = [1,0,0,0];
     let gyroGl = null;
     const gyroRocketMeshPromises = new Map();
     let gyroRocketMeshKey = "";
@@ -928,7 +927,6 @@ if (typeof window !== "undefined") {
     let replaySeekInteracting = false;
     let replayFileLoader = null;
     let replayRecentFileSelections = [];
-    let logDataRevision = 0;
 
     // =====================
     // Alarm policy
@@ -1171,14 +1169,9 @@ if (typeof window !== "undefined") {
     }
     function applyGyroZeroReference(){
       if(!gyroAttitudeReady) return false;
-      const targetPitchDeg = 0;
-      const targetYawDeg = 0;
-      const targetRollDeg = 0;
-      gyroZeroRollOffsetDeg = targetRollDeg - gyroRollDeg;
-      gyroZeroPitchOffsetDeg = targetPitchDeg - gyroPitchDeg;
+      gyroZeroRollOffsetDeg = -gyroRollDeg;
+      gyroZeroPitchOffsetDeg = -gyroPitchDeg;
       gyroZeroYawOffsetDeg = -gyroYawDeg;
-      const targetQuat = quatFromRenderEuler(targetPitchDeg, targetYawDeg, targetRollDeg);
-      gyroZeroQuat = quatNormalize(quatMul(targetQuat, quatConjugate(quatNormalize(gyroAttitudeQuat))));
       updateGyroUiAttitudeFromEuler(gyroRollDeg, gyroPitchDeg, gyroYawDeg, false);
       return true;
     }
@@ -1225,13 +1218,11 @@ if (typeof window !== "undefined") {
       gyroZeroRollOffsetDeg = 0;
       gyroZeroPitchOffsetDeg = 0;
       gyroZeroYawOffsetDeg = 0;
-      gyroZeroQuat = [1,0,0,0];
     }
     function clearLocalGyroZeroReference(){
       gyroZeroRollOffsetDeg = 0;
       gyroZeroPitchOffsetDeg = 0;
       gyroZeroYawOffsetDeg = 0;
-      gyroZeroQuat = [1,0,0,0];
       updateGyroUiAttitudeFromEuler(gyroRollDeg, gyroPitchDeg, gyroYawDeg, false);
     }
     function clampLocal(value, min, max){
@@ -1344,6 +1335,24 @@ if (typeof window !== "undefined") {
       return {pos:data.pos, col:data.col, sections};
     }
 
+    // Side of an upright cylinder with smooth normals; open at both ends.
+    function pushSolidTube(mesh, segments, radius, bottomY, topY, color){
+      for(let i=0;i<segments;i++){
+        const a0 = (i / segments) * Math.PI * 2;
+        const a1 = ((i + 1) / segments) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0);
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p0 = [c0 * radius, bottomY, s0 * radius];
+        const p1 = [c1 * radius, bottomY, s1 * radius];
+        const p2 = [c1 * radius, topY, s1 * radius];
+        const p3 = [c0 * radius, topY, s0 * radius];
+        const n0 = [c0,0,s0];
+        const n1 = [c1,0,s1];
+        pushSolidTri(mesh, p0, p1, p2, color, n0, n1, n1);
+        pushSolidTri(mesh, p0, p2, p3, color, n0, n1, n0);
+      }
+    }
+
     function buildGyroSolidGeometry(){
       const rocket = {pos:[], norm:[], col:[], count:0};
 
@@ -1352,20 +1361,7 @@ if (typeof window !== "undefined") {
       const bodyBottomY = -0.62;
       const bodyTopY = 0.48;
       const bodyCol = [0.75,0.8,0.9,1];
-      for(let i=0;i<seg;i++){
-        const a0 = (i / seg) * Math.PI * 2;
-        const a1 = ((i + 1) / seg) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0);
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const p0 = [c0 * bodyRadius, bodyBottomY, s0 * bodyRadius];
-        const p1 = [c1 * bodyRadius, bodyBottomY, s1 * bodyRadius];
-        const p2 = [c1 * bodyRadius, bodyTopY,    s1 * bodyRadius];
-        const p3 = [c0 * bodyRadius, bodyTopY,    s0 * bodyRadius];
-        const n0 = [c0,0,s0];
-        const n1 = [c1,0,s1];
-        pushSolidTri(rocket, p0, p1, p2, bodyCol, n0, n1, n1);
-        pushSolidTri(rocket, p0, p2, p3, bodyCol, n0, n1, n0);
-      }
+      pushSolidTube(rocket, seg, bodyRadius, bodyBottomY, bodyTopY, bodyCol);
 
       const baseCenter = [0,bodyBottomY,0];
       const baseCol = [0.28,0.34,0.45,1];
@@ -1396,20 +1392,7 @@ if (typeof window !== "undefined") {
       const bandTop = 0.34;
       const bandR = bodyRadius * 1.04;
       const bandCol = [0.2,0.26,0.36,1];
-      for(let i=0;i<seg;i++){
-        const a0 = (i / seg) * Math.PI * 2;
-        const a1 = ((i + 1) / seg) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0);
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const p0 = [c0 * bandR, bandBot, s0 * bandR];
-        const p1 = [c1 * bandR, bandBot, s1 * bandR];
-        const p2 = [c1 * bandR, bandTop, s1 * bandR];
-        const p3 = [c0 * bandR, bandTop, s0 * bandR];
-        const n0 = [c0,0,s0];
-        const n1 = [c1,0,s1];
-        pushSolidTri(rocket, p0, p1, p2, bandCol, n0, n1, n1);
-        pushSolidTri(rocket, p0, p2, p3, bandCol, n0, n1, n0);
-      }
+      pushSolidTube(rocket, seg, bandR, bandBot, bandTop, bandCol);
 
       const finCol = [0.24,0.43,0.78,1];
       const finRootTopY = bodyBottomY + 0.17;
@@ -2092,16 +2075,7 @@ function requestMobileMockup3dMesh(){
       const up = vec3Normalize(vec3Cross(right, forward));
       return {orbitDir, forward, right, up};
     }
-    function panGyroCameraByScreenDelta(dxPx, dyPx){
-      freezeGyroSceneCamera();
-      const basis = getGyroCameraBasis();
-      const fov = gyroGl ? gyroGl.fov || GYRO_FOV_DEG : GYRO_FOV_DEG;
-      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.height : 240));
-      const sx = -dxPx * pxToWorld;
-      const sy = dyPx * pxToWorld;
-      gyroCameraState.panX += (basis.right[0] * sx) + (basis.up[0] * sy);
-      gyroCameraState.panY += (basis.right[1] * sx) + (basis.up[1] * sy);
-      gyroCameraState.panZ += (basis.right[2] * sx) + (basis.up[2] * sy);
+    function limitGyroCameraPan(){
       const panLen = Math.hypot(gyroCameraState.panX, gyroCameraState.panY, gyroCameraState.panZ);
       const panLimit=GYRO_CAMERA_PAN_LIMIT*(getGyroPreviewMode()==="3d"?getGyroSceneUnitRatio():1);
       if(panLen > panLimit){
@@ -2112,20 +2086,24 @@ function requestMobileMockup3dMesh(){
       }
       constrainGyroScenePan();
     }
+    function panGyroCameraByScreenDelta(dxPx, dyPx){
+      freezeGyroSceneCamera();
+      const basis = getGyroCameraBasis();
+      const fov = gyroGl ? gyroGl.fov || GYRO_FOV_DEG : GYRO_FOV_DEG;
+      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.height : 240));
+      const sx = -dxPx * pxToWorld;
+      const sy = dyPx * pxToWorld;
+      gyroCameraState.panX += (basis.right[0] * sx) + (basis.up[0] * sy);
+      gyroCameraState.panY += (basis.right[1] * sx) + (basis.up[1] * sy);
+      gyroCameraState.panZ += (basis.right[2] * sx) + (basis.up[2] * sy);
+      limitGyroCameraPan();
+    }
     function panGyroCameraByWorldDelta(dx, dy, dz){
       freezeGyroSceneCamera();
       gyroCameraState.panX += dx;
       gyroCameraState.panY += dy;
       gyroCameraState.panZ += dz;
-      const panLen = Math.hypot(gyroCameraState.panX, gyroCameraState.panY, gyroCameraState.panZ);
-      const panLimit=GYRO_CAMERA_PAN_LIMIT*(getGyroPreviewMode()==="3d"?getGyroSceneUnitRatio():1);
-      if(panLen > panLimit){
-        const ratio = panLimit / panLen;
-        gyroCameraState.panX *= ratio;
-        gyroCameraState.panY *= ratio;
-        gyroCameraState.panZ *= ratio;
-      }
-      constrainGyroScenePan();
+      limitGyroCameraPan();
     }
 
     function isPhoneLandscapeLayout(){
@@ -2891,22 +2869,22 @@ function requestMobileMockup3dMesh(){
       return true;
     }
 
-    function readGyroFusionBaroAltitude(data){
-      if(!data || typeof data !== "object") return NaN;
-      const baroValidRaw = data.bo ?? data.baro_valid ?? data.baroValid;
-      if(baroValidRaw != null && Number(baroValidRaw) === 0) return NaN;
-      const candidates = [
-        data.alt_m,
-        data.altitude_m,
-        data.baro_alt_m,
-        data.baroAltitudeM
-      ];
+    // First candidate that holds a number. Missing and blank values are skipped.
+    function firstFiniteNumber(candidates){
       for(let i = 0; i < candidates.length; i++){
         const raw = candidates[i];
         if(raw == null || (typeof raw === "string" && raw.trim() === "")) continue;
         const value = Number(raw);
         if(isFinite(value)) return value;
       }
+      return NaN;
+    }
+    function readGyroFusionBaroAltitude(data){
+      if(!data || typeof data !== "object") return NaN;
+      const baroValidRaw = data.bo ?? data.baro_valid ?? data.baroValid;
+      if(baroValidRaw != null && Number(baroValidRaw) === 0) return NaN;
+      const reported = firstFiniteNumber([data.alt_m, data.altitude_m, data.baro_alt_m, data.baroAltitudeM]);
+      if(isFinite(reported)) return reported;
       const pressureMpa = parseBaroPressureMpa(data);
       if(!isFinite(pressureMpa) || pressureMpa <= 0.03 || pressureMpa >= 0.2){
         return NaN;
@@ -5137,7 +5115,6 @@ function requestMobileMockup3dMesh(){
     let lastPerfSampleMs = 0;
     let spiFlashReadyState = null;
     let latestSpiFlashStorageInfo = null;
-    let latestSpiFlashStorageOkMs = 0;
     let lastThrustKgf = null;
     const PRESSURE_GAUGE_MAX_MPA = 10.0;
     const FLIGHT_PHASES = Object.freeze({
@@ -5171,10 +5148,7 @@ function requestMobileMockup3dMesh(){
       lastMs: 0,
       verticalSpeedMps: NaN
     };
-    let lastLoadcellCalWeight = null;
     let lastLoadcellNoiseDeadband = null;
-    let lastLoadcellScale = null;
-    let lastLoadcellOffset = null;
     let lastLoadcellRaw = null;
     let lastLoadcellRawValid = false;
     let lastLoadcellSaturated = false;
@@ -5251,7 +5225,6 @@ function requestMobileMockup3dMesh(){
     let currentDataOrigin = "local";
     let latestAvionicsStorageInfo = null;
     const latestAvionicsStorageByStage = {1:null, 2:null};
-    let latestAvionicsStorageOkMs = 0;
 
     const DISCONNECT_GRACE_MS = 5000;  // 이 시간 동안 샘플이 없으면 끊김 후보
     function targetStreamHz(){ return flashLinkUiStage2Mode ? 50 : 100; }
@@ -5267,7 +5240,6 @@ function requestMobileMockup3dMesh(){
     const BOARD_FALLBACK_HTTP = "http://192.168.4.1";
     const API_BASE_STORAGE_KEY = "flash7_api_base";
     let wsEverConnected = false;
-    let wsAlertDismissed = false;
     const wsLogSilent = (
       location.protocol === "file:" ||
       location.hostname === "localhost" ||

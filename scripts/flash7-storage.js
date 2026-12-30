@@ -621,15 +621,10 @@
       return capBytes > 0 ? Math.max(0, Math.min(100, (usedBytes / capBytes) * 100)) : NaN;
     }
 
-    function isFlashLinkGroundStorageUi(){
-      return getSettingsOperationModeValue() === "flash_link" &&
-        normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole) === "ground";
-    }
-
     function getSpiFlashResetTarget(opts){
       const origin = String(opts && opts.origin || "").toLowerCase();
       const remote =
-        isFlashLinkGroundStorageUi() &&
+        isFlashLinkGroundModeSelected() &&
         (origin === "avionics" || (!origin && !simEnabled));
       const avionics = remote || origin === "avionics";
       const requestedStage = normalizeStorageStageNode(opts && opts.stageNode);
@@ -656,7 +651,7 @@
       // The ground status bar represents the primary (stage 1) avionics.
       // Previously this used whichever remote board replied last, so a stage
       // 2 refresh could make the percentage jump or disappear.
-      return isFlashLinkGroundStorageUi()
+      return isFlashLinkGroundModeSelected()
         ? (latestAvionicsStorageByStage[1] || latestAvionicsStorageInfo || latestSpiFlashStorageInfo)
         : latestSpiFlashStorageInfo;
     }
@@ -738,7 +733,7 @@
 
     function getFlightDataLoggingRequiredStages(){
       if(simEnabled) return [1];
-      const ground = isFlashLinkGroundStorageUi();
+      const ground = isFlashLinkGroundModeSelected();
       const configuredDual = !!(
         flashLinkUiStage2Mode ||
         (uiSettings && uiSettings.flashLinkStage2Mode)
@@ -768,7 +763,7 @@
         if(
           value == null &&
           required.length === 1 &&
-          !isFlashLinkGroundStorageUi() &&
+          !isFlashLinkGroundModeSelected() &&
           flightDataLoggingKnown
         ) value = flightDataLoggingEnabled;
         if(value == null){
@@ -782,7 +777,7 @@
         ? false
         : unknown.length === 0 && required.every((stageId)=>
             flightDataLoggingByStage[stageId] === !!expected ||
-            (!isFlashLinkGroundStorageUi() && required.length === 1 &&
+            (!isFlashLinkGroundModeSelected() && required.length === 1 &&
               flightDataLoggingByStage[stageId] == null &&
               flightDataLoggingKnown && flightDataLoggingEnabled === !!expected)
           );
@@ -822,7 +817,7 @@
       // In ground mode the top-level storage flag belongs to the ground board,
       // not to either avionics node. Accept only stage-tagged relay telemetry or
       // explicit remote storage status so it cannot overwrite the stage result.
-      if(isFlashLinkGroundStorageUi() && !resolvedStageId) return;
+      if(isFlashLinkGroundModeSelected() && !resolvedStageId) return;
       updateFlightDataLoggingStageTelemetry(resolvedStageId, raw);
       const enabled = Number(raw) !== 0;
       if(resolvedStageId){
@@ -855,7 +850,7 @@
         // a fallback for that one required board only.
         if(
           value == null && required.length === 1 &&
-          !isFlashLinkGroundStorageUi() && flightDataLoggingKnown
+          !isFlashLinkGroundModeSelected() && flightDataLoggingKnown
         ){
           value = flightDataLoggingEnabled;
         }
@@ -927,7 +922,7 @@
     }
 
     async function refreshFlightDataLoggingConfirmationStatus(){
-      if(isFlashLinkGroundStorageUi()){
+      if(isFlashLinkGroundModeSelected()){
         const required = getFlightDataLoggingRequiredStages();
         for(const stageId of required){
           await refreshRemoteSpiFlashStatus(stageId);
@@ -1202,7 +1197,7 @@
         latestSpiFlashStorageInfo = null;
         spiFlashReadyState = false;
         
-        syncStoragePreview("--", !isFlashLinkGroundStorageUi());
+        syncStoragePreview("--", !isFlashLinkGroundModeSelected());
         processSequenceStorageGuardUpdate({notifyCritical:false});
         return;
       }
@@ -1214,7 +1209,7 @@
         : !!(previousInfo && Number(previousInfo.logging));
       const startingLogging = flightDataLoggingPending &&
         flightDataLoggingDesired === true &&
-        !isFlashLinkGroundStorageUi();
+        !isFlashLinkGroundModeSelected();
       const stableInfo = Object.assign({}, info);
       // Starting a new sector can briefly publish an empty status snapshot.
       // Used bytes are monotonic while logging, so retain the last confirmed
@@ -1232,9 +1227,8 @@
       }
       latestSpiFlashStorageInfo = Object.assign({}, stableInfo, {updated_at:Date.now()});
       info = latestSpiFlashStorageInfo;
-      latestSpiFlashStorageOkMs = Date.now();
       spiFlashReadyState = true;
-      if(!isFlashLinkGroundStorageUi() && info.logging != null){
+      if(!isFlashLinkGroundModeSelected() && info.logging != null){
         applyFlightDataLoggingTelemetry({storage_logging:info.logging});
       }
       syncStoragePreview();
@@ -1295,7 +1289,7 @@
       const stageNodes = remoteStorageStageNodes();
       const boardView = getDataListView(overlay._originFilter) === "avionics";
       const visible = boardView &&
-        isFlashLinkGroundStorageUi() &&
+        isFlashLinkGroundModeSelected() &&
         stageNodes.length > 1;
       if(selector) selector.hidden = !visible;
       const selected = selectedRemoteStorageStage(overlay);
@@ -1346,7 +1340,6 @@
         latestAvionicsStorageInfo = stageNode
           ? latestAvionicsStorageByStage[stageNode]
           : normalized;
-        latestAvionicsStorageOkMs = Date.now();
       }
       if(normalized.logging != null){
         applyFlightDataLoggingTelemetry({storage_logging:normalized.logging}, stageNode);
@@ -1367,7 +1360,7 @@
     }
 
     async function fetchSpiFlashRemoteDataList(requestedNodeId){
-      if(!isFlashLinkGroundStorageUi()){
+      if(!isFlashLinkGroundModeSelected()){
         throw new Error("FLASH_LINK_REMOTE_NOT_ACTIVE");
       }
       const stageNode = normalizeStorageStageNode(requestedNodeId);
@@ -1563,7 +1556,7 @@
         return;
       }
       const stageNodes = remoteStorageStageNodes();
-      if(isFlashLinkGroundStorageUi() && stageNodes.length > 1){
+      if(isFlashLinkGroundModeSelected() && stageNodes.length > 1){
         const infos = remoteStageInfo || {};
         const errors = remoteStageError || {};
         const overlay = summary.closest("#dataListOverlay");
@@ -1576,7 +1569,7 @@
         syncRemoteStorageStageSelector(overlay);
         return;
       }
-      const remoteInfo = isFlashLinkGroundStorageUi()
+      const remoteInfo = isFlashLinkGroundModeSelected()
         ? (normalizeRemoteSpiFlashInfo(latestAvionicsStorageInfo) || null)
         : null;
       const boardInfo = remoteInfo || info || {};
@@ -1584,7 +1577,7 @@
       const remoteUsed = Math.max(0, Number(boardInfo && boardInfo.used_bytes || 0));
       const remoteRecords = Math.max(0, Number(boardInfo && boardInfo.record_count || 0));
       const model = String(boardInfo && boardInfo.model || "W25Q256JVEIQ");
-      const liveText = remoteInfo || isFlashLinkGroundStorageUi()
+      const liveText = remoteInfo || isFlashLinkGroundModeSelected()
         ? "A.I LINK 실시간 동기화"
         : "직접 연결";
         const remotePct = remoteCapacity > 0
@@ -1623,7 +1616,7 @@
           if(overlay.classList.contains("is-open")) dataListLiveTimer = setTimeout(refresh, 1600);
           return;
         }
-        if(isFlashLinkGroundStorageUi()){
+        if(isFlashLinkGroundModeSelected()){
           renderDataListSummary(overlay, summary, latestAvionicsStorageInfo || {});
           const nowMs = Date.now();
           const retryNode = remoteStorageStageNodes().find((stageNode)=>{
@@ -2199,7 +2192,7 @@
         .filter((item)=>selectedView === "avionics" && String(item && item.origin || "").toLowerCase() === "avionics");
       const stageNodes = remoteStorageStageNodes();
       const stageSelectionActive =
-        isFlashLinkGroundStorageUi() &&
+        isFlashLinkGroundModeSelected() &&
         stageNodes.length > 1;
       const selectedStage = selectedRemoteStorageStage(overlay);
       if(stageSelectionActive){
@@ -2538,7 +2531,7 @@
       if(summary) summary.classList.remove("is-message");
       if(body) body.innerHTML = "";
       await flushAppDataSamples();
-      const shouldLoadRemoteBoard = !appOnly && isFlashLinkGroundStorageUi();
+      const shouldLoadRemoteBoard = !appOnly && isFlashLinkGroundModeSelected();
       const shouldLoadLocalBoard = !appOnly && !shouldLoadRemoteBoard;
       const remoteNodes = shouldLoadRemoteBoard ? remoteStorageStageNodes() : [];
       const requestedStage = normalizeStorageStageNode(options.stage);
@@ -3442,7 +3435,7 @@
       const remoteTarget =
         !!(selectedItem && selectedItem.remote) ||
         (
-          isFlashLinkGroundStorageUi() &&
+          isFlashLinkGroundModeSelected() &&
           String(selectedItem && selectedItem.origin || "").toLowerCase() === "avionics"
         );
       if(remoteTarget){

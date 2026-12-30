@@ -74,7 +74,7 @@
       return !isPhoneLandscapeLayout()
         && !!(window.matchMedia && window.matchMedia("(max-width: 600px) and (pointer: coarse)").matches);
     }
-    function isSettingsCommunicationOnlyMode(){
+    function isFlashLinkGroundModeSelected(){
       return getSettingsOperationModeValue() === "flash_link" &&
         normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole) === "ground";
     }

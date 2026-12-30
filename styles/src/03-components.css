@@ -157,8 +157,7 @@ body.flight-dashboard-view-active .page-wrap{
     overflow:visible !important;
   }
   body.dashboard-view-active #controlsCard .control-tile,
-  body.dashboard-view-active #controlsCard .control-tile.span-2,
-  body.dashboard-view-active #controlsCard .control-tile-mode{
+  body.dashboard-view-active #controlsCard .control-tile.span-2{
     height:52px !important;
     min-height:52px !important;
     padding:0 11px !important;
@@ -203,8 +202,7 @@ body.flight-dashboard-view-active .page-wrap{
     letter-spacing:.04em !important;
   }
   body.dashboard-view-active #controlsCard .control-tile-actions .pill,
-  body.dashboard-view-active #controlsCard .control-tile-actions button,
-  body.dashboard-view-active #controlsCard .control-tile-actions .control-tile-select{
+  body.dashboard-view-active #controlsCard .control-tile-actions button{
     min-width:60px !important;
     max-width:108px !important;
     height:27px !important;
@@ -1041,681 +1039,7 @@ body #stage2EarlyApogeeOverlay .stage2-early-apogee-eject:disabled{
 }
 
 /* ALTIS INTELLIGENT LINK · communication topology */
-.flash-link-topology-btn{
-  min-width:118px;
-  border-radius:8px;
-  border-color:#0f6685;
-  background:#0f6685;
-  color:#fff;
-  box-shadow:none;
-  white-space:nowrap;
-}
-.flash-link-topology-btn:hover{background:#0b5875;filter:none}
-.flash-link-topology-overlay{
-  position:fixed;
-  inset:0;
-  z-index:6500;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  padding:clamp(10px,2vw,28px);
-  background:rgba(4,15,25,.68);
-  -webkit-backdrop-filter:blur(12px);
-  backdrop-filter:blur(12px);
-}
-.flash-link-topology-overlay.hidden{display:none !important}
-.flash-link-topology-dialog{
-  width:min(1440px,100%);
-  max-height:calc(100dvh - clamp(20px,4vw,56px));
-  overflow:auto;
-  border:1px solid #c8d2da;
-  border-radius:4px;
-  background:#f7f9fb;
-  color:#102534;
-  box-shadow:0 28px 80px rgba(0,13,23,.36);
-}
-.flash-link-topology-header{
-  display:flex;
-  align-items:flex-start;
-  justify-content:space-between;
-  gap:24px;
-  padding:24px 28px 18px;
-  border-bottom:1px solid #d7e0e6;
-  background:#fff;
-}
-.flash-link-topology-eyebrow{
-  margin-bottom:5px;
-  color:#187093;
-  font-size:10px;
-  font-weight:760;
-  letter-spacing:.18em;
-}
-.flash-link-topology-header h2{
-  margin:0;
-  color:#102534;
-  font-size:clamp(20px,2vw,29px);
-  font-weight:680;
-  line-height:1.05;
-  letter-spacing:-.025em;
-}
-.flash-link-topology-header p{
-  margin:7px 0 0;
-  color:#6a7b88;
-  font-size:12px;
-  line-height:1.45;
-}
-.flash-link-topology-header-actions{
-  display:flex;
-  align-items:center;
-  gap:12px;
-  flex:0 0 auto;
-}
-.flash-link-topology-overall{
-  display:inline-flex;
-  align-items:center;
-  min-height:30px;
-  padding:0 12px;
-  border:1px solid #cbd5dc;
-  border-radius:3px;
-  background:#f3f6f8;
-  color:#71818d;
-  font:700 10px/1.1 ui-monospace,SFMono-Regular,Menlo,monospace;
-  letter-spacing:.07em;
-  white-space:nowrap;
-}
-.flash-link-topology-overall.is-online{
-  border-color:rgba(20,126,98,.38);
-  background:rgba(20,126,98,.09);
-  color:#117255;
-}
-.flash-link-topology-overall.is-degraded{
-  border-color:rgba(202,128,26,.42);
-  background:rgba(226,153,38,.1);
-  color:#9a6011;
-}
-.flash-link-topology-close{
-  position:relative;
-  width:36px;
-  height:36px;
-  padding:0;
-  border:1px solid #cbd5dc;
-  border-radius:3px;
-  background:#fff;
-  color:#516572;
-  box-shadow:none;
-  font-size:25px;
-  font-weight:300;
-  line-height:1;
-}
-.flash-link-topology-close:hover{background:#edf2f5;color:#102534}
-.flash-link-topology-metrics{
-  display:grid;
-  grid-template-columns:repeat(4,minmax(0,1fr));
-  border-bottom:1px solid #d7e0e6;
-  background:#eef3f6;
-}
-.flash-link-topology-metrics > div{
-  display:flex;
-  align-items:baseline;
-  justify-content:space-between;
-  gap:12px;
-  min-width:0;
-  padding:11px 20px;
-  border-right:1px solid #d7e0e6;
-}
-.flash-link-topology-metrics > div:last-child{border-right:0}
-.flash-link-topology-metrics span{
-  color:#78909e;
-  font-size:9px;
-  font-weight:780;
-  letter-spacing:.12em;
-  white-space:nowrap;
-}
-.flash-link-topology-metrics strong{
-  min-width:0;
-  overflow:hidden;
-  color:#183546;
-  font-size:12px;
-  font-weight:650;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.flash-link-topology-canvas{
-  position:relative;
-  height:clamp(500px,57dvh,650px);
-  min-height:500px;
-  overflow:hidden;
-  background:
-    linear-gradient(rgba(20,82,110,.045) 1px,transparent 1px),
-    linear-gradient(90deg,rgba(20,82,110,.045) 1px,transparent 1px),
-    #fbfcfd;
-  background-size:32px 32px;
-}
-.flash-link-topology-canvas::after{
-  content:"RELAY NETWORK / LIVE STATUS";
-  position:absolute;
-  right:22px;
-  bottom:15px;
-  color:#9aa9b3;
-  font:700 9px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
-  letter-spacing:.16em;
-}
-.flash-link-topology-lines{
-  position:absolute;
-  inset:0;
-  width:100%;
-  height:100%;
-  z-index:1;
-  overflow:visible;
-}
-.flash-link-topology-lines path{
-  fill:none;
-  stroke:#a9b6bf;
-  stroke-width:2.2;
-  vector-effect:non-scaling-stroke;
-  transition:stroke .18s ease,opacity .18s ease;
-}
-.flash-link-topology-lines path.is-wireless{stroke-dasharray:10 9}
-.flash-link-topology-lines path.is-wired{stroke-width:2}
-.flash-link-topology-lines path.is-online{
-  stroke:#176f94;
-  opacity:1;
-}
-.flash-link-topology-lines path.is-online.is-wireless{
-  animation:flash-topology-signal 1.4s linear infinite;
-}
-.flash-link-topology-lines path.is-offline{stroke:#b8c2c9;opacity:.54}
-.flash-link-topology-lines--mobile{display:none}
-@keyframes flash-topology-signal{to{stroke-dashoffset:-38}}
-.flash-topology-node{
-  position:absolute;
-  z-index:3;
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  justify-content:center;
-  box-sizing:border-box;
-  color:#fff;
-  text-align:center;
-  filter:drop-shadow(0 8px 12px rgba(10,35,49,.14));
-  transition:opacity .18s ease,filter .18s ease,transform .18s ease;
-}
-.flash-topology-node--stage{
-  width:16%;
-  height:28%;
-  padding:55px 20px 10px;
-  background:#176a89;
-  clip-path:polygon(50% 0,100% 100%,0 100%);
-}
-.flash-topology-node--stage2{left:4.5%;top:6%}
-.flash-topology-node--stage1{left:4.5%;top:64%}
-.flash-topology-node--ground{
-  left:55.7%;
-  top:54%;
-  width:14.5%;
-  height:25%;
-  border:2px solid #0b3447;
-  background:#176a89;
-}
-.flash-topology-node--client{
-  left:80%;
-  width:18.7%;
-  height:19%;
-  border:2px solid #173a4a;
-  background:#abb4ba;
-}
-.flash-topology-node--mobile{top:20%}
-.flash-topology-node--pc{top:66%}
-.flash-topology-node-kicker{
-  margin-bottom:5px;
-  color:rgba(255,255,255,.72);
-  font-size:8px;
-  font-style:normal;
-  font-weight:750;
-  line-height:1;
-  letter-spacing:.12em;
-}
-.flash-topology-node strong{
-  display:block;
-  color:#fff;
-  font-size:clamp(14px,1.45vw,22px);
-  font-weight:680;
-  line-height:1.06;
-  letter-spacing:-.02em;
-}
-.flash-topology-node em{
-  display:inline-flex;
-  align-items:center;
-  min-height:19px;
-  margin-top:9px;
-  padding:0 7px;
-  border:1px solid rgba(255,255,255,.28);
-  border-radius:2px;
-  background:rgba(4,29,41,.2);
-  color:rgba(255,255,255,.82);
-  font:700 8px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
-  letter-spacing:.08em;
-}
-.flash-topology-node small{
-  margin-top:7px;
-  color:rgba(255,255,255,.66);
-  font-size:7px;
-  font-weight:700;
-  letter-spacing:.11em;
-}
-.flash-topology-node.is-offline{opacity:.52;filter:none}
-.flash-topology-node.is-online{
-  opacity:1;
-  filter:drop-shadow(0 10px 16px rgba(10,77,105,.22));
-}
-.flash-topology-node.is-online em{
-  border-color:rgba(121,245,202,.56);
-  background:rgba(9,83,61,.5);
-  color:#d7ffef;
-}
-.flash-topology-node.is-current{
-  outline:3px solid rgba(36,149,194,.22);
-  outline-offset:4px;
-}
-.flash-topology-link-label{
-  position:absolute;
-  z-index:2;
-  padding:3px 6px;
-  border:1px solid #d4dde3;
-  background:rgba(251,252,253,.92);
-  color:#788b97;
-  font:700 8px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
-  letter-spacing:.08em;
-  white-space:nowrap;
-}
-.flash-topology-link-label--relay{left:11.2%;top:48%;transform:rotate(-90deg)}
-.flash-topology-link-label--backup{left:35%;top:38%;transform:rotate(33deg)}
-.flash-topology-link-label--uplink{left:34%;top:70%;transform:rotate(-8deg)}
-.flash-topology-link-label--wifi{left:73.4%;top:37%;transform:rotate(-62deg)}
-.flash-topology-link-label--wired{left:73.6%;top:75%}
-.flash-link-topology-footer{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:24px;
-  min-height:58px;
-  padding:10px 28px;
-  border-top:1px solid #d7e0e6;
-  background:#fff;
-}
-.flash-link-topology-legend{display:flex;align-items:center;gap:22px;flex:0 0 auto}
-.flash-link-topology-legend span{
-  display:inline-flex;
-  align-items:center;
-  gap:9px;
-  color:#425b69;
-  font-size:11px;
-  font-weight:650;
-}
-.flash-link-topology-legend i{
-  display:inline-block;
-  width:48px;
-  height:0;
-  border-top:2px solid #176f94;
-}
-.flash-link-topology-legend i.is-wireless{border-top-style:dashed}
-.flash-link-topology-footer p{
-  margin:0;
-  color:#738590;
-  font-size:10px;
-  line-height:1.4;
-  text-align:right;
-}
-@media(max-width:700px){
-  .flash-link-topology-overlay{padding:0;background:#f7f9fb}
-  .flash-link-topology-dialog{
-    width:100%;
-    height:100dvh;
-    max-height:none;
-    border:0;
-    border-radius:0;
-    box-shadow:none;
-  }
-  .flash-link-topology-header{position:sticky;top:0;z-index:8;padding:17px 16px 13px;gap:10px}
-  .flash-link-topology-header p{font-size:10px}
-  .flash-link-topology-header-actions{align-items:flex-start}
-  .flash-link-topology-overall{display:none}
-  .flash-link-topology-close{width:34px;height:34px}
-  .flash-link-topology-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .flash-link-topology-metrics > div{padding:9px 12px}
-  .flash-link-topology-metrics > div:nth-child(2){border-right:0}
-  .flash-link-topology-metrics > div:nth-child(-n+2){border-bottom:1px solid #d7e0e6}
-  .flash-link-topology-metrics span{font-size:8px}
-  .flash-link-topology-metrics strong{font-size:10px}
-  .flash-link-topology-canvas{height:760px;min-height:760px;background-size:24px 24px}
-  .flash-link-topology-lines--desktop{display:none}
-  .flash-link-topology-lines--mobile{display:block}
-  .flash-topology-node--stage{left:50%;width:150px;height:140px;padding:46px 14px 8px;transform:translateX(-50%)}
-  .flash-topology-node--stage2{top:0}
-  .flash-topology-node--stage1{top:215px}
-  .flash-topology-node--ground{left:50%;top:440px;width:140px;height:125px;transform:translateX(-50%)}
-  .flash-topology-node--client{top:635px;width:calc(50% - 15px);height:110px}
-  .flash-topology-node--mobile{left:10px}
-  .flash-topology-node--pc{left:auto;right:10px}
-  .flash-topology-node strong{font-size:15px}
-  .flash-topology-node-kicker{font-size:7px}
-  .flash-topology-link-label{display:none}
-  .flash-link-topology-canvas::after{display:none}
-  .flash-link-topology-footer{align-items:flex-start;flex-direction:column;padding:13px 16px 18px;gap:10px}
-  .flash-link-topology-legend{gap:17px}
-  .flash-link-topology-legend i{width:32px}
-  .flash-link-topology-footer p{text-align:left}
-}
 
-/* Communication topology · dark HUD skin */
-.flash-link-topology-btn{
-  border:1px solid rgba(148,163,184,.25);
-  border-radius:7px;
-  background:rgba(15,23,42,.72);
-  color:#e5e7eb;
-}
-.flash-link-topology-btn:hover{
-  border-color:rgba(125,211,252,.46);
-  background:rgba(30,41,59,.88);
-}
-.flash-link-topology-overlay{
-  padding:clamp(12px,2vw,26px);
-  background:rgba(0,3,12,.84);
-  -webkit-backdrop-filter:blur(18px) saturate(.8);
-  backdrop-filter:blur(18px) saturate(.8);
-}
-.flash-link-topology-dialog{
-  width:min(1360px,100%);
-  border:1px solid rgba(148,163,184,.18);
-  border-radius:16px;
-  background:
-    radial-gradient(circle at 50% -30%,rgba(30,64,175,.14),transparent 42%),
-    #030712;
-  color:#e5e7eb;
-  box-shadow:0 30px 100px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,255,255,.025);
-}
-.flash-link-topology-header{
-  align-items:center;
-  padding:22px 25px 18px;
-  border-bottom:1px solid rgba(148,163,184,.14);
-  background:rgba(2,6,23,.7);
-}
-.flash-link-topology-eyebrow{
-  margin-bottom:6px;
-  color:#7dd3fc;
-  font-size:9px;
-  font-weight:620;
-  letter-spacing:.2em;
-}
-.flash-link-topology-header h2{
-  color:#f8fafc;
-  font-size:clamp(19px,1.8vw,26px);
-  font-weight:520;
-  letter-spacing:.01em;
-}
-.flash-link-topology-header p{
-  margin-top:8px;
-  color:#7f8ca3;
-  font-size:11px;
-}
-.flash-link-topology-header-actions{gap:10px}
-.flash-link-topology-overall{
-  min-height:29px;
-  padding:0 12px;
-  border:1px solid rgba(148,163,184,.2);
-  border-radius:999px;
-  background:rgba(15,23,42,.72);
-  color:#94a3b8;
-  font-weight:540;
-  letter-spacing:.09em;
-}
-.flash-link-topology-overall.is-online{
-  border-color:rgba(52,211,153,.35);
-  background:rgba(6,78,59,.22);
-  color:#6ee7b7;
-}
-.flash-link-topology-overall.is-degraded{
-  border-color:rgba(251,191,36,.3);
-  background:rgba(120,53,15,.18);
-  color:#fcd34d;
-}
-.flash-link-topology-close{
-  width:36px;
-  height:36px;
-  border:1px solid rgba(148,163,184,.2);
-  border-radius:9px;
-  background:rgba(15,23,42,.72);
-  color:#94a3b8;
-  font-size:22px;
-}
-.flash-link-topology-close:hover{
-  border-color:rgba(226,232,240,.34);
-  background:rgba(30,41,59,.92);
-  color:#f8fafc;
-}
-.flash-link-topology-metrics{
-  gap:0;
-  border-bottom:1px solid rgba(148,163,184,.12);
-  background:rgba(2,6,23,.36);
-}
-.flash-link-topology-metrics > div{
-  padding:12px 18px;
-  border-right:1px solid rgba(148,163,184,.12);
-}
-.flash-link-topology-metrics span{
-  color:#64748b;
-  font-size:8px;
-  font-weight:620;
-}
-.flash-link-topology-metrics strong{
-  color:#dbeafe;
-  font-size:12px;
-  font-weight:520;
-}
-.flash-link-topology-canvas{
-  height:clamp(420px,54dvh,520px);
-  min-height:420px;
-  background:
-    radial-gradient(circle at 62% 42%,rgba(14,165,233,.07),transparent 27%),
-    linear-gradient(rgba(148,163,184,.035) 1px,transparent 1px),
-    linear-gradient(90deg,rgba(148,163,184,.035) 1px,transparent 1px),
-    #030712;
-  background-size:auto,36px 36px,36px 36px,auto;
-}
-.flash-link-topology-canvas::after{
-  right:20px;
-  bottom:14px;
-  color:#334155;
-  font-weight:560;
-}
-.flash-link-topology-lines path{
-  stroke:rgba(100,116,139,.42);
-  stroke-width:1.5;
-}
-.flash-link-topology-lines path.is-wireless{stroke-dasharray:7 8}
-.flash-link-topology-lines path.is-wired{stroke-width:1.5}
-.flash-link-topology-lines path.is-online{
-  stroke:#38bdf8;
-  filter:drop-shadow(0 0 4px rgba(56,189,248,.28));
-}
-.flash-link-topology-lines path.is-backup{stroke:rgba(167,139,250,.3)}
-.flash-link-topology-lines path.is-backup.is-online{
-  stroke:#a78bfa;
-  filter:drop-shadow(0 0 4px rgba(167,139,250,.3));
-}
-.flash-link-topology-lines path.is-offline{stroke:#334155;opacity:.58}
-.flash-topology-node{
-  width:17%;
-  height:128px;
-  padding:18px 16px;
-  border:1px solid rgba(148,163,184,.18);
-  border-radius:14px;
-  background:linear-gradient(145deg,rgba(15,23,42,.93),rgba(2,6,23,.97));
-  color:#e5e7eb;
-  filter:none;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.025),0 16px 34px rgba(0,0,0,.2);
-}
-.flash-topology-node--stage{
-  width:17%;
-  height:128px;
-  padding:18px 16px;
-  clip-path:none;
-  background:linear-gradient(145deg,rgba(15,23,42,.93),rgba(2,6,23,.97));
-}
-.flash-topology-node--stage2{left:5%;top:22%}
-.flash-topology-node--stage1{left:29%;top:22%}
-.flash-topology-node--ground{
-  left:55%;
-  top:22%;
-  width:17%;
-  height:128px;
-  border:1px solid rgba(56,189,248,.34);
-  background:linear-gradient(145deg,rgba(8,47,73,.9),rgba(3,18,34,.97));
-}
-.flash-topology-node--client{
-  left:80%;
-  width:17%;
-  height:112px;
-  border:1px solid rgba(148,163,184,.16);
-  background:linear-gradient(145deg,rgba(17,24,39,.88),rgba(3,7,18,.96));
-}
-.flash-topology-node--mobile{top:9%}
-.flash-topology-node--pc{top:56%}
-.flash-topology-node-kicker{
-  display:flex;
-  align-items:center;
-  gap:7px;
-  margin-bottom:8px;
-  color:#64748b;
-  font-size:7px;
-  font-weight:600;
-  letter-spacing:.16em;
-}
-.flash-topology-node-kicker::before{
-  content:"";
-  width:5px;
-  height:5px;
-  border-radius:50%;
-  background:#475569;
-  box-shadow:0 0 0 3px rgba(71,85,105,.12);
-}
-.flash-topology-node strong{
-  color:#f1f5f9;
-  font-size:clamp(14px,1.2vw,18px);
-  font-weight:520;
-  letter-spacing:.01em;
-}
-.flash-topology-node em{
-  min-height:18px;
-  margin-top:10px;
-  padding:0 7px;
-  border:1px solid rgba(148,163,184,.18);
-  border-radius:999px;
-  background:rgba(15,23,42,.66);
-  color:#64748b;
-  font-size:7px;
-  font-weight:560;
-}
-.flash-topology-node small{
-  margin-top:7px;
-  color:#475569;
-  font-size:7px;
-  font-weight:560;
-}
-.flash-topology-node.is-offline{opacity:.5;filter:none}
-.flash-topology-node.is-mode-disabled{
-  opacity:.28;
-  border-style:dashed;
-  box-shadow:none;
-}
-.flash-topology-node.is-mode-disabled em{
-  border-color:rgba(148,163,184,.14);
-  background:rgba(15,23,42,.38);
-  color:#64748b;
-}
-.flash-topology-node.is-online{
-  opacity:1;
-  border-color:rgba(56,189,248,.34);
-  filter:none;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 0 24px rgba(14,165,233,.08);
-}
-.flash-topology-node.is-online .flash-topology-node-kicker::before{
-  background:#34d399;
-  box-shadow:0 0 0 3px rgba(52,211,153,.12),0 0 8px rgba(52,211,153,.45);
-}
-.flash-topology-node.is-online em{
-  border-color:rgba(52,211,153,.3);
-  background:rgba(6,78,59,.2);
-  color:#6ee7b7;
-}
-.flash-topology-node.is-current{
-  outline:1px solid rgba(125,211,252,.42);
-  outline-offset:3px;
-}
-.flash-topology-link-label{
-  padding:3px 7px;
-  border:1px solid rgba(100,116,139,.22);
-  border-radius:999px;
-  background:rgba(3,7,18,.92);
-  color:#64748b;
-  font-size:7px;
-  font-weight:560;
-}
-.flash-topology-link-label--relay{left:23.4%;top:27%;transform:none}
-.flash-topology-link-label--backup{left:35%;top:75%;transform:none;color:#8b7ab8}
-.flash-topology-link-label--uplink{left:46.2%;top:27%;transform:none}
-.flash-topology-link-label--wifi{left:74.7%;top:19%;transform:none}
-.flash-topology-link-label--wired{left:74.7%;top:65%;transform:none}
-.flash-link-topology-footer{
-  min-height:54px;
-  padding:10px 24px;
-  border-top:1px solid rgba(148,163,184,.12);
-  background:rgba(2,6,23,.7);
-}
-.flash-link-topology-legend span{
-  color:#64748b;
-  font-size:10px;
-  font-weight:520;
-}
-.flash-link-topology-legend i{
-  width:38px;
-  border-color:#38bdf8;
-  border-width:1px;
-}
-.flash-link-topology-footer p{
-  color:#64748b;
-  font-size:9px;
-}
-@media(max-width:700px){
-  .flash-link-topology-overlay{padding:0;background:#030712}
-  .flash-link-topology-dialog{background:#030712}
-  .flash-link-topology-header{
-    padding:17px 16px 14px;
-    background:rgba(2,6,23,.96);
-    border-bottom-color:rgba(148,163,184,.14);
-  }
-  .flash-link-topology-metrics > div{border-color:rgba(148,163,184,.12)}
-  .flash-link-topology-canvas{
-    height:700px;
-    min-height:700px;
-    background-size:auto,28px 28px,28px 28px,auto;
-  }
-  .flash-topology-node--stage,
-  .flash-topology-node--ground{
-    left:50%;
-    width:160px;
-    height:112px;
-    padding:15px 12px;
-    transform:translateX(-50%);
-  }
-  .flash-topology-node--stage2{top:20px}
-  .flash-topology-node--stage1{top:188px}
-  .flash-topology-node--ground{top:356px}
-  .flash-topology-node--client{top:560px;width:calc(50% - 20px);height:106px}
-  .flash-topology-node--mobile{left:10px}
-  .flash-topology-node--pc{left:auto;right:10px}
-  .flash-link-topology-footer{background:rgba(2,6,23,.96)}
-}
 
 /* Dual-vehicle ground-station telemetry */
 .stage-telemetry-deck{
@@ -1886,9 +1210,6 @@ body:has(#welcomeConnectScreen:not(.hidden)) #replayDataPickerOverlay.replay-dat
 .replay-data-picker-dialog{
   width:min(920px, calc(100vw - 32px));
   max-width:920px;
-}
-.replay-data-picker-head > div:first-child{
-  min-width:0;
 }
 .replay-data-picker-subtitle{
   margin-top:5px;
@@ -2126,21 +1447,6 @@ body:has(#welcomeConnectScreen:not(.hidden)) #replayDataPickerOverlay.replay-dat
   line-height:1.3;
   text-overflow:ellipsis;
   white-space:nowrap;
-}
-.replay-data-picker-divider{
-  display:flex;
-  align-items:center;
-  gap:12px;
-  color:#676b72;
-  font-size:10px;
-  font-weight:700;
-}
-.replay-data-picker-divider::before,
-.replay-data-picker-divider::after{
-  content:"";
-  height:1px;
-  flex:1 1 auto;
-  background:#2b2d31;
 }
 .replay-data-picker-file-icon{
   width:38px;
@@ -2426,109 +1732,6 @@ body.flight-dashboard-view-active .mobile-board-header{display:none !important}
       rgba(0,0,0,.62) 62%,
       rgba(2,6,23,.96) 100%);
 }
-.camera-overlay-top{
-  position:absolute;
-  top:max(18px, env(safe-area-inset-top, 0px));
-  left:24px;
-  z-index:8;
-  display:flex;
-  flex-direction:column;
-  gap:8px;
-  pointer-events:none;
-}
-.camera-mini-pill{
-  display:inline-flex;
-  align-items:center;
-  gap:8px;
-  min-height:34px;
-  width:max-content;
-  padding:0 12px;
-  border-radius:999px;
-  background:rgba(0,0,0,.34);
-  border:1px solid rgba(255,255,255,.14);
-  color:rgba(226,232,240,.9);
-  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
-  font-size:10px;
-  font-weight:850;
-  letter-spacing:.20em;
-  text-transform:uppercase;
-  text-shadow:0 10px 24px rgba(0,0,0,.55);
-  backdrop-filter:blur(10px) saturate(112%);
-  -webkit-backdrop-filter:blur(10px) saturate(112%);
-}
-.camera-live-dot{
-  width:8px;
-  height:8px;
-  border-radius:999px;
-  background:rgba(255,255,255,.40);
-  box-shadow:0 0 0 4px rgba(255,255,255,.10);
-  flex:0 0 auto;
-}
-.camera-mini-pill.ok .camera-live-dot,
-.webcam-panel.is-live .camera-overlay-top .camera-mini-pill:not(.bad) .camera-live-dot{
-  background:#22c55e;
-  box-shadow:0 0 0 4px rgba(34,197,94,.18);
-}
-.camera-mini-pill.warn .camera-live-dot{
-  background:#f59e0b;
-  box-shadow:0 0 0 4px rgba(245,158,11,.18);
-}
-.camera-mini-pill.bad .camera-live-dot{
-  background:#ef4444;
-  box-shadow:0 0 0 4px rgba(239,68,68,.18);
-}
-.camera-status{
-  position:absolute;
-  top:max(18px, env(safe-area-inset-top, 0px));
-  right:130px;
-  z-index:8;
-  display:inline-flex;
-  align-items:center;
-  min-height:34px;
-  padding:0 12px;
-  border-radius:999px;
-  background:rgba(0,0,0,.34);
-  border:1px solid rgba(255,255,255,.14);
-  color:rgba(226,232,240,.9);
-  font-size:11px;
-  font-weight:800;
-  letter-spacing:.08em;
-  text-shadow:0 10px 24px rgba(0,0,0,.55);
-  backdrop-filter:blur(10px) saturate(112%);
-  -webkit-backdrop-filter:blur(10px) saturate(112%);
-}
-.camera-hud-stage-source{
-  display:flex;
-  flex:0 0 auto;
-  align-items:center;
-  gap:5px;
-  min-height:18px;
-  padding:2px 7px;
-  border:1px solid rgba(255,255,255,.22);
-  border-radius:3px;
-  color:rgba(255,255,255,.82);
-  background:rgba(0,0,0,.24);
-  font-size:8px;
-  font-weight:520;
-  line-height:1;
-  letter-spacing:.16em;
-  text-transform:uppercase;
-  backdrop-filter:blur(8px);
-  -webkit-backdrop-filter:blur(8px);
-}
-.camera-hud-stage-source::before{
-  content:"";
-  flex:0 0 auto;
-  width:5px;
-  height:5px;
-  border-radius:50%;
-  background:#77808b;
-}
-.camera-hud-stage-source.is-linked::before{
-  background:#22c55e;
-  box-shadow:0 0 7px rgba(34,197,94,.72);
-}
-.camera-hud-stage-source.hidden{display:none !important}
 .camera-control-menu-layer{
   position:absolute;
   inset:0;
@@ -2707,55 +1910,6 @@ body.flight-dashboard-view-active .mobile-board-header{display:none !important}
 @media(prefers-reduced-motion:reduce){
   .camera-control-menu{animation:none}
 }
-.camera-switch-btn{
-  position:absolute;
-  top:max(18px, env(safe-area-inset-top, 0px));
-  right:78px;
-  z-index:9;
-  width:34px;
-  height:34px;
-  display:grid;
-  place-items:center;
-  padding:0;
-  border:1px solid rgba(255,255,255,.14);
-  border-radius:50%;
-  background:rgba(0,0,0,.34);
-  color:rgba(226,232,240,.92);
-  box-shadow:none;
-  backdrop-filter:blur(10px) saturate(112%);
-  -webkit-backdrop-filter:blur(10px) saturate(112%);
-  cursor:pointer;
-}
-.camera-switch-btn svg{
-  width:18px;
-  height:18px;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:1.8;
-  stroke-linecap:round;
-  stroke-linejoin:round;
-}
-.camera-switch-btn:disabled{
-  opacity:.38;
-  cursor:not-allowed;
-}
-.camera-stop-btn{
-  position:absolute;
-  top:max(18px, env(safe-area-inset-top, 0px));
-  right:24px;
-  z-index:9;
-  height:34px;
-  padding:0 12px;
-  border-radius:999px;
-  border:1px solid rgba(255,255,255,.14);
-  background:rgba(0,0,0,.34);
-  color:rgba(226,232,240,.9);
-  font-size:11px;
-  font-weight:850;
-  box-shadow:none;
-  backdrop-filter:blur(10px) saturate(112%);
-  -webkit-backdrop-filter:blur(10px) saturate(112%);
-}
 .camera-hud{
   position:absolute;
   left:0;
@@ -2786,97 +1940,6 @@ body.flight-dashboard-view-active .mobile-board-header{display:none !important}
   gap:26px;
   padding:30px 36px calc(26px + env(safe-area-inset-bottom, 0px));
 }
-@keyframes camera-flight-gauge-enter{
-  0%{opacity:0;transform:translate3d(-58px,38px,0) scale(.68)}
-  48%{opacity:1;transform:translate3d(8px,-7px,0) scale(1.06)}
-  72%{transform:translate3d(-3px,2px,0) scale(.985)}
-  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
-}
-.camera-hud-mission,
-.camera-mode-kicker,
-.camera-hud-meta{
-  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
-}
-.camera-hud-mission{
-  max-width:min(720px,70vw);
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  font-size:13px;
-  font-weight:850;
-  letter-spacing:.18em;
-  text-transform:uppercase;
-  color:rgba(248,250,252,.94);
-  text-shadow:0 18px 50px rgba(0,0,0,.65);
-}
-.camera-hud-state{
-  font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;
-  font-size:18px;
-  font-weight:950;
-  letter-spacing:.14em;
-  line-height:1;
-  text-transform:uppercase;
-  color:rgba(248,250,252,.98);
-  text-shadow:0 22px 60px rgba(0,0,0,.70);
-}
-.camera-hud-state.status-ok,
-.camera-hud-state.ok{color:rgba(232,255,242,.98)}
-.camera-hud-state.status-warn,
-.camera-hud-state.warn{color:rgba(255,244,214,.98)}
-.camera-hud-state.status-bad,
-.camera-hud-state.bad{color:rgba(255,215,215,.98)}
-.camera-hud-meta{
-  display:flex;
-  flex-wrap:wrap;
-  justify-content:center;
-  gap:8px 14px;
-  max-width:760px;
-  font-size:11px;
-  font-weight:850;
-  letter-spacing:.12em;
-  color:rgba(226,232,240,.78);
-  text-transform:uppercase;
-}
-.camera-hud-meta strong{
-  color:rgba(248,250,252,.96);
-  font-weight:950;
-}
-.camera-count-wrap{
-  width:min(420px,46vw);
-  display:flex;
-  flex-direction:column;
-  align-items:flex-end;
-  gap:10px;
-}
-.camera-mode-kicker{
-  font-size:11px;
-  letter-spacing:.22em;
-  color:rgba(226,232,240,.86);
-  text-transform:uppercase;
-  text-shadow:0 18px 50px rgba(0,0,0,.70);
-}
-.camera-count-row{
-  display:flex;
-  justify-content:flex-end;
-  align-items:center;
-  gap:12px;
-}
-.camera-primary-display{
-  display:grid;
-  place-items:center;
-  width:100%;
-  min-height:50px;
-}
-.camera-primary-display > *{
-  grid-area:1 / 1;
-}
-.camera-center-countdown{
-  justify-content:center;
-  align-items:baseline;
-  gap:14px;
-  min-height:48px;
-  margin-top:2px;
-}
 @media(max-width:1100px){
   .camera-hud{height:370px}
   .camera-hud-inner{
@@ -2884,8 +1947,6 @@ body.flight-dashboard-view-active .mobile-board-header{display:none !important}
     gap:12px;
     padding:24px 18px calc(18px + env(safe-area-inset-bottom, 0px));
   }
-    .camera-count-wrap{align-items:center;width:min(560px,96vw)}
-  .camera-count-row{justify-content:center}
 }
 body.flight-dashboard-view-active .side-nav-mobile{
   display:none !important;
@@ -2932,48 +1993,6 @@ body.flight-dashboard-view-active .camera-hud::before{
     rgba(0,0,0,0) 42%,
     rgba(0,0,0,.26) 74%,
     rgba(0,0,0,.66) 100%) !important;
-}
-body.flight-dashboard-view-active .camera-mini-pill,
-body.flight-dashboard-view-active .camera-status,
-body.flight-dashboard-view-active .camera-stop-btn{
-  min-height:31px;
-  border-radius:2px !important;
-  background:rgba(0,0,0,.28) !important;
-  border:1px solid rgba(255,255,255,.30) !important;
-  color:rgba(255,255,255,.92) !important;
-  font-size:10px !important;
-  font-weight:700 !important;
-  letter-spacing:.18em !important;
-  text-shadow:0 2px 10px rgba(0,0,0,.75) !important;
-  backdrop-filter:none !important;
-  -webkit-backdrop-filter:none !important;
-}
-body.flight-dashboard-view-active .camera-live-dot{
-  width:6px !important;
-  height:6px !important;
-  box-shadow:none !important;
-  background:rgba(255,255,255,.76) !important;
-}
-body.flight-dashboard-view-active .camera-mini-pill.ok .camera-live-dot,
-body.flight-dashboard-view-active .webcam-panel.is-live .camera-overlay-top .camera-mini-pill:not(.bad) .camera-live-dot{
-  background:#ffffff !important;
-}
-body.flight-dashboard-view-active .camera-mini-pill.warn .camera-live-dot{
-  background:#ffffff !important;
-}
-body.flight-dashboard-view-active .camera-mini-pill.bad .camera-live-dot{
-  background:#ef4444 !important;
-}
-body.flight-dashboard-view-active .camera-stop-btn:hover{
-  background:rgba(255,255,255,.12) !important;
-}
-body.flight-dashboard-view-active .camera-switch-btn:not(:disabled):hover{
-  background:rgba(255,255,255,.12) !important;
-}
-@media(max-width:600px){
-  body.flight-dashboard-view-active .camera-status{
-    display:none !important;
-  }
 }
 
 /* Desktop dashboard keeps navigation while using the camera HUD as its canvas. */
@@ -3223,24 +2242,6 @@ body.flight-dashboard-view-active .camera-switch-btn:not(:disabled):hover{
   color:#9a9da4;
   font-size:11px;
   line-height:1;
-  font-weight:600;
-}
-.pyro-control-head{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:12px;
-  margin-bottom:18px;
-}
-.pyro-control-head span{
-  color:#f4f5f6;
-  font-size:20px;
-  line-height:1;
-  font-weight:620;
-}
-.pyro-control-head strong{
-  color:#8d929a;
-  font-size:11px;
   font-weight:600;
 }
 .pyro-control-run{
@@ -3620,9 +2621,6 @@ body.flight-dashboard-view-active .camera-switch-btn:not(:disabled):hover{
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn.is-active{
     background:#e8e9eb !important;
     color:#121315 !important;
-  }
-  html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-head{
-    margin-bottom:20px !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-value input{
     font-size:20px !important;
@@ -4417,43 +3415,6 @@ html.storage-download-active body > :not(#storageDownloadProgressOverlay){
     transition:none !important;
   }
 }
-body.flight-dashboard-view-active .camera-hud-mission,
-body.flight-dashboard-view-active .camera-mode-kicker,
-body.flight-dashboard-view-active .camera-hud-meta{
-  font-family:"Arial Narrow","Helvetica Neue",Arial,sans-serif !important;
-  font-weight:700 !important;
-  letter-spacing:.16em !important;
-}
-body.flight-dashboard-view-active .camera-hud-meta,
-body.flight-dashboard-view-active .camera-mode-kicker{
-  color:rgba(255,255,255,.70) !important;
-}
-body.flight-dashboard-view-active .camera-hud-mission{
-  color:rgba(255,255,255,.82) !important;
-  font-size:12px !important;
-}
-body.flight-dashboard-view-active .camera-hud-state{
-  font-family:"Arial Narrow","Helvetica Neue",Arial,sans-serif !important;
-  color:#fff !important;
-  font-size:18px !important;
-  font-weight:800 !important;
-  letter-spacing:.18em !important;
-  text-shadow:0 3px 16px rgba(0,0,0,.86) !important;
-}
-body.flight-dashboard-view-active .camera-hud-state.ok,
-body.flight-dashboard-view-active .camera-hud-state.status-ok,
-body.flight-dashboard-view-active .camera-hud-state.warn,
-body.flight-dashboard-view-active .camera-hud-state.status-warn{
-  color:#fff !important;
-}
-body.flight-dashboard-view-active .camera-hud-state.bad,
-body.flight-dashboard-view-active .camera-hud-state.status-bad{
-  color:#ffb4b4 !important;
-}
-body.flight-dashboard-view-active .camera-hud-meta strong{
-  color:#fff !important;
-  font-weight:800 !important;
-}
 
 /* Camera page gyro preview mount. The preview itself keeps its existing design. */
 .camera-telemetry-chart{
@@ -4583,21 +3544,11 @@ body.flight-dashboard-view-active .camera-hud-meta strong{
 .camera-hud-attitude-group.is-stage-separating .camera-attitude-ring{
   animation:none !important;
 }
-@keyframes camera-altitude-gauge-enter{
-  0%{opacity:0;transform:translate3d(46px,42px,0) scale(.68)}
-  48%{opacity:1;transform:translate3d(-7px,-8px,0) scale(1.06)}
-  72%{transform:translate3d(3px,2px,0) scale(.985)}
-  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
-}
 @keyframes camera-gyro-preview-enter{
   0%{opacity:0;filter:blur(18px);transform:translate3d(78px,42px,0) scale(.58) rotate(7deg)}
   46%{opacity:1;filter:blur(2px);transform:translate3d(-9px,-7px,0) scale(1.08) rotate(-2deg)}
   70%{filter:blur(0);transform:translate3d(4px,2px,0) scale(.98) rotate(.7deg)}
   100%{opacity:1;filter:blur(0);transform:translate3d(0,0,0) scale(1)}
-}
-@keyframes camera-instrument-copy-enter{
-  from{opacity:0;transform:translateY(7px)}
-  to{opacity:1;transform:translateY(0)}
 }
 @keyframes camera-attitude-rings-enter{
   0%{opacity:0;transform:scale(.70)}
@@ -4738,8 +3689,6 @@ body.flight-dashboard-view-active .camera-hud-attitude-group{
 /* Mobile uses the page header and in-context controls instead of a bottom menu. */
 @media(max-width:600px){
   :root{
-    --mobile-nav-height:0px;
-    --mobile-nav-gap:0px;
   }
   body .side-nav-mobile{
     display:flex !important;
@@ -4795,6 +3744,17 @@ body .desktop-nav-abort.is-active:not(:disabled):is(:hover,:active){transform:no
 body .desktop-nav-abort.is-active:not(:disabled):hover{background:#231a1d;border-color:#8a4a54}
 body .desktop-nav-abort.is-active:not(:disabled):active{background:#2d1e22}
 body .desktop-nav-abort:focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:3px}
+/* On a tablet the middle of the edge is full of figures. The upper corner is free on a wide one; on a narrow
+   one it holds the header icons, so the button goes to the bottom. */
+html.tablet-controls-layout body .desktop-nav-abort.is-visible{display:flex}
+@media (min-width:901px){
+  html.tablet-controls-layout body:not(.flight-dashboard-view-active) .desktop-nav-abort{top:22px;margin:0}
+}
+@media (max-width:900px){
+  html.tablet-controls-layout body .desktop-nav-abort{
+    top:auto;bottom:calc(18px + env(safe-area-inset-bottom,0px) + var(--replay-transport-height,0px));margin:0;
+  }
+}
 html.phone-landscape-layout body .desktop-nav-abort{right:calc(12px + env(safe-area-inset-right,0px))}
 html.phone-landscape-layout body .desktop-nav-abort.is-visible{display:flex}
 /* The open control panel is min(380px, 100vw - 24px) wide, 8px from the edge. Left of it the notices take the
@@ -4812,25 +3772,7 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
 }
 
 /* Servo-derived Pyro and Storage dialogs. */
-.pyro-control-head > div,
-.data-storage-surface-head > div{
-  min-width:0;
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-}
-.pyro-control-head small,
-.data-storage-surface-head span,
-.data-storage-list-head span{
-  color:#777c85;
-  font-size:9px;
-  line-height:1.2;
-  font-weight:600;
-  letter-spacing:.08em;
-}
-.data-storage-summary-heading,
-.data-storage-list-head,
-.data-storage-surface-head{
+.data-storage-summary-heading{
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -4891,48 +3833,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
 .data-storage-stage-selector button.is-active{
   background:#e8e9eb;
   color:#121315;
-}
-.data-storage-stage-grid{
-  display:grid;
-  grid-template-columns:minmax(0,1fr);
-  gap:10px;
-}
-.data-storage-stage-card{
-  min-width:0;
-  padding:16px;
-  border:1px solid #303238;
-  border-radius:7px;
-  background:#121315;
-}
-.data-storage-stage-card .data-storage-summary-heading{
-  margin-bottom:13px;
-}
-.data-storage-stage-card .data-storage-title{
-  display:inline-flex;
-  align-items:center;
-  gap:7px;
-}
-.data-storage-stage-card .data-storage-title i{
-  width:6px;
-  height:6px;
-  flex:0 0 6px;
-  border-radius:50%;
-  background:#666b74;
-}
-.data-storage-stage-card.is-ready .data-storage-title i{
-  background:#48cf7a;
-}
-.data-storage-stage-card .data-storage-metrics > div{
-  padding:0 10px;
-}
-.data-storage-stage-card .data-storage-metrics > div:first-child{
-  padding-left:0;
-}
-.data-storage-stage-card .data-storage-metrics > div:last-child{
-  padding-right:0;
-}
-.data-storage-stage-card .data-storage-metrics strong{
-  font-size:15px;
 }
 .data-storage-empty.data-storage-empty--stage{
   min-height:72px !important;
@@ -5013,31 +3913,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
     border-radius:8px !important;
     background:#1b1c1f !important;
     box-shadow:none !important;
-  }
-  html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-head,
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-surface-head{
-    min-height:60px !important;
-    margin:0 !important;
-    padding:0 20px !important;
-    display:flex !important;
-    align-items:center !important;
-    justify-content:space-between !important;
-    border-bottom:1px solid #2f3136 !important;
-  }
-  html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-head span,
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-surface-head strong{
-    color:#f2f3f5 !important;
-    font-size:15px !important;
-    line-height:1 !important;
-    font-weight:650 !important;
-  }
-  html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-head strong,
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-live{
-    color:#858a94 !important;
-    font-size:10px !important;
-    line-height:1 !important;
-    font-weight:700 !important;
-    letter-spacing:.08em !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-row{
     display:grid !important;
@@ -5194,9 +4069,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
     transform:none !important;
     opacity:1 !important;
   }
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-surface-head{
-    padding:0 20px !important;
-  }
   html:not(.phone-landscape-layout) body #dataListOverlay #dataListSummary{
     min-height:0 !important;
     margin:0 !important;
@@ -5210,9 +4082,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
   html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-summary-heading{
     margin-bottom:16px !important;
   }
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-stage-card .data-storage-summary-heading{
-    margin-bottom:13px !important;
-  }
   html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-title{
     color:#f0f1f2 !important;
     font-size:13px !important;
@@ -5223,21 +4092,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
     font-size:9px !important;
     font-weight:650 !important;
     letter-spacing:.06em !important;
-  }
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-track{
-    height:5px !important;
-    margin:0 0 16px !important;
-    overflow:hidden !important;
-    border:0 !important;
-    border-radius:999px !important;
-    background:#0d0e10 !important;
-  }
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-fill{
-    display:block !important;
-    width:var(--storage-used, 0%) !important;
-    height:100% !important;
-    border-radius:inherit !important;
-    background:#dfe1e4 !important;
   }
   html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-metrics{
     padding:15px 0 !important;
@@ -5255,17 +4109,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
     color:#777c85 !important;
     font-size:9px !important;
     font-weight:550 !important;
-  }
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-list-head{
-    min-height:52px !important;
-    padding:0 20px !important;
-    border-top:1px solid #2f3136 !important;
-    border-bottom:1px solid #2f3136 !important;
-  }
-  html:not(.phone-landscape-layout) body #dataListOverlay .data-storage-list-head strong{
-    color:#e9eaec !important;
-    font-size:12px !important;
-    font-weight:650 !important;
   }
   html:not(.phone-landscape-layout) body #dataListOverlay #dataListBody{
     min-height:170px !important;
@@ -5388,11 +4231,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
   }
 }
 
-@media (max-width:900px){
-  body #dataListOverlay .data-storage-stage-grid{
-    grid-template-columns:minmax(0,1fr);
-  }
-}
 
 /* Roll-control parameter editor */
 .mission-config-panel[hidden]{display:none !important;}
@@ -5554,13 +4392,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
     border-radius:8px !important;
     background:#1b1c1f !important;
   }
-  body #pyroControlDialog .pyro-control-head,
-  body #dataListOverlay .data-storage-surface-head{
-    min-height:56px !important;
-    margin:0 !important;
-    padding:0 16px !important;
-    border-bottom:1px solid #2f3136 !important;
-  }
   body #pyroControlDialog .pyro-control-row{
     display:grid !important;
     grid-template-columns:minmax(0,1fr) !important;
@@ -5592,12 +4423,6 @@ html.phone-landscape-layout.mobile-controls-active body .desktop-nav-abort{
   }
   body #dataListOverlay .data-storage-metrics > div{
     padding:0 10px !important;
-  }
-  body #dataListOverlay .data-storage-list-head{
-    min-height:48px !important;
-    padding:0 16px !important;
-    border-top:1px solid #2f3136 !important;
-    border-bottom:1px solid #2f3136 !important;
   }
   body #dataListOverlay #dataListBody{
     min-height:160px !important;
@@ -7862,27 +6687,6 @@ body.dashboard-view-active #controlsCard .mission-standby-tile > .pill{
 /* Liquid propulsion DAQ simulation -------------------------------------------------
  * This view deliberately borrows FLASH7 typography, spacing and panel contrast,
  * while retaining the dense instrument-console hierarchy of the source P&ID. */
-.simulation-mode-bar{
-  display:none;
-  align-items:center;
-  justify-content:space-between;
-  gap:16px;
-  min-height:54px;
-  padding:8px 10px 8px 16px;
-  border:1px solid var(--ui-line);
-  border-radius:10px;
-  background:var(--ui-surface);
-}
-html.sim-active .simulation-mode-bar{display:flex}
-.simulation-mode-bar-copy{display:flex;align-items:center;gap:11px}
-.simulation-live-dot{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 5px rgba(34,197,94,.12);animation:daq-live-pulse 1.8s ease-out infinite}
-.simulation-mode-bar-copy div{display:flex;align-items:baseline;gap:9px}
-.simulation-mode-bar-copy small{color:var(--ui-muted);font:750 9px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.14em}
-.simulation-mode-bar-copy strong{color:var(--ui-text);font-size:12px;letter-spacing:.04em}
-.simulation-mode-segment{display:grid;grid-template-columns:repeat(2,1fr);padding:3px;border:1px solid var(--ui-line);border-radius:8px;background:var(--ui-bg)}
-.simulation-mode-segment button{min-width:82px;padding:8px 15px;border:0;border-radius:6px;background:transparent;color:var(--ui-muted);font:800 10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;cursor:pointer}
-html.mode-flight .simulation-mode-segment [data-simulation-switch-mode="flight"],
-html.mode-daq .simulation-mode-segment [data-simulation-switch-mode="daq"]{background:var(--ui-surface);color:var(--ui-accent);box-shadow:0 2px 8px rgba(15,23,42,.08)}
 
 .daq-console{display:none;flex-direction:column;gap:10px;padding-bottom:30px;color:var(--ui-text)}
 html.sim-active.mode-daq .daq-console{display:flex}
@@ -7941,7 +6745,7 @@ html.sim-active.mode-daq body.daq-simulation-main #dashboardView .dashboard-draw
 .daq-panel-head small{color:var(--ui-muted);font:750 8px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.14em}
 .daq-panel-head strong{font-size:12px;letter-spacing:.035em}
 .daq-panel-head>em{color:var(--ui-muted);font:750 9px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-style:normal;letter-spacing:.08em}
-.daq-pid-panel{--daq-pid-head-height:58px;position:relative;overflow:clip}
+.daq-pid-panel{position:relative;overflow:clip}
 .daq-pid-head-tools{display:flex;align-items:center;justify-content:flex-end;gap:14px;min-width:0}
 .daq-flow-legend{display:flex!important;flex-direction:row!important;gap:11px!important;flex-wrap:wrap;justify-content:flex-end}
 .daq-flow-legend span{display:flex;align-items:center;gap:5px;color:var(--ui-muted);font:750 8px/1 ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -8071,7 +6875,6 @@ body #daqValveUnlockOverlay .daq-valve-unlock-actions .daq-valve-unlock-confirm:
 .daq-temperature{--daq-accent:#c19470}.daq-temperature rect{stroke:#9b795f}
 .daq-valve-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:auto;padding:0 12px 12px}.daq-valve-actions button,.daq-sequence-actions button{min-height:36px;border:1px solid var(--ui-line);border-radius:7px;background:var(--ui-surface);color:var(--ui-text);font:800 9px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;cursor:pointer}.daq-valve-actions button:hover,.daq-sequence-actions button:hover{border-color:#94a3b8;background:var(--ui-bg)}.daq-valve-actions button:disabled{cursor:not-allowed;opacity:.42}#daqPurgeBtn{border-color:rgba(49,163,109,.35);color:#168652}
 .daq-sequence-actions{display:grid;grid-template-columns:1fr 1.35fr .8fr;gap:6px;padding:0 10px 10px}#daqRunBtn{border-color:rgba(37,99,235,.35);background:#2563eb;color:#fff}#daqRunBtn:disabled{opacity:.45;cursor:not-allowed}#daqArmBtn.is-armed{border-color:rgba(22,163,74,.46);background:rgba(34,197,94,.10);color:#22c55e}#daqAbortBtn.is-abort{border-color:rgba(239,68,68,.34);color:#dc2626}.daq-panel-head>button{border:0;background:transparent;color:var(--ui-muted);font:750 8px/1 ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer}
-@keyframes daq-live-pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.35)}70%{box-shadow:0 0 0 8px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
 @keyframes daq-flow{to{stroke-dashoffset:-34}}
 
 html[data-theme="dark"] .daq-line:not(.is-flowing){opacity:.54}
@@ -8085,7 +6888,7 @@ html[data-theme="dark"] .daq-line:not(.is-flowing){opacity:.54}
   .daq-panel-head{align-items:flex-start}.daq-pid-head-tools{gap:7px}.daq-flow-legend{display:none!important}.daq-pid-stage{min-height:300px;padding:4px;overflow:auto}.daq-pid-svg{min-width:720px;max-height:none}.daq-side-stack{grid-template-columns:1fr}.daq-sequence-track{overflow-x:auto;justify-content:flex-start}.daq-sequence-track>span{flex:0 0 48px}.daq-sequence-track>i{min-width:18px}.daq-sequence-actions{grid-template-columns:1fr}
 }
 @media(max-width:480px){.daq-pid-tool{width:34px;padding:0}.daq-pid-tool span{display:none}.daq-valve-grid{grid-template-columns:1fr}}
-@media(prefers-reduced-motion:reduce){.simulation-live-dot,.daq-line.is-flowing{animation:none}}
+@media(prefers-reduced-motion:reduce){.daq-line.is-flowing{animation:none}}
 
 /* @include ui/shared/daq-console-legibility.css */
 

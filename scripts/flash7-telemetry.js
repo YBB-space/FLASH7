@@ -36,8 +36,6 @@
     // PERF load is an instant ratio (ct/lt) sampled at high rate.
     // Light smoothing avoids visually misleading 100%/40% flapping.
     const PERF_LOAD_EMA_ALPHA = 0.18;
-    let lastPerfCpuUs = null;
-    let lastPerfLoopUs = null;
     const THRUST_GAUGE_MAX_KGF = 10;
     const THRUST_GAUGE_MAX_LBF = 22;
     let lastLoadcellReadyFlag = null;
@@ -352,7 +350,6 @@
 
     function appendTelemetryExportRow(row, refreshExportControls){
       logData.push(row);
-      logDataRevision += 1;
       trimArrayToMax(logData, RAW_LOG_MAX, HISTORY_TRIM_CHUNK);
       if(refreshExportControls) updateExportGuardUi();
     }
@@ -481,11 +478,9 @@
           latestAvionicsStorageInfo = stageNode
             ? latestAvionicsStorageByStage[stageNode]
             : telemetryStorageInfo;
-          latestAvionicsStorageOkMs = Date.now();
         }
       }else{
         latestSpiFlashStorageInfo = telemetryStorageInfo;
-        latestSpiFlashStorageOkMs = Date.now();
         spiFlashReadyState = true;
       }
       return true;
@@ -554,14 +549,12 @@
       const lcSatRaw = (data.lc_sat != null) ? Number(data.lc_sat) : null;
       const lcOffsetOkRaw = (data.lc_offset_ok != null) ? Number(data.lc_offset_ok) : null;
       const lcNoiseRaw = (data.lc_noise != null) ? Number(data.lc_noise) : null;
-      const lcScaleRaw = (data.lc_scale != null) ? Number(data.lc_scale) : null;
       lastLoadcellRawValid = lcRawOk && isFinite(lcRawNum);
       lastLoadcellRaw = lastLoadcellRawValid ? lcRawNum : null;
       lastLoadcellReadyFlag = (lcReadyRaw != null && isFinite(lcReadyRaw)) ? (lcReadyRaw !== 0 ? 1 : 0) : null;
       lastLoadcellSaturated = !!(lcSatRaw != null && isFinite(lcSatRaw) && lcSatRaw !== 0);
       lastLoadcellOffsetValid = (lcOffsetOkRaw != null && isFinite(lcOffsetOkRaw)) ? (lcOffsetOkRaw !== 0 ? 1 : 0) : null;
       lastLoadcellNoiseDeadband = (lcNoiseRaw != null && isFinite(lcNoiseRaw)) ? lcNoiseRaw : lastLoadcellNoiseDeadband;
-      lastLoadcellScale = (lcScaleRaw != null && isFinite(lcScaleRaw)) ? lcScaleRaw : lastLoadcellScale;
       lastLoadcellHz = isFinite(hxHz) ? hxHz : 0;
       if(isFinite(hxHz) && hxHz > 0){
         lastLoadcellHzDisplay = hxHz;
@@ -619,7 +612,7 @@
       return {thrustVal, hxHz, hxHzDisplay, thrustMissing};
     }
 
-    function updatePerfLoad(perfLoadPct, ctUs, ltUs, nowMs){
+    function updatePerfLoad(perfLoadPct, nowMs){
       if(isFinite(perfLoadPct)){
         lastPerfLoadRawPct = Number(perfLoadPct);
         if(lastPerfLoadPct == null || !isFinite(Number(lastPerfLoadPct))){
@@ -629,8 +622,6 @@
           const smoothed = prev + ((Number(perfLoadPct) - prev) * PERF_LOAD_EMA_ALPHA);
           lastPerfLoadPct = Math.max(0, Math.min(100, smoothed));
         }
-        lastPerfCpuUs = isFinite(ctUs) ? ctUs : null;
-        lastPerfLoopUs = isFinite(ltUs) ? ltUs : null;
         lastPerfSampleMs = nowMs;
       }
     }
@@ -715,10 +706,9 @@
       localTplusStartMs = null;
     }
     function clearPerformanceReadings(){
+      chipPerfUiLastUpdateMs = 0; // show the change at once
       lastChipTempC = null;
       lastPerfLoadPct = null;
-      lastPerfCpuUs = null;
-      lastPerfLoopUs = null;
     }
     // Values shown for the connected board. The recorded history stays.
     function clearBoardReadings(){
@@ -756,7 +746,6 @@
       chartTimeHistory = [];
       sampleHistory = [];
       logData = [];
-      logDataRevision = 0;
       resetReportExported();
       firstSampleMs = null;
       sampleCounter = 0;
@@ -1080,7 +1069,7 @@
       const perfLoadPct = (isFinite(ctUs) && ctUs > 0 && isFinite(ltUs))
         ? Math.max(0, Math.min(100, (ctUs / ltUs) * 100))
         : NaN;
-      updatePerfLoad(perfLoadPct, ctUs, ltUs, hostTimeMs);
+      updatePerfLoad(perfLoadPct, hostTimeMs);
     }
 
     function readSequenceFields(data){

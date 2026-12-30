@@ -200,6 +200,14 @@ checkStartup().then(()=>{
  assert.ok(drawer.includes(':is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) > .alarm-history-header{'));
  assert.ok(/#alarmHistoryPanel:not\(#_\) \.alarm-history-list\{[^}]*overflow:hidden auto/.test(drawer),'only the list scrolls');
 }
+{
+ // One ABORT button on every tablet, and section tabs above the full-screen 3D view of a phone on its side.
+ const page=fs.readFileSync('flash7.html','utf8'),css=read('styles/src/03-components.css'),scene=read('ui/mobile/scene3d.css');
+ assert.equal(page.split('id="desktopNavAbortBtn"').length,2);assert.ok(!page.includes('tabletAbortBtn'));
+ assert.ok(css.includes('html.tablet-controls-layout body .desktop-nav-abort.is-visible{display:flex}'));
+ assert.match(css,/@media \(max-width:900px\)\{\s*html\.tablet-controls-layout body \.desktop-nav-abort\{\s*top:auto;bottom:/);
+ assert.match(scene,/body\.dashboard-view-active:not\(\.dashboard-communication-active\) #dashboardView \.dashboard-section-tabs\{\s*position:fixed;z-index:60;/);
+}
 console.log("FLASH7 UI regression: PASS (loader fallback, device layouts, frame coalescing, lifecycle cleanup, startup timing)");
 }).catch(error=>{
   console.error(error);

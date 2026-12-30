@@ -56,7 +56,7 @@
       restoreGyroViewportFromDesktopPreview();
     }
     function positionDesktopNavAbortButton(){
-      if(!el.desktopNavAbortBtn || window.innerWidth <= 900) return;
+      if(!el.desktopNavAbortBtn || (window.innerWidth <= 900 && !isTabletControlsLayout())) return;
       // A panel open over the middle of the right edge would cover it: step to the panel's left. Pages docked on
       // the left do not matter, and with no room beside the panel the button stays home, on top of it.
       const width=el.desktopNavAbortBtn.offsetWidth||120,home=window.innerWidth-18-width;

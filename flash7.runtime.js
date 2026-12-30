@@ -664,7 +664,6 @@ if (typeof window !== "undefined") {
     let gyroZeroRollOffsetDeg = 0;
     let gyroZeroPitchOffsetDeg = 0;
     let gyroZeroYawOffsetDeg = 0;
-    let gyroZeroQuat = [1,0,0,0];
     let gyroGl = null;
     const gyroRocketMeshPromises = new Map();
     let gyroRocketMeshKey = "";
@@ -929,7 +928,6 @@ if (typeof window !== "undefined") {
     let replaySeekInteracting = false;
     let replayFileLoader = null;
     let replayRecentFileSelections = [];
-    let logDataRevision = 0;
 
     // =====================
     // Alarm policy
@@ -1172,14 +1170,9 @@ if (typeof window !== "undefined") {
     }
     function applyGyroZeroReference(){
       if(!gyroAttitudeReady) return false;
-      const targetPitchDeg = 0;
-      const targetYawDeg = 0;
-      const targetRollDeg = 0;
-      gyroZeroRollOffsetDeg = targetRollDeg - gyroRollDeg;
-      gyroZeroPitchOffsetDeg = targetPitchDeg - gyroPitchDeg;
+      gyroZeroRollOffsetDeg = -gyroRollDeg;
+      gyroZeroPitchOffsetDeg = -gyroPitchDeg;
       gyroZeroYawOffsetDeg = -gyroYawDeg;
-      const targetQuat = quatFromRenderEuler(targetPitchDeg, targetYawDeg, targetRollDeg);
-      gyroZeroQuat = quatNormalize(quatMul(targetQuat, quatConjugate(quatNormalize(gyroAttitudeQuat))));
       updateGyroUiAttitudeFromEuler(gyroRollDeg, gyroPitchDeg, gyroYawDeg, false);
       return true;
     }
@@ -1226,13 +1219,11 @@ if (typeof window !== "undefined") {
       gyroZeroRollOffsetDeg = 0;
       gyroZeroPitchOffsetDeg = 0;
       gyroZeroYawOffsetDeg = 0;
-      gyroZeroQuat = [1,0,0,0];
     }
     function clearLocalGyroZeroReference(){
       gyroZeroRollOffsetDeg = 0;
       gyroZeroPitchOffsetDeg = 0;
       gyroZeroYawOffsetDeg = 0;
-      gyroZeroQuat = [1,0,0,0];
       updateGyroUiAttitudeFromEuler(gyroRollDeg, gyroPitchDeg, gyroYawDeg, false);
     }
     function clampLocal(value, min, max){
@@ -1345,6 +1336,24 @@ if (typeof window !== "undefined") {
       return {pos:data.pos, col:data.col, sections};
     }
 
+    // Side of an upright cylinder with smooth normals; open at both ends.
+    function pushSolidTube(mesh, segments, radius, bottomY, topY, color){
+      for(let i=0;i<segments;i++){
+        const a0 = (i / segments) * Math.PI * 2;
+        const a1 = ((i + 1) / segments) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0);
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p0 = [c0 * radius, bottomY, s0 * radius];
+        const p1 = [c1 * radius, bottomY, s1 * radius];
+        const p2 = [c1 * radius, topY, s1 * radius];
+        const p3 = [c0 * radius, topY, s0 * radius];
+        const n0 = [c0,0,s0];
+        const n1 = [c1,0,s1];
+        pushSolidTri(mesh, p0, p1, p2, color, n0, n1, n1);
+        pushSolidTri(mesh, p0, p2, p3, color, n0, n1, n0);
+      }
+    }
+
     function buildGyroSolidGeometry(){
       const rocket = {pos:[], norm:[], col:[], count:0};
 
@@ -1353,20 +1362,7 @@ if (typeof window !== "undefined") {
       const bodyBottomY = -0.62;
       const bodyTopY = 0.48;
       const bodyCol = [0.75,0.8,0.9,1];
-      for(let i=0;i<seg;i++){
-        const a0 = (i / seg) * Math.PI * 2;
-        const a1 = ((i + 1) / seg) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0);
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const p0 = [c0 * bodyRadius, bodyBottomY, s0 * bodyRadius];
-        const p1 = [c1 * bodyRadius, bodyBottomY, s1 * bodyRadius];
-        const p2 = [c1 * bodyRadius, bodyTopY,    s1 * bodyRadius];
-        const p3 = [c0 * bodyRadius, bodyTopY,    s0 * bodyRadius];
-        const n0 = [c0,0,s0];
-        const n1 = [c1,0,s1];
-        pushSolidTri(rocket, p0, p1, p2, bodyCol, n0, n1, n1);
-        pushSolidTri(rocket, p0, p2, p3, bodyCol, n0, n1, n0);
-      }
+      pushSolidTube(rocket, seg, bodyRadius, bodyBottomY, bodyTopY, bodyCol);
 
       const baseCenter = [0,bodyBottomY,0];
       const baseCol = [0.28,0.34,0.45,1];
@@ -1397,20 +1393,7 @@ if (typeof window !== "undefined") {
       const bandTop = 0.34;
       const bandR = bodyRadius * 1.04;
       const bandCol = [0.2,0.26,0.36,1];
-      for(let i=0;i<seg;i++){
-        const a0 = (i / seg) * Math.PI * 2;
-        const a1 = ((i + 1) / seg) * Math.PI * 2;
-        const c0 = Math.cos(a0), s0 = Math.sin(a0);
-        const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const p0 = [c0 * bandR, bandBot, s0 * bandR];
-        const p1 = [c1 * bandR, bandBot, s1 * bandR];
-        const p2 = [c1 * bandR, bandTop, s1 * bandR];
-        const p3 = [c0 * bandR, bandTop, s0 * bandR];
-        const n0 = [c0,0,s0];
-        const n1 = [c1,0,s1];
-        pushSolidTri(rocket, p0, p1, p2, bandCol, n0, n1, n1);
-        pushSolidTri(rocket, p0, p2, p3, bandCol, n0, n1, n0);
-      }
+      pushSolidTube(rocket, seg, bandR, bandBot, bandTop, bandCol);
 
       const finCol = [0.24,0.43,0.78,1];
       const finRootTopY = bodyBottomY + 0.17;
@@ -2093,16 +2076,7 @@ function requestMobileMockup3dMesh(){
       const up = vec3Normalize(vec3Cross(right, forward));
       return {orbitDir, forward, right, up};
     }
-    function panGyroCameraByScreenDelta(dxPx, dyPx){
-      freezeGyroSceneCamera();
-      const basis = getGyroCameraBasis();
-      const fov = gyroGl ? gyroGl.fov || GYRO_FOV_DEG : GYRO_FOV_DEG;
-      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.height : 240));
-      const sx = -dxPx * pxToWorld;
-      const sy = dyPx * pxToWorld;
-      gyroCameraState.panX += (basis.right[0] * sx) + (basis.up[0] * sy);
-      gyroCameraState.panY += (basis.right[1] * sx) + (basis.up[1] * sy);
-      gyroCameraState.panZ += (basis.right[2] * sx) + (basis.up[2] * sy);
+    function limitGyroCameraPan(){
       const panLen = Math.hypot(gyroCameraState.panX, gyroCameraState.panY, gyroCameraState.panZ);
       const panLimit=GYRO_CAMERA_PAN_LIMIT*(getGyroPreviewMode()==="3d"?getGyroSceneUnitRatio():1);
       if(panLen > panLimit){
@@ -2113,20 +2087,24 @@ function requestMobileMockup3dMesh(){
       }
       constrainGyroScenePan();
     }
+    function panGyroCameraByScreenDelta(dxPx, dyPx){
+      freezeGyroSceneCamera();
+      const basis = getGyroCameraBasis();
+      const fov = gyroGl ? gyroGl.fov || GYRO_FOV_DEG : GYRO_FOV_DEG;
+      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.height : 240));
+      const sx = -dxPx * pxToWorld;
+      const sy = dyPx * pxToWorld;
+      gyroCameraState.panX += (basis.right[0] * sx) + (basis.up[0] * sy);
+      gyroCameraState.panY += (basis.right[1] * sx) + (basis.up[1] * sy);
+      gyroCameraState.panZ += (basis.right[2] * sx) + (basis.up[2] * sy);
+      limitGyroCameraPan();
+    }
     function panGyroCameraByWorldDelta(dx, dy, dz){
       freezeGyroSceneCamera();
       gyroCameraState.panX += dx;
       gyroCameraState.panY += dy;
       gyroCameraState.panZ += dz;
-      const panLen = Math.hypot(gyroCameraState.panX, gyroCameraState.panY, gyroCameraState.panZ);
-      const panLimit=GYRO_CAMERA_PAN_LIMIT*(getGyroPreviewMode()==="3d"?getGyroSceneUnitRatio():1);
-      if(panLen > panLimit){
-        const ratio = panLimit / panLen;
-        gyroCameraState.panX *= ratio;
-        gyroCameraState.panY *= ratio;
-        gyroCameraState.panZ *= ratio;
-      }
-      constrainGyroScenePan();
+      limitGyroCameraPan();
     }
 
     function isPhoneLandscapeLayout(){
@@ -2892,22 +2870,22 @@ function requestMobileMockup3dMesh(){
       return true;
     }
 
-    function readGyroFusionBaroAltitude(data){
-      if(!data || typeof data !== "object") return NaN;
-      const baroValidRaw = data.bo ?? data.baro_valid ?? data.baroValid;
-      if(baroValidRaw != null && Number(baroValidRaw) === 0) return NaN;
-      const candidates = [
-        data.alt_m,
-        data.altitude_m,
-        data.baro_alt_m,
-        data.baroAltitudeM
-      ];
+    // First candidate that holds a number. Missing and blank values are skipped.
+    function firstFiniteNumber(candidates){
       for(let i = 0; i < candidates.length; i++){
         const raw = candidates[i];
         if(raw == null || (typeof raw === "string" && raw.trim() === "")) continue;
         const value = Number(raw);
         if(isFinite(value)) return value;
       }
+      return NaN;
+    }
+    function readGyroFusionBaroAltitude(data){
+      if(!data || typeof data !== "object") return NaN;
+      const baroValidRaw = data.bo ?? data.baro_valid ?? data.baroValid;
+      if(baroValidRaw != null && Number(baroValidRaw) === 0) return NaN;
+      const reported = firstFiniteNumber([data.alt_m, data.altitude_m, data.baro_alt_m, data.baroAltitudeM]);
+      if(isFinite(reported)) return reported;
       const pressureMpa = parseBaroPressureMpa(data);
       if(!isFinite(pressureMpa) || pressureMpa <= 0.03 || pressureMpa >= 0.2){
         return NaN;
@@ -5138,7 +5116,6 @@ function requestMobileMockup3dMesh(){
     let lastPerfSampleMs = 0;
     let spiFlashReadyState = null;
     let latestSpiFlashStorageInfo = null;
-    let latestSpiFlashStorageOkMs = 0;
     let lastThrustKgf = null;
     const PRESSURE_GAUGE_MAX_MPA = 10.0;
     const FLIGHT_PHASES = Object.freeze({
@@ -5172,10 +5149,7 @@ function requestMobileMockup3dMesh(){
       lastMs: 0,
       verticalSpeedMps: NaN
     };
-    let lastLoadcellCalWeight = null;
     let lastLoadcellNoiseDeadband = null;
-    let lastLoadcellScale = null;
-    let lastLoadcellOffset = null;
     let lastLoadcellRaw = null;
     let lastLoadcellRawValid = false;
     let lastLoadcellSaturated = false;
@@ -5252,7 +5226,6 @@ function requestMobileMockup3dMesh(){
     let currentDataOrigin = "local";
     let latestAvionicsStorageInfo = null;
     const latestAvionicsStorageByStage = {1:null, 2:null};
-    let latestAvionicsStorageOkMs = 0;
 
     const DISCONNECT_GRACE_MS = 5000;  // 이 시간 동안 샘플이 없으면 끊김 후보
     function targetStreamHz(){ return flashLinkUiStage2Mode ? 50 : 100; }
@@ -5268,7 +5241,6 @@ function requestMobileMockup3dMesh(){
     const BOARD_FALLBACK_HTTP = "http://192.168.4.1";
     const API_BASE_STORAGE_KEY = "flash7_api_base";
     let wsEverConnected = false;
-    let wsAlertDismissed = false;
     const wsLogSilent = (
       location.protocol === "file:" ||
       location.hostname === "localhost" ||
@@ -5483,9 +5455,6 @@ function requestMobileMockup3dMesh(){
     let cameraStageSeparationCountdownUntil = 0;
     let cameraStageSeparationTriggerAt = 0;
     let cameraStageSeparationCountdownTimer = 0;
-    let cameraEventStateText = "";
-    let cameraEventStateUntil = 0;
-    let cameraLastEventStateKey = "";
     const PARACHUTE_STATUS_HOLD_MS = 18000;
     const BOARD_CONTROL_CONFIRM_TIMEOUT_MS = 5000;
     let parachuteDeployAtMs = 0;
@@ -5499,8 +5468,6 @@ function requestMobileMockup3dMesh(){
     let autoWifiConnectTimer = null;
     let serialConnectRequireGround = false;
     let lastAutoSerialScanMs = 0;
-    let welcomeConnectCompleted = false;
-    let welcomeConnectionVerifiedAtMs = 0;
     let groundStationConnectionEstablished = false;
     let groundStationWaitStartedAt = 0;
     let groundStationWaitTimer = null;
@@ -6783,7 +6750,6 @@ function requestMobileMockup3dMesh(){
           cameraHudStageSwitchLatched = true;
           ensureSecondaryGyroPathFromPrimary();
           setAutomaticActiveStage(2, "SEPARATION");
-          latchCameraEventState("단분리 · HUD 2단 전환");
         }
       }else if(stageId === 1){
         cameraHudStageSwitchLatched = false;
@@ -7042,7 +7008,6 @@ function requestMobileMockup3dMesh(){
         setCameraStageSeparating(true);
         if(previousProgress <= 0 && cameraStageSeparationProgress > 0){
           ensureSecondaryGyroPathFromPrimary();
-          latchCameraEventState("단분리 · T+2.0 S");
         }
         return;
       }
@@ -7077,12 +7042,8 @@ function requestMobileMockup3dMesh(){
       if(!cameraStageSeparationFallbackAt) cameraStageSeparationFallbackAt = Date.now();
       const elapsedMs = Date.now() - cameraStageSeparationFallbackAt;
       const fadeDurationMs = 1800;
-      const previousProgress = cameraStageSeparationProgress;
       cameraStageSeparationProgress = Math.max(0, Math.min(1, elapsedMs / fadeDurationMs));
       setCameraStageSeparating(cameraStageSeparationProgress > 0);
-      if(previousProgress <= 0 && cameraStageSeparationProgress > 0){
-        latchCameraEventState("단분리 · 서보 CH1");
-      }
       scheduleCameraStageSeparationRender();
     }
 
@@ -7092,7 +7053,6 @@ function requestMobileMockup3dMesh(){
       cameraStageSeparationProgress = 0;
       ensureSecondaryGyroPathFromPrimary();
       setCameraStageSeparating(true);
-      latchCameraEventState("단분리");
       syncCameraHud();
       if(cameraStageSeparationManualRaf) cancelAnimationFrame(cameraStageSeparationManualRaf);
       const renderFrame = ()=>{
@@ -7170,14 +7130,6 @@ function requestMobileMockup3dMesh(){
         cameraStageSeparationCountdownTimer = setTimeout(tick, 100);
       };
       tick();
-    }
-
-    function latchCameraEventState(text){
-      const value = String(text || "").replace(/\s+/g, " ").trim();
-      if(!value) return;
-      cameraLastEventStateKey = value.toUpperCase();
-      cameraEventStateText = value;
-      cameraEventStateUntil = Date.now() + 2200;
     }
 
     const CAMERA_STATUS_STATE_KEYS = Object.freeze({
@@ -7273,7 +7225,6 @@ function requestMobileMockup3dMesh(){
       const batteryTone = hasPct ? (pct < 20 ? "bad" : (pct < 40 ? "warn" : "")) : "";
       setValue("BatteryPct", hasPct ? pct + "%" : "--%", batteryTone);
       setValue("Battery", hasVolts ? batteryV.toFixed(2) + " V" : "-- V", batteryTone);
-      if(el.cameraStageBatteryFill) el.cameraStageBatteryFill.setAttribute("width", (13 * pct / 100).toFixed(1));
       setValue("Arm", armText, armText === "ON" ? "warn" : "");
       setValue("State", cameraStatusStateText(stageStateText), !data || fallbackStateTone === "bad" ? "bad" : (fallbackStateTone === "warn" || !connected ? "warn" : ""));
       setValue("Temp", isFinite(tempC) ? tempC.toFixed(1) + "°C" : "--", tempC >= 75 ? "bad" : (tempC >= 60 ? "warn" : ""));
@@ -7666,7 +7617,7 @@ function requestMobileMockup3dMesh(){
       if(el.mobileHudPreviewToggle) el.mobileHudPreviewToggle.checked = !!uiSettings.mobileHudPreview;
       if(el.mobileFullscreenToggle) el.mobileFullscreenToggle.checked = !!uiSettings.mobileImmersive;
       syncCameraEnabledState();
-      if(isSettingsCommunicationOnlyMode() && !flashLinkUiRemoteValid && !simEnabled && !isReplayDataSourceActive){
+      if(isFlashLinkGroundModeSelected() && !flashLinkUiRemoteValid && !simEnabled && !isReplayDataSourceActive){
         applyFlashLinkGroundWaitingUi(false);
       }
 
@@ -7856,14 +7807,6 @@ function requestMobileMockup3dMesh(){
       const link = currentWelcomeBoardLink();
       return role === "ground" && !!link && link.role === "ground" && link.linked && link.remoteValid;
     }
-    function markWelcomeConnectionReady(){
-      welcomeConnectCompleted = true;
-      welcomeConnectionVerifiedAtMs = Date.now();
-    }
-    function clearWelcomeConnectionReady(){
-      welcomeConnectCompleted = false;
-      welcomeConnectionVerifiedAtMs = 0;
-    }
     function isWelcomeConnectionReady(){
       return isVerifiedBoardTransportConnected();
     }
@@ -7963,7 +7906,6 @@ function requestMobileMockup3dMesh(){
       syncWelcomeConnectCopy();
       setWelcomeConnectVisible(true);
       if(boardConnected){
-        markWelcomeConnectionReady();
         if(isWelcomeAvionicsConnected()){
           enterWelcomeDashboard();
           return;
@@ -7983,7 +7925,6 @@ function requestMobileMockup3dMesh(){
       if(wifiConnectStage === "waiting" || serialConnectStage === "waiting" || serialConnectBusy){
         setWelcomeConnectStatus("connecting", "연결 확인중");
       }else{
-        clearWelcomeConnectionReady();
         setWelcomeConnectStatus("idle", "연결 대기중");
       }
     }
@@ -8042,7 +7983,6 @@ function requestMobileMockup3dMesh(){
           if(!serialEnabled && !wsConnected && !wsRetryTimer){
             scheduleWsReconnect("welcome board search wifi");
           }
-          markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", connectedBoardRoleLabel() + " 연결 완료");
           syncWelcomeConnectScreen(true);
           showToast("보드를 찾았습니다", "success", {key:"welcome-board-search"});
@@ -8053,7 +7993,6 @@ function requestMobileMockup3dMesh(){
           const ok = await probeWelcomeWifiBoardReachable();
           if(ok){
             if(!wsConnected && !wsRetryTimer) scheduleWsReconnect("welcome board search wifi");
-            markWelcomeConnectionReady();
             setWelcomeConnectStatus("connected", "Wi-Fi 연결 완료");
             syncWelcomeConnectScreen(true);
             showToast("Wi-Fi로 보드를 찾았습니다", "success", {key:"welcome-board-search"});
@@ -8086,7 +8025,6 @@ function requestMobileMockup3dMesh(){
         
         updateSerialPill();
         if(serialConnected){
-          markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", "USB 연결 완료");
           syncWelcomeConnectScreen(true);
           showToast("USB로 보드와 연결됐습니다", "success", {key:"welcome-board-search"});
@@ -8123,7 +8061,6 @@ function requestMobileMockup3dMesh(){
       setWelcomeSimulationMode(null);
       setWelcomeStartView("flight");
       welcomeConnectAttempted = true;
-      markWelcomeConnectionReady();
       if(uiSettings){
         uiSettings.opMode = requested;
         setFlashLinkDisplayDataMode(requested);
@@ -8666,7 +8603,6 @@ function requestMobileMockup3dMesh(){
     }
     function updateWsAlert(){
       if(isReplayDataSourceActive){
-        wsAlertDismissed = false;
         lastWsAlertActive = false;
         hideWsAlert();
         return;
@@ -8675,7 +8611,6 @@ function requestMobileMockup3dMesh(){
       const shouldAlert = (simOff || (!simEnabled && !wsLogSilent && connOk && !wsConnected));
 
       if(!shouldAlert){
-        wsAlertDismissed = false;
         lastWsAlertActive = false;
         hideWsAlert();
         return;
@@ -8892,7 +8827,6 @@ function requestMobileMockup3dMesh(){
         setWifiConnectWizardStage("success");
         showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
         if(welcomeConnectAttempted){
-          markWelcomeConnectionReady();
           syncWelcomeConnectScreen(true);
         }
         return;
@@ -8990,7 +8924,6 @@ function requestMobileMockup3dMesh(){
       if(serialConnected){
         setSerialConnectWizardStage("success");
         if(welcomeConnectAttempted){
-          markWelcomeConnectionReady();
           syncWelcomeConnectScreen(true);
         }
       }else{
@@ -9352,7 +9285,11 @@ function requestMobileMockup3dMesh(){
         resetGyroPathTracking();
         resetGyroAttitudeState();
         resetInspectionUI();
-        if(wasEnabled) clearSequenceWaiting();
+        if(wasEnabled){
+          clearSequenceWaiting();
+          // A board that sends no voltage or temperature must not show the simulated ones.
+          clearBoardReadings();
+        }
         setBoardLinkDown();
         if(!silent) showToast(t("simDisabledToast"), "info", {key:"sim-toggle"});
         devRelay1Locked = false;
@@ -9362,8 +9299,10 @@ function requestMobileMockup3dMesh(){
         lockoutLatched = false;
         lockoutRelayMask = 0;
         setLockoutVisual(false);
-        if(wasEnabled) showSimulationEnded();
-        else setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+        if(wasEnabled){
+          showSimulationEnded();
+          updateMotorInfoPanel();
+        }else setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         setDevToolsVisible(false);
       }
       
@@ -9842,7 +9781,6 @@ function requestMobileMockup3dMesh(){
         setCameraStageSeparating(true);
         if(!simState.stageSeparationAnnounced){
           simState.stageSeparationAnnounced = true;
-          latchCameraEventState("단분리 · T+2.0 S");
           showToast("단이 분리됐습니다\n시뮬레이션 이륙 2초 후입니다.", "info", {key:"sim-stage-separation"});
         }
       }else if(!cameraStageSeparationManualAt){
@@ -10418,9 +10356,8 @@ function updateDaqMockUi(force){
       }
     });
     const silentExceptionState = {};
-    const VIRTUAL_MISSION_CH1_MS = 2000;
-    const VIRTUAL_MISSION_CH2_MS = 3000;
-    const VIRTUAL_MISSION_COMPLETE_MS = 4500;
+    const VIRTUAL_MISSION_END_MS = 1500; // after the second output
+    let virtualMissionTimes = {ch1Ms:0, ch2Ms:0};
     let virtualMissionStartMs = 0;
     let virtualMissionTimer = null;
     let virtualMissionCh1Logged = false;
@@ -13551,18 +13488,11 @@ function updateDaqMockUi(force){
     }
     function readTelemetryVerticalSpeedMps(data){
       if(!data || typeof data !== "object") return NaN;
-      const candidates = [
+      return firstFiniteNumber([
         data.vertical_speed_mps, data.verticalSpeedMps,
         data.flight_vertical_speed_mps, data.flightVerticalSpeedMps,
         data.climb_rate_mps, data.climbRateMps
-      ];
-      for(let i=0;i<candidates.length;i++){
-        const raw = candidates[i];
-        if(raw == null || (typeof raw === "string" && raw.trim() === "")) continue;
-        const value = Number(raw);
-        if(isFinite(value)) return value;
-      }
-      return NaN;
+      ]);
     }
     function updateDerivedFlightPhase(altitudeM, speedMps, specificForceG, nowMs){
       const now = nowMs || Date.now();
@@ -15386,13 +15316,6 @@ function updateDaqMockUi(force){
           btn.setAttribute("aria-disabled", blocked ? "true" : "false");
         });
       }
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        const blocked = isTabletPanelModeBlocked();
-        el.replayOpenBtns.forEach(btn=>{
-          btn.classList.toggle("disabled", blocked);
-          btn.setAttribute("aria-disabled", blocked ? "true" : "false");
-        });
-      }
       updateInspectionPill();
       updateMobileControlPills();
       syncMobileControlButtons();
@@ -15564,9 +15487,6 @@ function updateDaqMockUi(force){
       const controlsActive = replayToolsActive || (!isMobileLayout() &&
         document.documentElement.classList.contains("control-drawer-open") &&
         !panelModeActive);
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>btn.classList.toggle("is-active", replayActive));
-      }
       if(el.controlsToggleBtns && el.controlsToggleBtns.length){
         el.controlsToggleBtns.forEach(btn=>{
           btn.classList.toggle("is-active", controlsActive);
@@ -15684,9 +15604,6 @@ function updateDaqMockUi(force){
       const label = isTplus ? "STOP" : "ABORT";
       tplusUiActive = !!isTplus;
       if(el.abortBtn) el.abortBtn.textContent = label;
-      if(el.mobileAbortBtn) el.mobileAbortBtn.textContent = label;
-      if(el.tabletAbortBtn) el.tabletAbortBtn.textContent = label;
-      updateTabletAbortButton();
       updateDesktopNavAbortButton();
     }
 
@@ -16181,14 +16098,22 @@ function updateDaqMockUi(force){
       }
     }
 
+    // The firmware runs the forced mission with the times stored on the board.
+    function getForcedMissionTimes(){
+      const ch1Ms = Math.max(0, Number(uiSettings.missionStage1SeparationBackupMs) || 0);
+      return {ch1Ms, ch2Ms:ch1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0)};
+    }
+    function formatForcedMissionSeconds(ms){
+      return String(Number((ms / 1000).toFixed(2))) + "초";
+    }
+
     function updateMissionStandbyReviewValues(){
       const single = isSingleStageMission();
       syncMissionStageLabels();
       const sec = value=>(Math.max(0, Number(value) || 0) / 1000).toFixed(1) + " s";
-      const forceS1Ms = Math.max(0, Number(uiSettings.missionStage1SeparationBackupMs) || 0);
-      const forceS2Ms = forceS1Ms + Math.max(0, Number(uiSettings.missionStage1EjectionDelayMs) || 0);
-      if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (forceS1Ms / 1000).toFixed(1);
-      if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (forceS2Ms / 1000).toFixed(1);
+      const force = getForcedMissionTimes();
+      if(el.missionForceS1Time) el.missionForceS1Time.textContent = "T+" + (force.ch1Ms / 1000).toFixed(1);
+      if(el.missionForceS2Time) el.missionForceS2Time.textContent = "T+" + (force.ch2Ms / 1000).toFixed(1);
       if(el.missionForceS1Action) el.missionForceS1Action.textContent = single ? DROGUE_EJECTION_LABEL + " · CH" + ARAEA_PYRO.drogue : "CH1 서보 " + uiSettings.missionStage1SeparationAngleDeg + "°";
       if(el.missionForceS2Action) el.missionForceS2Action.textContent = (single ? MAIN_EJECTION_LABEL + " · CH" + ARAEA_PYRO.main : "CH2 서보 " + uiSettings.missionStage1EjectionAngleDeg + "°") + " · 파인딩 버저";
       if(el.missionReviewS1Separation){
@@ -16315,32 +16240,32 @@ function updateDaqMockUi(force){
       if(el.countdown) el.countdown.textContent = timeLabel;
       if(el.countdownMobile) el.countdownMobile.textContent = timeLabel;
       
-      void (Math.min(1, elapsedMs / VIRTUAL_MISSION_CH2_MS));
       syncMobileSequenceTime();
 
+      const {ch1Ms, ch2Ms} = virtualMissionTimes;
       const single = isSingleStageMission();
       const drogueCh = single ? ARAEA_PYRO.drogue : 1, mainCh = single ? ARAEA_PYRO.main : 2;
       let statusText = "시간 기반 강제 미션 실행 중";
       let statusPillText = "FORCED";
-      if(elapsedMs >= VIRTUAL_MISSION_CH2_MS){
+      if(elapsedMs >= ch2Ms){
         statusText = "강제 CH" + mainCh + " · " + (single ? MAIN_EJECTION_LABEL : "회수 시퀀스");
         statusPillText = "CH" + mainCh;
         if(!virtualMissionCh2Logged){
           virtualMissionCh2Logged = true;
-          addLogLine("강제 미션 CH" + mainCh + " 시점 도달 · T+3.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + mainCh + " 시점 도달 · T+" + (ch2Ms / 1000).toFixed(3) + " s", "MISSION");
           showToast(single
-            ? "이륙 3초 후: " + MAIN_EJECTION_LABEL + "(CH" + mainCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
-            : "이륙 3초 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
+            ? "이륙 " + formatForcedMissionSeconds(ch2Ms) + " 후: " + MAIN_EJECTION_LABEL + "(CH" + mainCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 " + formatForcedMissionSeconds(ch2Ms) + " 후: 서보 CH2가 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch2"});
         }
-      }else if(elapsedMs >= VIRTUAL_MISSION_CH1_MS){
+      }else if(elapsedMs >= ch1Ms){
         statusText = "강제 CH" + drogueCh + " · " + (single ? DROGUE_EJECTION_LABEL : "단분리 시퀀스");
         statusPillText = "CH" + drogueCh;
         if(!virtualMissionCh1Logged){
           virtualMissionCh1Logged = true;
-          addLogLine("강제 미션 CH" + drogueCh + " 시점 도달 · T+2.000 s", "MISSION");
+          addLogLine("강제 미션 CH" + drogueCh + " 시점 도달 · T+" + (ch1Ms / 1000).toFixed(3) + " s", "MISSION");
           showToast(single
-            ? "이륙 2초 후: " + DROGUE_EJECTION_LABEL + "(CH" + drogueCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
-            : "이륙 2초 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
+            ? "이륙 " + formatForcedMissionSeconds(ch1Ms) + " 후: " + DROGUE_EJECTION_LABEL + "(CH" + drogueCh + ") 시점입니다\n접근하지 말고 실제로 사출됐는지 확인하세요."
+            : "이륙 " + formatForcedMissionSeconds(ch1Ms) + " 후: 서보 CH1이 움직일 시점입니다\n실제로 움직였는지 확인하세요.", "info", {key:"virtual-mission-ch1"});
         }
       }
 
@@ -16368,7 +16293,7 @@ function updateDaqMockUi(force){
       
       syncExpandedHud();
 
-      if(elapsedMs >= VIRTUAL_MISSION_COMPLETE_MS){
+      if(elapsedMs >= ch2Ms + VIRTUAL_MISSION_END_MS){
         stopVirtualMission("complete");
       }
     }
@@ -16480,11 +16405,12 @@ function updateDaqMockUi(force){
       }
       virtualMissionActive = true;
       virtualMissionStartMs = Date.now();
+      virtualMissionTimes = getForcedMissionTimes();
       virtualMissionCh1Logged = false;
       virtualMissionCh2Logged = false;
       const single = isSingleStageMission();
       addLogLine("펌웨어 시간 기반 강제 미션 요청 · " + (single ? "지상 시험 · 사출 CH" + ARAEA_PYRO.drogue + "·CH" + ARAEA_PYRO.main + " 작동" : "파이로 출력 없음"), "MISSION");
-      showToast("강제 미션을 요청했습니다\n2초와 3초 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
+      showToast("강제 미션을 요청했습니다\n" + formatForcedMissionSeconds(virtualMissionTimes.ch1Ms) + "와 " + formatForcedMissionSeconds(virtualMissionTimes.ch2Ms) + " 뒤에 실제 " + (single ? "사출 장치가 작동합니다" : "서보가 움직입니다") + ". 접근하지 마세요.", "warn", {key:"forced-mission-start"});
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);
@@ -16640,6 +16566,32 @@ function updateDaqMockUi(force){
       }
       return NaN;
     }
+    // Labelled grid of the link charts, live and in a replay. Labels receive 0–1 from the top or the left.
+    function drawLinkChartGrid(ctx, plot, grid){
+      const {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight} = plot;
+      const line = (x0, y0, x1, y1)=>{
+        ctx.strokeStyle = grid.gridColor;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.fillStyle = grid.textColor;
+      };
+      for(let row = 0; row <= grid.rows; row++){
+        const ratio = row / grid.rows;
+        const y = plotTop + (plotHeight * ratio);
+        line(plotLeft, y, plotRight, y);
+        ctx.textAlign = "right";
+        ctx.fillText(grid.valueLabel(ratio), plotLeft - grid.valueGap, y);
+      }
+      for(let column = 0; column <= grid.columns; column++){
+        const ratio = column / grid.columns;
+        const x = plotLeft + (plotWidth * ratio);
+        line(x, plotTop, x, plotBottom);
+        ctx.textAlign = column === 0 ? "left" : (column === grid.columns ? "right" : "center");
+        ctx.fillText(grid.timeLabel(ratio), x, plotBottom + grid.timeGap);
+      }
+    }
     function drawFlashLinkQualityChartTarget(canvas, valueTarget, samples, definition, now, options = {}){
       if(!canvas) return;
       const size = typeof ensureCanvasSize === "function" ? ensureCanvasSize(canvas) : prepareLinkQualityCanvas(canvas);
@@ -16667,32 +16619,14 @@ function updateDaqMockUi(force){
       ctx.textBaseline = "middle";
 
       const rows = options.compact && plotHeight < 80 ? 2 : 4;
-      for(let index = 0; index <= rows; index++){
-        const ratio = index / rows;
-        const y = plotTop + (plotHeight * ratio);
-        const value = definition.max - (span * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(plotLeft, y);
-        ctx.lineTo(plotRight, y);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = "right";
-        ctx.fillText(value.toFixed(definition.digits), plotLeft - 6, y);
-      }
-      for(let index = 0; index <= 3; index++){
-        const ratio = index / 3;
-        const x = plotLeft + (plotWidth * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(x, plotTop);
-        ctx.lineTo(x, plotBottom);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = index === 0 ? "left" : (index === 3 ? "right" : "center");
-        const seconds = Math.round((1 - ratio) * (windowMs / 1000));
-        ctx.fillText(seconds === 0 ? (language === "ko" ? "현재" : "now") : ("-" + seconds + "s"), x, plotBottom + 14);
-      }
+      drawLinkChartGrid(ctx, {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight}, {
+        rows, columns:3, gridColor, textColor, valueGap:6, timeGap:14,
+        valueLabel:ratio=>(definition.max - (span * ratio)).toFixed(definition.digits),
+        timeLabel:ratio=>{
+          const seconds = Math.round((1 - ratio) * (windowMs / 1000));
+          return seconds === 0 ? (language === "ko" ? "현재" : "now") : ("-" + seconds + "s");
+        }
+      });
 
       let latestValue = NaN;
       for(let index = samples.length - 1; index >= 0; index--){
@@ -17769,6 +17703,14 @@ function smoothGyroStep(low,high,value){
 }
 
 // Home studio light in clip space: from is the home panel, to is the canvas showing it.
+// Two triangles per segment between neighbouring rings; add(stop,index) places one corner.
+function addGyroRingTriangles(stops,segments,add){
+  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
+    const a=stops[ring],b=stops[ring+1];
+    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
+  }
+}
+
 function buildWelcomeBackdropGeometry(from,to,opacity){
   const sx=from.width/to.width,sy=from.height/to.height;
   const cx=2*(from.left+from.width/2-to.left)/to.width-1,cy=1-2*(from.top+from.height/2-to.top)/to.height;
@@ -17778,10 +17720,7 @@ function buildWelcomeBackdropGeometry(from,to,opacity){
     const angle=index/segments*Math.PI*2;
     pos.push(cx+Math.cos(angle)*stop[0]*sx,cy+Math.sin(angle)*stop[0]*sy,0);col.push(stop[1],stop[2],stop[3],opacity);
   };
-  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
-    const a=stops[ring],b=stops[ring+1];
-    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
-  }
+  addGyroRingTriangles(stops,segments,add);
   return {pos,col,count:pos.length/3};
 }
 
@@ -18863,10 +18802,7 @@ function buildGyroDotGeometry(point,view,radius,color,opacity=1){
     pos.push(point.x+right[0]*x+up[0]*y,point.y+right[1]*x+up[1]*y,point.z+right[2]*x+up[2]*y);
     col.push(color[0]*stop[1],color[1]*stop[1],color[2]*stop[1],stop[2]*opacity);
   };
-  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
-    const a=stops[ring],b=stops[ring+1];
-    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
-  }
+  addGyroRingTriangles(stops,segments,add);
   return {pos,col,count:pos.length/3};
 }
 
@@ -21622,7 +21558,7 @@ function initMissionOperations(appScope) {
       restoreGyroViewportFromDesktopPreview();
     }
     function positionDesktopNavAbortButton(){
-      if(!el.desktopNavAbortBtn || window.innerWidth <= 900) return;
+      if(!el.desktopNavAbortBtn || (window.innerWidth <= 900 && !isTabletControlsLayout())) return;
       // A panel open over the middle of the right edge would cover it: step to the panel's left. Pages docked on
       // the left do not matter, and with no room beside the panel the button stays home, on top of it.
       const width=el.desktopNavAbortBtn.offsetWidth||120,home=window.innerWidth-18-width;
@@ -22258,7 +22194,6 @@ function initDesktopSplitEntry(){
         }, 0);
         updateControlAccessUI(currentSt);
         updateNavActionState();
-        updateTabletAbortButton();
         return;
       }
       el.controlsCard.classList.toggle("tablet-collapsed", !tabletControlsOpen);
@@ -22269,7 +22204,6 @@ function initDesktopSplitEntry(){
       }, 0);
       updateControlAccessUI(currentSt);
       updateNavActionState();
-      updateTabletAbortButton();
     }
 
     function showTabletControlsPanel(){
@@ -22345,7 +22279,6 @@ function initDesktopSplitEntry(){
         }, 0);
       }
       updateNavActionState();
-      updateTabletAbortButton();
       applyMobileImmersiveMode(false);
       syncControlsToggleButtonsForSettings();
       syncStatusMapInteractionMode();
@@ -22510,18 +22443,6 @@ function initDesktopSplitEntry(){
         const label = armBtn.querySelector(".mobile-device-control-label");
         if(label) label.textContent = armLocked ? "ARM 잠김" : "ARM 해제";
       }
-    }
-
-    function shouldShowTabletAbortButton(){
-      if(!isTabletControlsLayout() || !el.tabletAbortBtn) return false;
-      return sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive || tplusUiActive;
-    }
-
-    function updateTabletAbortButton(){
-      if(!el.tabletAbortBtn) return;
-      const show = shouldShowTabletAbortButton();
-      el.tabletAbortBtn.classList.toggle("hidden", !show);
-      el.tabletAbortBtn.disabled = !!(el.abortBtn && el.abortBtn.disabled);
     }
 
     async function startSequenceFromMobileCard(){
@@ -22737,11 +22658,7 @@ function bindPlatformLayoutEvents(scope){
     }
 
     function calcAscentAccelG(ax, ay, az){
-      const x = Number(ax);
-      const y = Number(ay);
-      const z = Number(az);
-      if(!isFinite(x) || !isFinite(y) || !isFinite(z)) return NaN;
-      return Math.sqrt((x * x) + (y * y) + (z * z)) - 1;
+      return calcTotalAccelG(ax, ay, az) - 1;
     }
 
     function calcTotalAccelG(ax, ay, az){
@@ -23354,6 +23271,25 @@ function bindPlatformLayoutEvents(scope){
       el.mobileChartSelectBtn.textContent = text;
     }
 
+    // Grid of 4 × 3 cells behind a small chart; pad is [top, right, bottom, left].
+    function drawMobileChartPreviewGrid({w:width, h:height, ctx}, [padT, padR, padB, padL], color){
+      const plotW = Math.max(20, width - padL - padR);
+      const plotH = Math.max(20, height - padT - padB);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      const line = (x0, y0, x1, y1)=>{
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      };
+      for(let i=0;i<=3;i++) line(padL, padT + (plotH * i / 3), width - padR, padT + (plotH * i / 3));
+      for(let i=0;i<=4;i++) line(padL + (plotW * i / 4), padT, padL + (plotW * i / 4), height - padB);
+      ctx.restore();
+      return {padL, padT, plotW, plotH};
+    }
+
     function drawMobileChartPreviewLines(canvas, defs){
       const size = ensureCanvasSize(canvas);
       if(!size) return false;
@@ -23371,31 +23307,7 @@ function bindPlatformLayoutEvents(scope){
         .filter(def=>def.values.length >= 2);
       if(!series.length) return false;
 
-      const padL = 4;
-      const padR = 3;
-      const padT = 3;
-      const padB = 4;
-      const plotW = Math.max(20, width - padL - padR);
-      const plotH = Math.max(20, height - padT - padB);
-
-      ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,.075)";
-      ctx.lineWidth = 1;
-      for(let i=0;i<=3;i++){
-        const y = padT + (plotH * i / 3);
-        ctx.beginPath();
-        ctx.moveTo(padL, y);
-        ctx.lineTo(width - padR, y);
-        ctx.stroke();
-      }
-      for(let i=0;i<=4;i++){
-        const x = padL + (plotW * i / 4);
-        ctx.beginPath();
-        ctx.moveTo(x, padT);
-        ctx.lineTo(x, height - padB);
-        ctx.stroke();
-      }
-      ctx.restore();
+      const {padL, padT, plotW, plotH} = drawMobileChartPreviewGrid(size, [3, 3, 4, 4], "rgba(255,255,255,.075)");
 
       series.forEach(def=>{
         const values = def.values;
@@ -23434,29 +23346,8 @@ function bindPlatformLayoutEvents(scope){
       if(!size) return false;
       const {w:width, h:height, ctx} = size;
       ctx.clearRect(0, 0, width, height);
-      const padL = 6;
-      const padR = 6;
-      const padT = 6;
-      const padB = 7;
-      const plotW = Math.max(20, width - padL - padR);
-      const plotH = Math.max(20, height - padT - padB);
+      const {padL, padT, plotW, plotH} = drawMobileChartPreviewGrid(size, [6, 6, 7, 6], "rgba(255,255,255,.085)");
       ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,.085)";
-      ctx.lineWidth = 1;
-      for(let i=0;i<=3;i++){
-        const y = padT + (plotH * i / 3);
-        ctx.beginPath();
-        ctx.moveTo(padL, y);
-        ctx.lineTo(width - padR, y);
-        ctx.stroke();
-      }
-      for(let i=0;i<=4;i++){
-        const x = padL + (plotW * i / 4);
-        ctx.beginPath();
-        ctx.moveTo(x, padT);
-        ctx.lineTo(x, height - padB);
-        ctx.stroke();
-      }
       const defaults = [
         {color:"#22c55e", phase:0.2, amp:0.28, lift:0.54},
         {color:"#38bdf8", phase:1.6, amp:0.22, lift:0.48},
@@ -23760,7 +23651,6 @@ function bindPlatformLayoutEvents(scope){
         setIgniteButtonLabel("sequenceStartBtn");
         updateAbortButtonLabel(running);
         updateControlAccessUI(st);
-        updateTabletAbortButton();
         updateVirtualMissionButtonUi();
         return;
       }
@@ -23770,7 +23660,6 @@ function bindPlatformLayoutEvents(scope){
         setIgniteButtonLabel("sequenceStartBtn");
         updateAbortButtonLabel(true);
         updateControlAccessUI(st);
-        updateTabletAbortButton();
         updateMobileSequenceStatusLabel(true, st, lockout);
         updateVirtualMissionButtonUi();
         return;
@@ -23827,7 +23716,6 @@ function bindPlatformLayoutEvents(scope){
         setIgniteButtonLabel("sequenceStartBtn");
       }
       updateControlAccessUI(st);
-      updateTabletAbortButton();
       updateMobileSequenceStatusLabel(seqActive, st, lockout);
       updateMissionStandbyButtonUi();
       updateVirtualMissionButtonUi();
@@ -24459,6 +24347,8 @@ function bindPlatformLayoutEvents(scope){
       if(activeDataSource === next) return;
       activeDataSource = next;
       isReplayDataSourceActive = (next === DATA_SOURCE_REPLAY);
+      // Readings of a recording and of a connected board never fill in for each other.
+      clearBoardReadings();
       if(isReplayDataSourceActive){
         prepareReplayMissionRuntime();
       }else{
@@ -25003,31 +24893,11 @@ function bindPlatformLayoutEvents(scope){
       ctx.font = "10px -apple-system,BlinkMacSystemFont,system-ui,sans-serif";
       ctx.textBaseline = "middle";
       ctx.lineWidth = 1;
-      for(let line = 0; line <= 4; line++){
-        const ratio = line / 4;
-        const y = plotTop + (plotHeight * ratio);
-        const value = definition.max - (valueSpan * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(plotLeft, y);
-        ctx.lineTo(plotRight, y);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = "right";
-        ctx.fillText(value.toFixed(definition.digits), plotLeft - 7, y);
-      }
-      for(let line = 0; line <= 4; line++){
-        const ratio = line / 4;
-        const x = plotLeft + (plotWidth * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(x, plotTop);
-        ctx.lineTo(x, plotBottom);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = line === 0 ? "left" : (line === 4 ? "right" : "center");
-        ctx.fillText(formatReplayMs(timeSpan * ratio), x, plotBottom + 15);
-      }
+      drawLinkChartGrid(ctx, {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight}, {
+        rows:4, columns:4, gridColor, textColor, valueGap:7, timeGap:15,
+        valueLabel:ratio=>(definition.max - (valueSpan * ratio)).toFixed(definition.digits),
+        timeLabel:ratio=>formatReplayMs(timeSpan * ratio)
+      });
 
       if(valid.length >= 2){
         const maxPoints = Math.max(120, Math.floor(plotWidth * 2));
@@ -25087,12 +24957,6 @@ function bindPlatformLayoutEvents(scope){
         el.replayPanel.setAttribute("aria-hidden", isReplayScreenActive ? "false" : "true");
       }
       syncReplayDockVisibility();
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>{
-          btn.setAttribute("aria-label", "Replay");
-          btn.setAttribute("title", "Replay");
-        });
-      }
       const hasSamples = replayState.samples.length > 0;
       const controlsDisabled = replaySeekProcessing;
       if(el.replayPanel){
@@ -25709,7 +25573,6 @@ function bindPlatformLayoutEvents(scope){
     function activateReplayModeAfterSelection(){
       if(el.welcomeConnectScreen && !el.welcomeConnectScreen.classList.contains("hidden")){
         welcomeConnectAttempted = true;
-        markWelcomeConnectionReady();
         setWelcomeConnectStatus("connected", "리플레이");
         setWelcomeConnectVisible(false);
       }
@@ -25932,7 +25795,6 @@ function bindPlatformLayoutEvents(scope){
     function returnToWelcomeAfterReplay(){
       welcomeDashboardEntered = false;
       if(!isVerifiedBoardTransportConnected()){
-        clearWelcomeConnectionReady();
         setWelcomeConnectStatus("idle", "연결 대기중");
       }
       syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
@@ -29177,16 +29039,6 @@ function bindPlatformLayoutEvents(scope){
       const upper = raw.toUpperCase();
       if(upper.startsWith("ACK ")){
         const msg = raw.slice(4).trim();
-        const scale = parseLoadcellReplyValue(msg, "SCALE");
-        if(scale != null){
-          lastLoadcellScale = scale;
-          updateLoadcellCalcPanel(lastLoadcellCalWeight);
-        }
-        const offset = parseLoadcellReplyValue(msg, "OFFSET");
-        if(offset != null){
-          lastLoadcellOffset = offset;
-          updateLoadcellCalcPanel(lastLoadcellCalWeight);
-        }
         const spiStatusInfo = parseSpiFlashStatusAckMessage(msg);
         if(spiStatusInfo){
           updateSpiFlashStatusUi(spiStatusInfo, null);
@@ -29904,7 +29756,6 @@ function bindPlatformLayoutEvents(scope){
     let firmwareUpdateBundledLoadPromise = null;
     let firmwareUpdateBundledLoading = false;
     let firmwareUpdateFileSource = "none";
-    let firmwareUpdateBundledManifest = null;
 
     function isFirmwareUpdateOpen(){
       return !!(
@@ -30263,14 +30114,12 @@ function bindPlatformLayoutEvents(scope){
           const blob = await responses[1].blob();
           const name = String(manifest.file || "firmware.bin");
           const file = new File([blob], name, {type:"application/octet-stream"});
-          firmwareUpdateBundledManifest = manifest;
           await selectFirmwareUpdateFile(file, {
             source:"bundled",
             manifest
           });
           return true;
         }catch(error){
-          firmwareUpdateBundledManifest = null;
           firmwareUpdateValidationError = error && error.message
             ? String(error.message)
             : "프로젝트 기본 펌웨어를 불러오지 못했습니다.";
@@ -30973,8 +30822,6 @@ function bindPlatformLayoutEvents(scope){
     // PERF load is an instant ratio (ct/lt) sampled at high rate.
     // Light smoothing avoids visually misleading 100%/40% flapping.
     const PERF_LOAD_EMA_ALPHA = 0.18;
-    let lastPerfCpuUs = null;
-    let lastPerfLoopUs = null;
     const THRUST_GAUGE_MAX_KGF = 10;
     const THRUST_GAUGE_MAX_LBF = 22;
     let lastLoadcellReadyFlag = null;
@@ -31289,7 +31136,6 @@ function bindPlatformLayoutEvents(scope){
 
     function appendTelemetryExportRow(row, refreshExportControls){
       logData.push(row);
-      logDataRevision += 1;
       trimArrayToMax(logData, RAW_LOG_MAX, HISTORY_TRIM_CHUNK);
       if(refreshExportControls) updateExportGuardUi();
     }
@@ -31418,11 +31264,9 @@ function bindPlatformLayoutEvents(scope){
           latestAvionicsStorageInfo = stageNode
             ? latestAvionicsStorageByStage[stageNode]
             : telemetryStorageInfo;
-          latestAvionicsStorageOkMs = Date.now();
         }
       }else{
         latestSpiFlashStorageInfo = telemetryStorageInfo;
-        latestSpiFlashStorageOkMs = Date.now();
         spiFlashReadyState = true;
       }
       return true;
@@ -31491,14 +31335,12 @@ function bindPlatformLayoutEvents(scope){
       const lcSatRaw = (data.lc_sat != null) ? Number(data.lc_sat) : null;
       const lcOffsetOkRaw = (data.lc_offset_ok != null) ? Number(data.lc_offset_ok) : null;
       const lcNoiseRaw = (data.lc_noise != null) ? Number(data.lc_noise) : null;
-      const lcScaleRaw = (data.lc_scale != null) ? Number(data.lc_scale) : null;
       lastLoadcellRawValid = lcRawOk && isFinite(lcRawNum);
       lastLoadcellRaw = lastLoadcellRawValid ? lcRawNum : null;
       lastLoadcellReadyFlag = (lcReadyRaw != null && isFinite(lcReadyRaw)) ? (lcReadyRaw !== 0 ? 1 : 0) : null;
       lastLoadcellSaturated = !!(lcSatRaw != null && isFinite(lcSatRaw) && lcSatRaw !== 0);
       lastLoadcellOffsetValid = (lcOffsetOkRaw != null && isFinite(lcOffsetOkRaw)) ? (lcOffsetOkRaw !== 0 ? 1 : 0) : null;
       lastLoadcellNoiseDeadband = (lcNoiseRaw != null && isFinite(lcNoiseRaw)) ? lcNoiseRaw : lastLoadcellNoiseDeadband;
-      lastLoadcellScale = (lcScaleRaw != null && isFinite(lcScaleRaw)) ? lcScaleRaw : lastLoadcellScale;
       lastLoadcellHz = isFinite(hxHz) ? hxHz : 0;
       if(isFinite(hxHz) && hxHz > 0){
         lastLoadcellHzDisplay = hxHz;
@@ -31556,7 +31398,7 @@ function bindPlatformLayoutEvents(scope){
       return {thrustVal, hxHz, hxHzDisplay, thrustMissing};
     }
 
-    function updatePerfLoad(perfLoadPct, ctUs, ltUs, nowMs){
+    function updatePerfLoad(perfLoadPct, nowMs){
       if(isFinite(perfLoadPct)){
         lastPerfLoadRawPct = Number(perfLoadPct);
         if(lastPerfLoadPct == null || !isFinite(Number(lastPerfLoadPct))){
@@ -31566,8 +31408,6 @@ function bindPlatformLayoutEvents(scope){
           const smoothed = prev + ((Number(perfLoadPct) - prev) * PERF_LOAD_EMA_ALPHA);
           lastPerfLoadPct = Math.max(0, Math.min(100, smoothed));
         }
-        lastPerfCpuUs = isFinite(ctUs) ? ctUs : null;
-        lastPerfLoopUs = isFinite(ltUs) ? ltUs : null;
         lastPerfSampleMs = nowMs;
       }
     }
@@ -31652,10 +31492,9 @@ function bindPlatformLayoutEvents(scope){
       localTplusStartMs = null;
     }
     function clearPerformanceReadings(){
+      chipPerfUiLastUpdateMs = 0; // show the change at once
       lastChipTempC = null;
       lastPerfLoadPct = null;
-      lastPerfCpuUs = null;
-      lastPerfLoopUs = null;
     }
     // Values shown for the connected board. The recorded history stays.
     function clearBoardReadings(){
@@ -31693,7 +31532,6 @@ function bindPlatformLayoutEvents(scope){
       chartTimeHistory = [];
       sampleHistory = [];
       logData = [];
-      logDataRevision = 0;
       resetReportExported();
       firstSampleMs = null;
       sampleCounter = 0;
@@ -32017,7 +31855,7 @@ function bindPlatformLayoutEvents(scope){
       const perfLoadPct = (isFinite(ctUs) && ctUs > 0 && isFinite(ltUs))
         ? Math.max(0, Math.min(100, (ctUs / ltUs) * 100))
         : NaN;
-      updatePerfLoad(perfLoadPct, ctUs, ltUs, hostTimeMs);
+      updatePerfLoad(perfLoadPct, hostTimeMs);
     }
 
     function readSequenceFields(data){
@@ -33622,15 +33460,10 @@ function bindPlatformLayoutEvents(scope){
       return capBytes > 0 ? Math.max(0, Math.min(100, (usedBytes / capBytes) * 100)) : NaN;
     }
 
-    function isFlashLinkGroundStorageUi(){
-      return getSettingsOperationModeValue() === "flash_link" &&
-        normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole) === "ground";
-    }
-
     function getSpiFlashResetTarget(opts){
       const origin = String(opts && opts.origin || "").toLowerCase();
       const remote =
-        isFlashLinkGroundStorageUi() &&
+        isFlashLinkGroundModeSelected() &&
         (origin === "avionics" || (!origin && !simEnabled));
       const avionics = remote || origin === "avionics";
       const requestedStage = normalizeStorageStageNode(opts && opts.stageNode);
@@ -33657,7 +33490,7 @@ function bindPlatformLayoutEvents(scope){
       // The ground status bar represents the primary (stage 1) avionics.
       // Previously this used whichever remote board replied last, so a stage
       // 2 refresh could make the percentage jump or disappear.
-      return isFlashLinkGroundStorageUi()
+      return isFlashLinkGroundModeSelected()
         ? (latestAvionicsStorageByStage[1] || latestAvionicsStorageInfo || latestSpiFlashStorageInfo)
         : latestSpiFlashStorageInfo;
     }
@@ -33739,7 +33572,7 @@ function bindPlatformLayoutEvents(scope){
 
     function getFlightDataLoggingRequiredStages(){
       if(simEnabled) return [1];
-      const ground = isFlashLinkGroundStorageUi();
+      const ground = isFlashLinkGroundModeSelected();
       const configuredDual = !!(
         flashLinkUiStage2Mode ||
         (uiSettings && uiSettings.flashLinkStage2Mode)
@@ -33769,7 +33602,7 @@ function bindPlatformLayoutEvents(scope){
         if(
           value == null &&
           required.length === 1 &&
-          !isFlashLinkGroundStorageUi() &&
+          !isFlashLinkGroundModeSelected() &&
           flightDataLoggingKnown
         ) value = flightDataLoggingEnabled;
         if(value == null){
@@ -33783,7 +33616,7 @@ function bindPlatformLayoutEvents(scope){
         ? false
         : unknown.length === 0 && required.every((stageId)=>
             flightDataLoggingByStage[stageId] === !!expected ||
-            (!isFlashLinkGroundStorageUi() && required.length === 1 &&
+            (!isFlashLinkGroundModeSelected() && required.length === 1 &&
               flightDataLoggingByStage[stageId] == null &&
               flightDataLoggingKnown && flightDataLoggingEnabled === !!expected)
           );
@@ -33823,7 +33656,7 @@ function bindPlatformLayoutEvents(scope){
       // In ground mode the top-level storage flag belongs to the ground board,
       // not to either avionics node. Accept only stage-tagged relay telemetry or
       // explicit remote storage status so it cannot overwrite the stage result.
-      if(isFlashLinkGroundStorageUi() && !resolvedStageId) return;
+      if(isFlashLinkGroundModeSelected() && !resolvedStageId) return;
       updateFlightDataLoggingStageTelemetry(resolvedStageId, raw);
       const enabled = Number(raw) !== 0;
       if(resolvedStageId){
@@ -33856,7 +33689,7 @@ function bindPlatformLayoutEvents(scope){
         // a fallback for that one required board only.
         if(
           value == null && required.length === 1 &&
-          !isFlashLinkGroundStorageUi() && flightDataLoggingKnown
+          !isFlashLinkGroundModeSelected() && flightDataLoggingKnown
         ){
           value = flightDataLoggingEnabled;
         }
@@ -33928,7 +33761,7 @@ function bindPlatformLayoutEvents(scope){
     }
 
     async function refreshFlightDataLoggingConfirmationStatus(){
-      if(isFlashLinkGroundStorageUi()){
+      if(isFlashLinkGroundModeSelected()){
         const required = getFlightDataLoggingRequiredStages();
         for(const stageId of required){
           await refreshRemoteSpiFlashStatus(stageId);
@@ -34203,7 +34036,7 @@ function bindPlatformLayoutEvents(scope){
         latestSpiFlashStorageInfo = null;
         spiFlashReadyState = false;
         
-        syncStoragePreview("--", !isFlashLinkGroundStorageUi());
+        syncStoragePreview("--", !isFlashLinkGroundModeSelected());
         processSequenceStorageGuardUpdate({notifyCritical:false});
         return;
       }
@@ -34215,7 +34048,7 @@ function bindPlatformLayoutEvents(scope){
         : !!(previousInfo && Number(previousInfo.logging));
       const startingLogging = flightDataLoggingPending &&
         flightDataLoggingDesired === true &&
-        !isFlashLinkGroundStorageUi();
+        !isFlashLinkGroundModeSelected();
       const stableInfo = Object.assign({}, info);
       // Starting a new sector can briefly publish an empty status snapshot.
       // Used bytes are monotonic while logging, so retain the last confirmed
@@ -34233,9 +34066,8 @@ function bindPlatformLayoutEvents(scope){
       }
       latestSpiFlashStorageInfo = Object.assign({}, stableInfo, {updated_at:Date.now()});
       info = latestSpiFlashStorageInfo;
-      latestSpiFlashStorageOkMs = Date.now();
       spiFlashReadyState = true;
-      if(!isFlashLinkGroundStorageUi() && info.logging != null){
+      if(!isFlashLinkGroundModeSelected() && info.logging != null){
         applyFlightDataLoggingTelemetry({storage_logging:info.logging});
       }
       syncStoragePreview();
@@ -34296,7 +34128,7 @@ function bindPlatformLayoutEvents(scope){
       const stageNodes = remoteStorageStageNodes();
       const boardView = getDataListView(overlay._originFilter) === "avionics";
       const visible = boardView &&
-        isFlashLinkGroundStorageUi() &&
+        isFlashLinkGroundModeSelected() &&
         stageNodes.length > 1;
       if(selector) selector.hidden = !visible;
       const selected = selectedRemoteStorageStage(overlay);
@@ -34347,7 +34179,6 @@ function bindPlatformLayoutEvents(scope){
         latestAvionicsStorageInfo = stageNode
           ? latestAvionicsStorageByStage[stageNode]
           : normalized;
-        latestAvionicsStorageOkMs = Date.now();
       }
       if(normalized.logging != null){
         applyFlightDataLoggingTelemetry({storage_logging:normalized.logging}, stageNode);
@@ -34368,7 +34199,7 @@ function bindPlatformLayoutEvents(scope){
     }
 
     async function fetchSpiFlashRemoteDataList(requestedNodeId){
-      if(!isFlashLinkGroundStorageUi()){
+      if(!isFlashLinkGroundModeSelected()){
         throw new Error("FLASH_LINK_REMOTE_NOT_ACTIVE");
       }
       const stageNode = normalizeStorageStageNode(requestedNodeId);
@@ -34564,7 +34395,7 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       const stageNodes = remoteStorageStageNodes();
-      if(isFlashLinkGroundStorageUi() && stageNodes.length > 1){
+      if(isFlashLinkGroundModeSelected() && stageNodes.length > 1){
         const infos = remoteStageInfo || {};
         const errors = remoteStageError || {};
         const overlay = summary.closest("#dataListOverlay");
@@ -34577,7 +34408,7 @@ function bindPlatformLayoutEvents(scope){
         syncRemoteStorageStageSelector(overlay);
         return;
       }
-      const remoteInfo = isFlashLinkGroundStorageUi()
+      const remoteInfo = isFlashLinkGroundModeSelected()
         ? (normalizeRemoteSpiFlashInfo(latestAvionicsStorageInfo) || null)
         : null;
       const boardInfo = remoteInfo || info || {};
@@ -34585,7 +34416,7 @@ function bindPlatformLayoutEvents(scope){
       const remoteUsed = Math.max(0, Number(boardInfo && boardInfo.used_bytes || 0));
       const remoteRecords = Math.max(0, Number(boardInfo && boardInfo.record_count || 0));
       const model = String(boardInfo && boardInfo.model || "W25Q256JVEIQ");
-      const liveText = remoteInfo || isFlashLinkGroundStorageUi()
+      const liveText = remoteInfo || isFlashLinkGroundModeSelected()
         ? "A.I LINK 실시간 동기화"
         : "직접 연결";
         const remotePct = remoteCapacity > 0
@@ -34624,7 +34455,7 @@ function bindPlatformLayoutEvents(scope){
           if(overlay.classList.contains("is-open")) dataListLiveTimer = setTimeout(refresh, 1600);
           return;
         }
-        if(isFlashLinkGroundStorageUi()){
+        if(isFlashLinkGroundModeSelected()){
           renderDataListSummary(overlay, summary, latestAvionicsStorageInfo || {});
           const nowMs = Date.now();
           const retryNode = remoteStorageStageNodes().find((stageNode)=>{
@@ -35200,7 +35031,7 @@ function bindPlatformLayoutEvents(scope){
         .filter((item)=>selectedView === "avionics" && String(item && item.origin || "").toLowerCase() === "avionics");
       const stageNodes = remoteStorageStageNodes();
       const stageSelectionActive =
-        isFlashLinkGroundStorageUi() &&
+        isFlashLinkGroundModeSelected() &&
         stageNodes.length > 1;
       const selectedStage = selectedRemoteStorageStage(overlay);
       if(stageSelectionActive){
@@ -35539,7 +35370,7 @@ function bindPlatformLayoutEvents(scope){
       if(summary) summary.classList.remove("is-message");
       if(body) body.innerHTML = "";
       await flushAppDataSamples();
-      const shouldLoadRemoteBoard = !appOnly && isFlashLinkGroundStorageUi();
+      const shouldLoadRemoteBoard = !appOnly && isFlashLinkGroundModeSelected();
       const shouldLoadLocalBoard = !appOnly && !shouldLoadRemoteBoard;
       const remoteNodes = shouldLoadRemoteBoard ? remoteStorageStageNodes() : [];
       const requestedStage = normalizeStorageStageNode(options.stage);
@@ -36443,7 +36274,7 @@ function bindPlatformLayoutEvents(scope){
       const remoteTarget =
         !!(selectedItem && selectedItem.remote) ||
         (
-          isFlashLinkGroundStorageUi() &&
+          isFlashLinkGroundModeSelected() &&
           String(selectedItem && selectedItem.origin || "").toLowerCase() === "avionics"
         );
       if(remoteTarget){
@@ -37043,7 +36874,7 @@ function bindPlatformLayoutEvents(scope){
       return !isPhoneLandscapeLayout()
         && !!(window.matchMedia && window.matchMedia("(max-width: 600px) and (pointer: coarse)").matches);
     }
-    function isSettingsCommunicationOnlyMode(){
+    function isFlashLinkGroundModeSelected(){
       return getSettingsOperationModeValue() === "flash_link" &&
         normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole) === "ground";
     }
@@ -39882,16 +39713,12 @@ function bindPlatformLayoutEvents(scope){
     let loadcellStabilitySamples = [];
     let loadcellStabilityStartedMs = 0;
     let loadcellStabilizedAtMs = 0;
-    const LOADCELL_SCALE_FALLBACK = 6510.0;
 
-    let pendingLoadcellWeight = null;
-    let pendingLoadcellZero = false;
     const REBOOT_WAIT_AUTO_HIDE_MS = 5000;
     const REBOOT_RECOVERY_POLL_MS = 650;
     const REBOOT_RECOVERY_FIRST_PING_MS = 900;
     const REBOOT_RECOVERY_PING_TIMEOUT_MS = 800;
     const REBOOT_RECOVERY_HARD_RELOAD_MS = 10000;
-    let loadcellStabilityFailed = false;
     const LOADCELL_SERIAL_REPLY_TIMEOUT_MS = 3000;
     const GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS = 3200;
     const LOADCELL_CALIBRATION_SUPPORTED = true;
@@ -40303,7 +40130,6 @@ function bindPlatformLayoutEvents(scope){
       loadcellStabilitySamples = [];
       loadcellStabilityStartedMs = Date.now();
       loadcellStabilizedAtMs = 0;
-      loadcellStabilityFailed = false;
     }
     function updateLoadcellWorkflowUi(){
       clearLoadcellDialogStateClasses();
@@ -40445,45 +40271,7 @@ function bindPlatformLayoutEvents(scope){
       const n = Number(m[1]);
       return isFinite(n) ? n : null;
     }
-    function estimateLoadcellScale(weight){
-      const w = Number(weight);
-      if(!(isFinite(w) && w > 0)) return null;
-      const currentKgf = Number(lastThrustKgf);
-      if(!isFinite(currentKgf)) return null;
-      const refScale = (lastLoadcellScale != null && isFinite(lastLoadcellScale))
-        ? Number(lastLoadcellScale)
-        : LOADCELL_SCALE_FALLBACK;
-      if(!(isFinite(refScale) && refScale > 0)) return null;
-      const predicted = (currentKgf * refScale) / w;
-      return isFinite(predicted) ? predicted : null;
-    }
-    function updateLoadcellCalcPanel(weight){
-      const w = (isFinite(Number(weight)) && Number(weight) > 0) ? Number(weight) : null;
-      if(el.loadcellWeightPreview){
-        el.loadcellWeightPreview.textContent = (w != null) ? (w.toFixed(3) + " kg") : "--";
-      }
-      if(el.loadcellScaleValue){
-        const saved = (lastLoadcellScale != null && isFinite(lastLoadcellScale)) ? Number(lastLoadcellScale) : null;
-        const estimated = (w != null) ? estimateLoadcellScale(w) : null;
-        const viewScale = (estimated != null) ? estimated : saved;
-        const prefix = (saved == null && estimated != null) ? "~ " : "";
-        el.loadcellScaleValue.textContent = (viewScale != null && isFinite(viewScale))
-          ? (prefix + Number(viewScale).toFixed(6))
-          : "--";
-      }
-      if(el.loadcellOffsetValue){
-        el.loadcellOffsetValue.textContent = (lastLoadcellOffset != null && isFinite(lastLoadcellOffset))
-          ? String(Math.round(lastLoadcellOffset))
-          : "--";
-      }
-    }
     function refreshLoadcellInputPreview(){
-      const raw = el.loadcellWeightInput ? el.loadcellWeightInput.value : "";
-      const weight = parseFloat(raw || "");
-      if(isFinite(weight) && weight > 0){
-        lastLoadcellCalWeight = weight;
-      }
-      updateLoadcellCalcPanel(weight);
       if(loadcellModalStage === LOADCELL_MODAL_STAGE_WEIGHT){
         updateLoadcellWorkflowUi();
       }
@@ -40497,12 +40285,9 @@ function bindPlatformLayoutEvents(scope){
       setOverlayVisible(el.loadcellOverlay, true);
       clearLoadcellDialogStateClasses();
       if(el.loadcellWeightInput) el.loadcellWeightInput.value = "";
-      pendingLoadcellWeight = null;
-      pendingLoadcellZero = false;
       loadcellWarningMode = "";
       const initialDisplayValue = (lastLoadcellOffsetValid === 0) ? 0 : lastThrustKgf;
       updateLoadcellLiveValue(initialDisplayValue);
-      updateLoadcellCalcPanel(lastLoadcellCalWeight);
       startLoadcellStabilizationStep();
       requestAnimationFrame(()=>{
         refreshLoadcellInputPreview();
@@ -40532,7 +40317,6 @@ function bindPlatformLayoutEvents(scope){
     }
     function hideLoadcellWarning(){
       if(el.loadcellDialog) el.loadcellDialog.classList.remove("show-warning");
-      pendingLoadcellZero = false;
       loadcellWarningMode = "";
     }
     async function sendGyroZeroCommand(path){
@@ -40639,11 +40423,9 @@ function bindPlatformLayoutEvents(scope){
       return await sendBoardActionHttp(path);
     }
     async function saveLoadcellCalibration(weight){
-      lastLoadcellCalWeight = weight;
       if(simEnabled){
         addLogLine(t("loadcellSaveLog", {weight:weight.toFixed(3)}), "CFG");
         showToast(t("loadcellSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(weight);
         hideLoadcellWarning();
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_COMPLETE);
         return;
@@ -40652,11 +40434,9 @@ function bindPlatformLayoutEvents(scope){
       const result = await sendLoadcellCommand(path, "SCALE=");
       if(result.ok){
         const nextScale = parseLoadcellReplyValue(result.reason, "SCALE");
-        if(nextScale != null) lastLoadcellScale = nextScale;
         addLogLine(t("loadcellSaveLog", {weight:weight.toFixed(3)}), "CFG");
         if(nextScale != null) addLogLine("Loadcell SCALE=" + Number(nextScale).toFixed(6), "CFG");
         showToast(t("loadcellSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(weight);
         hideLoadcellWarning();
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_COMPLETE);
       }else{
@@ -40689,7 +40469,6 @@ function bindPlatformLayoutEvents(scope){
       if(simEnabled){
         addLogLine(t("loadcellZeroSaveLog"), "CFG");
         showToast(t("loadcellZeroSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(lastLoadcellCalWeight);
         lastLoadcellOffsetValid = 1;
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_NOISE);
         return;
@@ -40697,12 +40476,10 @@ function bindPlatformLayoutEvents(scope){
       const result = await sendLoadcellCommand("/loadcell_zero", "OFFSET=");
       if(result.ok){
         const nextOffset = parseLoadcellReplyValue(result.reason, "OFFSET");
-        if(nextOffset != null) lastLoadcellOffset = nextOffset;
         lastLoadcellOffsetValid = 1;
         addLogLine(t("loadcellZeroSaveLog"), "CFG");
         if(nextOffset != null) addLogLine("Loadcell OFFSET=" + Math.round(nextOffset), "CFG");
         showToast(t("loadcellZeroSaveSuccessToast"), "success");
-        updateLoadcellCalcPanel(lastLoadcellCalWeight);
         setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_NOISE);
       }else{
         addLogLine("Loadcell zero failed: " + result.reason, "ERR");
@@ -40715,11 +40492,8 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       const applyResetState = ()=>{
-        lastLoadcellScale = LOADCELL_SCALE_FALLBACK;
-        lastLoadcellOffset = 0;
         lastLoadcellOffsetValid = 0;
         lastLoadcellNoiseDeadband = LOADCELL_NOISE_DB_FALLBACK;
-        updateLoadcellCalcPanel(null);
         updateLoadcellLiveValue(0);
       };
       if(simEnabled){
@@ -40757,7 +40531,6 @@ function bindPlatformLayoutEvents(scope){
       forceSlideEl.style.setProperty("--slide-x", "0px");
       forceSlideEl.style.setProperty("--slide-pct", "0%");
       forceSlideActive = false;
-      updateTabletAbortButton();
       forceSlidePointerId = null;
       forceSlideDragOffset = 0;
     }
@@ -41151,7 +40924,7 @@ function bindPlatformLayoutEvents(scope){
       rebootConfirmWaiting = true;
       rebootConfirmStartedMs = Date.now();
       rebootWaitForRemoteLink =
-        isFlashLinkGroundUi() || isFlashLinkGroundStorageUi();
+        isFlashLinkGroundUi() || isFlashLinkGroundModeSelected();
       rebootRemoteLinkDropped = false;
       // In A.I LINK ground mode only the selected avionics node reboots.
       // Keep the ground WebSocket alive so the UI can observe link recovery.
@@ -41168,7 +40941,6 @@ function bindPlatformLayoutEvents(scope){
 /* FLASH7 export state and close-guard runtime. */
     let reportExportedOnce = false;
 
-    let reportExportedRevision = 0;
     let pendingExportLeaveAction = null;
     const FLIGHT_TRANSITION_REASON_NAMES = Object.freeze([
       "NONE",
@@ -42039,6 +41811,36 @@ function bindPlatformLayoutEvents(scope){
       return {sourceRows, verticalSpeeds, rawPoints, baseLat, baseLon};
     }
 
+    // Turns the attitude by the measured rates over dt seconds and keeps it a unit quaternion.
+    function stepReportAttitude(quat, point, dt){
+      const [qw, qx, qy, qz] = quat;
+      const gx = isFinite(point.gx) ? point.gx * DEG_TO_RAD : 0;
+      const gy = isFinite(point.gy) ? point.gy * DEG_TO_RAD : 0;
+      const gz = isFinite(point.gz) ? point.gz * DEG_TO_RAD : 0;
+      const next = [
+        qw + (0.5 * ((-qx * gx) - (qy * gy) - (qz * gz)) * dt),
+        qx + (0.5 * (( qw * gx) + (qy * gz) - (qz * gy)) * dt),
+        qy + (0.5 * (( qw * gy) - (qx * gz) + (qz * gx)) * dt),
+        qz + (0.5 * (( qw * gz) + (qx * gy) - (qy * gx)) * dt)
+      ];
+      const magnitude = Math.hypot(next[0], next[1], next[2], next[3]);
+      return magnitude > 1e-9 ? next.map((value)=>value / magnitude) : next;
+    }
+    // Sum of the force directions in the first 0.25 s, from samples between minG and maxG; null without any.
+    function sumReportLaunchUp(rawPoints, minG, maxG){
+      const sum = [0, 0, 0];
+      let samples = 0;
+      rawPoints.forEach((point)=>{
+        if((point.elapsedSec - rawPoints[0].elapsedSec) > 0.25) return;
+        const magnitude = Math.hypot(point.ax, point.ay, point.az);
+        if(!isFinite(magnitude) || magnitude < minG || magnitude > maxG) return;
+        sum[0] += point.ax / magnitude;
+        sum[1] += point.ay / magnitude;
+        sum[2] += point.az / magnitude;
+        samples++;
+      });
+      return samples ? sum : null;
+    }
     function reconstructReportTrajectory({
       sourceRows, verticalSpeeds, rawPoints, baseLat, baseLon
     }){
@@ -42049,11 +41851,17 @@ function bindPlatformLayoutEvents(scope){
           : null;
       };
       const dot3 = (a, b)=>(a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
-      const cross3 = (a, b)=>[
-        (a[1] * b[2]) - (a[2] * b[1]),
-        (a[2] * b[0]) - (a[0] * b[2]),
-        (a[0] * b[1]) - (a[1] * b[0])
-      ];
+      // Two level directions for the measured launch direction; the seed is any axis not close to it.
+      const horizontalAxes = (up)=>{
+        const seed = Math.abs(up[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
+        const seedDotUp = dot3(seed, up);
+        const x = normalize3([
+          seed[0] - (up[0] * seedDotUp),
+          seed[1] - (up[1] * seedDotUp),
+          seed[2] - (up[2] * seedDotUp)
+        ]);
+        return [x, x ? normalize3(vec3Cross(up, x)) : null];
+      };
       const rotateByQuat = (quat, vector)=>{
         const w = quat[0], x = quat[1], y = quat[2], z = quat[3];
         const tx = 2 * ((y * vector[2]) - (z * vector[1]));
@@ -42285,28 +42093,9 @@ function bindPlatformLayoutEvents(scope){
         const headingDistanceM = Math.hypot(headingReference.eastM, headingReference.northM);
 
         if(firstMoved && headingDistanceM >= 5){
-          const launchElapsedSec = rawPoints[0].elapsedSec;
-          const upSum = [0, 0, 0];
-          let upSamples = 0;
-          rawPoints.forEach((point)=>{
-            if((point.elapsedSec - launchElapsedSec) > 0.25) return;
-            const magnitude = Math.hypot(point.ax, point.ay, point.az);
-            if(!isFinite(magnitude) || magnitude < 1.5 || magnitude > 8) return;
-            upSum[0] += point.ax / magnitude;
-            upSum[1] += point.ay / magnitude;
-            upSum[2] += point.az / magnitude;
-            upSamples++;
-          });
-          const up = normalize3(upSamples ? upSum : [rawPoints[0].ax, rawPoints[0].ay, rawPoints[0].az]);
+          const up = normalize3(sumReportLaunchUp(rawPoints, 1.5, 8) || [rawPoints[0].ax, rawPoints[0].ay, rawPoints[0].az]);
           if(up){
-            const seed = Math.abs(up[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
-            const seedDotUp = dot3(seed, up);
-            const horizontalX = normalize3([
-              seed[0] - (up[0] * seedDotUp),
-              seed[1] - (up[1] * seedDotUp),
-              seed[2] - (up[2] * seedDotUp)
-            ]);
-            const horizontalY = horizontalX ? normalize3(cross3(up, horizontalX)) : null;
+            const [horizontalX, horizontalY] = horizontalAxes(up);
             if(horizontalX && horizontalY){
               let quat = [1, 0, 0, 0];
               let velocityX = 0;
@@ -42321,18 +42110,7 @@ function bindPlatformLayoutEvents(scope){
                 const point = rawPoints[index];
                 const previous = rawPoints[index - 1];
                 const dt = Math.max(0.001, Math.min(0.05, point.elapsedSec - previous.elapsedSec));
-                const gx = isFinite(point.gx) ? point.gx * DEG_TO_RAD : 0;
-                const gy = isFinite(point.gy) ? point.gy * DEG_TO_RAD : 0;
-                const gz = isFinite(point.gz) ? point.gz * DEG_TO_RAD : 0;
-                const qw = quat[0], qx = quat[1], qy = quat[2], qz = quat[3];
-                quat = [
-                  qw + (0.5 * ((-qx * gx) - (qy * gy) - (qz * gz)) * dt),
-                  qx + (0.5 * (( qw * gx) + (qy * gz) - (qz * gy)) * dt),
-                  qy + (0.5 * (( qw * gy) - (qx * gz) + (qz * gx)) * dt),
-                  qz + (0.5 * (( qw * gz) + (qx * gy) - (qy * gx)) * dt)
-                ];
-                const quatMagnitude = Math.hypot(quat[0], quat[1], quat[2], quat[3]);
-                if(quatMagnitude > 1e-9) quat = quat.map((value)=>value / quatMagnitude);
+                quat = stepReportAttitude(quat, point, dt);
 
                 const accelMagnitude = Math.hypot(point.ax, point.ay, point.az);
                 const worldAccel = rotateByQuat(quat, [point.ax, point.ay, point.az]);
@@ -42416,7 +42194,7 @@ function bindPlatformLayoutEvents(scope){
                   }
                 }
                 positionMode = "IMU_GPS_FUSION";
-                imuAssistEndElapsedSec = transitionPoint.elapsedSec - launchElapsedSec;
+                imuAssistEndElapsedSec = transitionPoint.elapsedSec - rawPoints[0].elapsedSec;
               }
             }
           }
@@ -42428,33 +42206,14 @@ function bindPlatformLayoutEvents(scope){
       if(rawPoints.length > 1){
         const launchElapsedSec = rawPoints[0].elapsedSec;
         const launchAltitudeM = rawPoints[0].altitudeM;
-        const upSum = [0, 0, 0];
-        let upSamples = 0;
-        rawPoints.forEach((point)=>{
-          if((point.elapsedSec - launchElapsedSec) > 0.25) return;
-          const magnitude = Math.hypot(point.ax, point.ay, point.az);
-          if(!isFinite(magnitude) || magnitude < 1.2 || magnitude > 25) return;
-          upSum[0] += point.ax / magnitude;
-          upSum[1] += point.ay / magnitude;
-          upSum[2] += point.az / magnitude;
-          upSamples++;
-        });
         const firstAccel = rawPoints.find((point)=>
           isFinite(point.ax) && isFinite(point.ay) && isFinite(point.az) &&
           Math.hypot(point.ax, point.ay, point.az) > 0.1
         );
-        const up = normalize3(upSamples
-          ? upSum
-          : (firstAccel ? [firstAccel.ax, firstAccel.ay, firstAccel.az] : [0, 0, 1]));
+        const up = normalize3(sumReportLaunchUp(rawPoints, 1.2, 25)
+          || (firstAccel ? [firstAccel.ax, firstAccel.ay, firstAccel.az] : [0, 0, 1]));
         if(up){
-          const seed = Math.abs(up[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
-          const seedDotUp = dot3(seed, up);
-          const horizontalX = normalize3([
-            seed[0] - (up[0] * seedDotUp),
-            seed[1] - (up[1] * seedDotUp),
-            seed[2] - (up[2] * seedDotUp)
-          ]);
-          const horizontalZ = horizontalX ? normalize3(cross3(up, horizontalX)) : null;
+          const [horizontalX, horizontalZ] = horizontalAxes(up);
           if(horizontalX && horizontalZ){
             let quat = [1, 0, 0, 0];
             let velocityX = 0;
@@ -42485,18 +42244,7 @@ function bindPlatformLayoutEvents(scope){
               const point = rawPoints[index];
               const previous = rawPoints[index - 1];
               const dt = Math.max(0.001, Math.min(0.05, point.elapsedSec - previous.elapsedSec));
-              const gx = isFinite(point.gx) ? point.gx * DEG_TO_RAD : 0;
-              const gy = isFinite(point.gy) ? point.gy * DEG_TO_RAD : 0;
-              const gz = isFinite(point.gz) ? point.gz * DEG_TO_RAD : 0;
-              const qw = quat[0], qx = quat[1], qy = quat[2], qz = quat[3];
-              quat = [
-                qw + (0.5 * ((-qx * gx) - (qy * gy) - (qz * gz)) * dt),
-                qx + (0.5 * (( qw * gx) + (qy * gz) - (qz * gy)) * dt),
-                qy + (0.5 * (( qw * gy) - (qx * gz) + (qz * gx)) * dt),
-                qz + (0.5 * (( qw * gz) + (qx * gy) - (qy * gx)) * dt)
-              ];
-              const quatMagnitude = Math.hypot(quat[0], quat[1], quat[2], quat[3]);
-              if(quatMagnitude > 1e-9) quat = quat.map((value)=>value / quatMagnitude);
+              quat = stepReportAttitude(quat, point, dt);
 
               let phaseName = FLIGHT_PHASE_CODE_NAMES[point.flightPhaseCode] || "";
               const rawVerticalSpeed = (point.altitudeM - previous.altitudeM) / dt;
@@ -43212,11 +42960,9 @@ function bindPlatformLayoutEvents(scope){
     }
 
     function resetReportExported(){
-      reportExportedRevision = 0;
       reportExportedOnce = false;
     }
     function markReportExported(){
-      reportExportedRevision = logDataRevision;
       reportExportedOnce = true;
       updateExportGuardUi();
     }
@@ -44206,7 +43952,7 @@ function bindPlatformLayoutEvents(scope){
     }
     function getCommandRefusal(path){
       if(simEnabled || !isSingleStageMission()) return "";
-      if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundStorageUi() ? "ignite" : "";
+      if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundModeSelected() ? "ignite" : "";
       if(!isVehicleCommitted()) return "";
       if(/^\/pyro_test\b/.test(path)) return "pyro";
       if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|mission_\w+)=/.test(path)) return "settings";
@@ -44718,14 +44464,6 @@ function bindPlatformLayoutEvents(scope){
     }
 
     function bindReplayFileControls(){
-      if(el.replayOpenBtns && el.replayOpenBtns.length){
-        el.replayOpenBtns.forEach(btn=>{
-          btn.addEventListener("click",()=>{
-            if(isReplayScreenActive) return;
-            showReplayDataPicker();
-          });
-        });
-      }
       replayFileLoader = loadReplayFiles;
       if(el.replayDataPickerClose){
         el.replayDataPickerClose.addEventListener("click",()=>setReplayDataPickerVisible(false));
@@ -45041,8 +44779,6 @@ function bindPlatformLayoutEvents(scope){
       el.alarmHistoryCount = document.getElementById("alarmHistoryCount");
       el.alarmHistoryClear = document.getElementById("alarmHistoryClear");
       el.alarmHistoryList = document.getElementById("alarmHistoryList");
-      el.daqControlEventCount = document.getElementById("daqControlEventCount");
-      el.daqControlEventList = document.getElementById("daqControlEventList");
       el.alarmControlButtons = document.querySelectorAll("[data-control-center-action]");
       el.alarmControlMorePanel = document.getElementById("alarmControlMorePanel");
       el.alarmControlProxyButtons = document.querySelectorAll("[data-control-center-proxy]");
@@ -45068,11 +44804,10 @@ function bindPlatformLayoutEvents(scope){
       el.cameraHudTimerTag = document.getElementById("cameraHudTimerTag");
       el.cameraHudSpeedGauge = document.getElementById("cameraHudSpeedGauge");
       el.cameraHudAltitudeGauge = document.getElementById("cameraHudAltitudeGauge");
-      el.cameraSystemStatusBar = document.getElementById("cameraSystemStatusBar");
       el.cameraSystemClock = document.getElementById("cameraSystemClock");
       el.cameraNotificationsBtn = document.getElementById("cameraNotificationsBtn");
       el.cameraControlsBtn = document.getElementById("cameraControlsBtn");
-      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct", "BatteryFill"].forEach((suffix)=>{
+      ["Status", "Link", "State", "Arm", "Storage", "Temp", "Rate", "Battery", "BatteryPct"].forEach((suffix)=>{
         el["cameraStage" + suffix] = document.getElementById("cameraStage" + suffix);
       });
     }
@@ -45080,15 +44815,12 @@ function bindPlatformLayoutEvents(scope){
     function cacheCameraAndMapElements(){
       el.webcamPanel = document.getElementById("webcamPanel");
       el.webcamVideo = document.getElementById("webcamVideo");
-      el.webcamSimImage = document.getElementById("webcamSimImage");
-      el.webcamPlaceholder = document.getElementById("webcamPlaceholder");
       el.webcamPlaceholderTitle = document.getElementById("webcamPlaceholderTitle");
       el.webcamPlaceholderDesc = document.getElementById("webcamPlaceholderDesc");
       el.cameraOpenSettingsBtn = document.getElementById("cameraOpenSettingsBtn");
       el.logView = document.getElementById("logView");
       el.termInput = document.getElementById("termInput");
       el.termSendBtn = document.getElementById("termSendBtn");
-      el.termTitle = document.getElementById("termTitle");
 
       el.statusPill = document.getElementById("statusPill");
       
@@ -45187,8 +44919,6 @@ function bindPlatformLayoutEvents(scope){
       el.dashboardCommunicationCard = document.getElementById("dashboardCommunicationCard");
       el.dashboardCommunicationRoute = document.getElementById("dashboardCommunicationRoute");
       el.dashboardCommunicationPeer = document.getElementById("dashboardCommunicationPeer");
-      el.dashboardCommunicationTopology = document.getElementById("dashboardCommunicationTopology");
-      el.dashboardCommunicationQuality = document.getElementById("dashboardCommunicationQuality");
       el.dashboardStageLinkMetricButtons = document.querySelectorAll("[data-dashboard-stage-link-metric]");
       el.dashboardStage1CommunicationRssi = document.getElementById("dashboardStage1CommunicationRssi");
       el.dashboardStage1CommunicationLoss = document.getElementById("dashboardStage1CommunicationLoss");
@@ -45228,7 +44958,6 @@ function bindPlatformLayoutEvents(scope){
       el.gyro3dHudMetricSecondaryValue = document.getElementById("gyro3dHudMetricSecondaryValue");
 
       el.cameraControlMenuLayer = document.getElementById("cameraControlMenuLayer");
-      el.cameraControlMenu = document.getElementById("cameraControlMenu");
       el.cameraControlMenuClose = document.getElementById("cameraControlMenuClose");
       el.cameraControlLinkState = document.getElementById("cameraControlLinkState");
       el.cameraControlFlightState = document.getElementById("cameraControlFlightState");
@@ -45312,7 +45041,6 @@ function bindPlatformLayoutEvents(scope){
       el.commStatus = document.getElementById("commStatus");
       el.statusBar = document.getElementById("statusBar");
       el.batteryFill = document.getElementById("batteryFill");
-      el.connStatusLabel = document.getElementById("connStatusLabel");
       el.connStatusText = document.getElementById("connStatusText");
       el.motorDelay = document.getElementById("motorDelay");
       el.motorBurn = document.getElementById("motorBurn");
@@ -45388,7 +45116,6 @@ function bindPlatformLayoutEvents(scope){
     function cacheSettingsAndMissionElements(){
       el.settingsOverlay = document.getElementById("settingsOverlay");
       el.settingsClose = el.settingsOverlay ? el.settingsOverlay.querySelector("#settingsClose") : null;
-      el.settingsSave = el.settingsOverlay ? el.settingsOverlay.querySelector("#settingsSave") : null;
       el.launcherAutoOverlay = document.getElementById("launcherAutoOverlay");
       el.launcherAutoConfirm = document.getElementById("launcherAutoConfirm");
       el.launcherAutoCancel = document.getElementById("launcherAutoCancel");
@@ -45408,7 +45135,6 @@ function bindPlatformLayoutEvents(scope){
       el.missionOverlay = document.getElementById("missionOverlay");
       el.missionDialog = document.getElementById("missionDialog");
       el.missionFirmwareLockNotice = document.getElementById("missionFirmwareLockNotice");
-      el.inspectionDialog = document.getElementById("inspectionDialog");
 
       el.missionExportBtn = document.getElementById("missionExportBtn");
       el.missionImportInput = document.getElementById("missionImportInput");
@@ -45423,7 +45149,6 @@ function bindPlatformLayoutEvents(scope){
       el.missionGrainMass = document.getElementById("missionGrainMass");
       el.missionTotalMass = document.getElementById("missionTotalMass");
       el.missionVendor = document.getElementById("missionVendor");
-      el.missionBlockEditor = document.getElementById("missionBlockEditor");
       el.missionBlockPalette = document.getElementById("missionBlockPalette");
       el.missionBlockCanvas = document.getElementById("missionBlockCanvas");
 
@@ -45439,8 +45164,6 @@ function bindPlatformLayoutEvents(scope){
       el.missionBackBtn = document.getElementById("missionBackBtn");
       el.missionPresetGrid = document.getElementById("missionPresetGrid");
       el.missionPresetViewport = document.getElementById("missionPresetViewport");
-      el.missionPresetDivider = document.getElementById("missionPresetDivider");
-      el.missionPresetWrap = document.getElementById("missionPresetWrap");
       el.missionPresetBlock = document.getElementById("missionPresetBlock");
       el.missionScrollLeft = document.getElementById("missionScrollLeft");
       el.missionScrollRight = document.getElementById("missionScrollRight");
@@ -45497,7 +45220,6 @@ function bindPlatformLayoutEvents(scope){
       el.firmwareUpdateProgressView = document.getElementById("firmwareUpdateProgressView");
       el.firmwareUpdateTransport = document.getElementById("firmwareUpdateTransport");
       el.firmwareUpdateDropzone = document.getElementById("firmwareUpdateDropzone");
-      el.firmwareUpdateDropTitle = document.getElementById("firmwareUpdateDropTitle");
       el.firmwareUpdateFileInput = document.getElementById("firmwareUpdateFileInput");
       el.firmwareUpdateFileCard = document.getElementById("firmwareUpdateFileCard");
       el.firmwareUpdateFileLabel = document.getElementById("firmwareUpdateFileLabel");
@@ -45638,7 +45360,6 @@ function bindPlatformLayoutEvents(scope){
       el.mobileInspectionPanel = document.getElementById("mobileInspectionPanel");
 
       el.launcherPitchAngleTablet = document.getElementById("launcherPitchAngleTablet");
-      el.replayOpenBtns = document.querySelectorAll(".js-replay-open");
       el.replayPanel = document.getElementById("replayPanel");
       el.replayCloseBtn = document.getElementById("replayCloseBtn");
       el.replayDockMinimizeBtn = document.getElementById("replayDockMinimizeBtn");
@@ -45713,7 +45434,6 @@ function bindPlatformLayoutEvents(scope){
       el.muteModeToggle = document.getElementById("muteModeToggle");
       el.rollControlToggle = document.getElementById("rollControlToggle");
       el.rollControlForm = document.getElementById("rollControlForm");
-      el.rollControlSaveBtn = document.getElementById("rollControlSaveBtn");
       el.rollControlResetBtn = document.getElementById("rollControlResetBtn");
       el.rollControlSaveStatus = document.getElementById("rollControlSaveStatus");
       el.missionProfileSelect = document.getElementById("missionProfileSelect");
@@ -45846,7 +45566,6 @@ function bindPlatformLayoutEvents(scope){
       el.intelligentCalibrationMap = document.getElementById("intelligentCalibrationMap");
       el.intelligentCalibrationMapEmpty = document.getElementById("intelligentCalibrationMapEmpty");
       el.intelligentCalibrationCoordText = document.getElementById("intelligentCalibrationCoordText");
-      el.tabletAbortBtn = document.getElementById("tabletAbortBtn");
 
       el.mobileControlsHeadTitle = el.mobileControlsPanel ? el.mobileControlsPanel.querySelector(".mobile-controls-head-title") : null;
       el.mobileControlButtons = el.mobileControlsPanel ? el.mobileControlsPanel.querySelectorAll("[data-mobile-control]") : null;
@@ -46837,15 +46556,6 @@ function bindPlatformLayoutEvents(scope){
     }
 
     function bindAbortAndForceSlide(){
-      if(el.tabletAbortBtn){
-        el.tabletAbortBtn.addEventListener("click",(ev)=>{
-          ev.preventDefault();
-          if(el.abortBtn && !el.abortBtn.disabled){
-            el.abortBtn.click();
-          }
-        });
-      }
-
       const forceBtn=null;
       const forceCancel=document.getElementById("forceConfirmCancel");
       if(forceBtn && forceCancel){
@@ -46857,7 +46567,6 @@ function bindPlatformLayoutEvents(scope){
           if(e.button != null && e.button !== 0) return;
           e.preventDefault();
           forceSlideActive = true;
-          updateTabletAbortButton();
           forceSlidePointerId = e.pointerId;
           forceSlideEl.setPointerCapture(e.pointerId);
           const thumbRect = forceSlideThumbEl.getBoundingClientRect();
@@ -46882,7 +46591,6 @@ function bindPlatformLayoutEvents(scope){
           const pct = setForceSlidePosition(x);
           forceSlideEl.classList.remove("dragging");
           forceSlideActive = false;
-          updateTabletAbortButton();
           forceSlidePointerId = null;
           if(pct >= 90){
             forceSlideEl.classList.add("unlocked");
@@ -46915,7 +46623,6 @@ function bindPlatformLayoutEvents(scope){
 
       if(el.wsAlertClose){
         el.wsAlertClose.addEventListener("click", ()=>{
-          wsAlertDismissed = true;
           if(devWsOff){
             devWsOff = false;
             updateDevToolsUI();
@@ -47779,7 +47486,6 @@ function bindPlatformLayoutEvents(scope){
       }
       updateAbortButtonLabel(false);
       updateMobileControlPills();
-      updateTabletAbortButton();
       updateMobileArmLockWideButton();
       if(el.mobileControlsHandle){
         let handleDragActive = false;

@@ -63,10 +63,7 @@ function buildGyroDotGeometry(point,view,radius,color,opacity=1){
     pos.push(point.x+right[0]*x+up[0]*y,point.y+right[1]*x+up[1]*y,point.z+right[2]*x+up[2]*y);
     col.push(color[0]*stop[1],color[1]*stop[1],color[2]*stop[1],stop[2]*opacity);
   };
-  for(let ring=0;ring<stops.length-1;ring++)for(let i=0;i<segments;i++){
-    const a=stops[ring],b=stops[ring+1];
-    add(a,i);add(b,i);add(b,i+1);add(a,i);add(b,i+1);add(a,i+1);
-  }
+  addGyroRingTriangles(stops,segments,add);
   return {pos,col,count:pos.length/3};
 }
 

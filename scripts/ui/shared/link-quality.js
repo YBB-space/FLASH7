@@ -46,6 +46,32 @@
       }
       return NaN;
     }
+    // Labelled grid of the link charts, live and in a replay. Labels receive 0–1 from the top or the left.
+    function drawLinkChartGrid(ctx, plot, grid){
+      const {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight} = plot;
+      const line = (x0, y0, x1, y1)=>{
+        ctx.strokeStyle = grid.gridColor;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.fillStyle = grid.textColor;
+      };
+      for(let row = 0; row <= grid.rows; row++){
+        const ratio = row / grid.rows;
+        const y = plotTop + (plotHeight * ratio);
+        line(plotLeft, y, plotRight, y);
+        ctx.textAlign = "right";
+        ctx.fillText(grid.valueLabel(ratio), plotLeft - grid.valueGap, y);
+      }
+      for(let column = 0; column <= grid.columns; column++){
+        const ratio = column / grid.columns;
+        const x = plotLeft + (plotWidth * ratio);
+        line(x, plotTop, x, plotBottom);
+        ctx.textAlign = column === 0 ? "left" : (column === grid.columns ? "right" : "center");
+        ctx.fillText(grid.timeLabel(ratio), x, plotBottom + grid.timeGap);
+      }
+    }
     function drawFlashLinkQualityChartTarget(canvas, valueTarget, samples, definition, now, options = {}){
       if(!canvas) return;
       const size = typeof ensureCanvasSize === "function" ? ensureCanvasSize(canvas) : prepareLinkQualityCanvas(canvas);
@@ -73,32 +99,14 @@
       ctx.textBaseline = "middle";
 
       const rows = options.compact && plotHeight < 80 ? 2 : 4;
-      for(let index = 0; index <= rows; index++){
-        const ratio = index / rows;
-        const y = plotTop + (plotHeight * ratio);
-        const value = definition.max - (span * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(plotLeft, y);
-        ctx.lineTo(plotRight, y);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = "right";
-        ctx.fillText(value.toFixed(definition.digits), plotLeft - 6, y);
-      }
-      for(let index = 0; index <= 3; index++){
-        const ratio = index / 3;
-        const x = plotLeft + (plotWidth * ratio);
-        ctx.strokeStyle = gridColor;
-        ctx.beginPath();
-        ctx.moveTo(x, plotTop);
-        ctx.lineTo(x, plotBottom);
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.textAlign = index === 0 ? "left" : (index === 3 ? "right" : "center");
-        const seconds = Math.round((1 - ratio) * (windowMs / 1000));
-        ctx.fillText(seconds === 0 ? (language === "ko" ? "현재" : "now") : ("-" + seconds + "s"), x, plotBottom + 14);
-      }
+      drawLinkChartGrid(ctx, {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight}, {
+        rows, columns:3, gridColor, textColor, valueGap:6, timeGap:14,
+        valueLabel:ratio=>(definition.max - (span * ratio)).toFixed(definition.digits),
+        timeLabel:ratio=>{
+          const seconds = Math.round((1 - ratio) * (windowMs / 1000));
+          return seconds === 0 ? (language === "ko" ? "현재" : "now") : ("-" + seconds + "s");
+        }
+      });
 
       let latestValue = NaN;
       for(let index = samples.length - 1; index >= 0; index--){

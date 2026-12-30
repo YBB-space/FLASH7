@@ -168,7 +168,7 @@ const names=parent=>parent.children.map(node=>node.name).join();
  {
   // What ARAEA-I may send: tests over the radio, but no forced ignition there and nothing that fires or changes the board once it is committed.
   const idle={simEnabled:false,single:true,radio:false,missionStandbyUiActive:false,localTplusActive:false,sequenceActive:false,virtualMissionActive:false,currentSt:0};
-  const k=vm.createContext({...idle,isSingleStageMission:()=>k.single,isFlashLinkGroundUi:()=>k.radio,isFlashLinkGroundStorageUi:()=>false,isFirmwareSequenceRunningState:st=>st===1||st===2});
+  const k=vm.createContext({...idle,isSingleStageMission:()=>k.single,isFlashLinkGroundUi:()=>k.radio,isFlashLinkGroundModeSelected:()=>false,isFirmwareSequenceRunningState:st=>st===1||st===2});
   vm.runInContext(['isVehicleCommitted','getCommandRefusal'].map(n=>sourceFunction('flash7-command.js',n)).join(''),k);
   const why=(path,set={})=>{Object.assign(k,idle,set);return k.getCommandRefusal(path);};
   const tests=['/pyro_test?ch=2&ms=500&node=1','/countdown_start','/precount?uw=0&cd=10000','/mission_force_timed','/mission_standby'];
@@ -197,6 +197,33 @@ const names=parent=>parent.children.map(node=>node.name).join();
   }
   assert.deepEqual(press({connOk:true},'ㄱ',{}),[false,0],'typing the letter is no refresh');assert.deepEqual(press({connOk:true},'p'),[false,0]);
   assert.deepEqual(press({connOk:true,welcome:true},'r'),[false,0],'the start screen hides notices, so the browser asks');
+ }
+ {
+  // The forced mission is announced for the times the board really uses.
+  const c=vm.createContext({uiSettings:{missionStage1SeparationBackupMs:2500,missionStage1EjectionDelayMs:1000}});
+  vm.runInContext(sourceFunction('flash7-views.js','getForcedMissionTimes')+sourceFunction('flash7-views.js','formatForcedMissionSeconds'),c);
+  const times=()=>{const {ch1Ms,ch2Ms}=c.getForcedMissionTimes();return [ch1Ms,ch2Ms].map(c.formatForcedMissionSeconds).join();};
+  assert.equal(times(),'2.5초,3.5초');c.uiSettings={missionStage1SeparationBackupMs:3000,missionStage1EjectionDelayMs:250};assert.equal(times(),'3초,3.25초');
+  const run=sourceFunction('flash7-views.js','renderVirtualMissionUi')+sourceFunction('flash7-views.js','confirmForcedTimedMission');
+  assert.ok(!/[23]초 후|2초와 3초|T\+[23]\.0/.test(run),'no fixed times in the notices or the log');
+ }
+ {
+  // Readings of a simulation or a recording do not stay for a board that sends none.
+  const c=vm.createContext({lastBatteryPct:97,lastBatteryV:4.18,lastChipTempC:31.6,lastPerfLoadPct:20,chipPerfUiLastUpdateMs:5});
+  vm.runInContext(sourceFunction('flash7-telemetry.js','clearPerformanceReadings')+sourceFunction('flash7-telemetry.js','clearBoardReadings')+'clearBoardReadings();',c);
+  assert.deepEqual([c.lastBatteryPct,c.lastBatteryV,c.lastChipTempC,c.lastPerfLoadPct,c.chipPerfUiLastUpdateMs],[null,null,null,null,0]);
+  assert.match(sourceFunction('flash7-shell.js','setSimEnabled'),/if\(wasEnabled\)\{\s*clearSequenceWaiting\(\);[^}]*clearBoardReadings\(\);/);
+  assert.match(read('flash7-charts-replay.js'),/activeDataSource = next;[^}]*clearBoardReadings\(\);/);
+ }
+ {
+  // Pieces shared by several calculations: first usable number, attitude step, launch direction.
+  const c=vm.createContext({DEG_TO_RAD:Math.PI/180});
+  vm.runInContext(sourceFunction('flash7-core.js','firstFiniteNumber')+sourceFunction('flash7-report.js','stepReportAttitude')+sourceFunction('flash7-report.js','sumReportLaunchUp'),c);
+  assert.deepEqual([[null,'',' ','x','12.5',3],[0,5]].map(c.firstFiniteNumber),[12.5,0]);assert.ok(Number.isNaN(c.firstFiniteNumber([undefined,NaN])));
+  let quat=[1,0,0,0];for(let i=0;i<1000;i++)quat=c.stepReportAttitude(quat,{gx:90,gy:NaN,gz:0},.001);
+  assert.ok(Math.abs(quat[0]-Math.SQRT1_2)<1e-3 && Math.abs(quat[1]-Math.SQRT1_2)<1e-3,'90 degrees about x in one second');assert.ok(Math.abs(Math.hypot(...quat)-1)<1e-12);
+  const force=(elapsedSec,g)=>({elapsedSec,ax:0,ay:g,az:0}),up=points=>JSON.stringify(c.sumReportLaunchUp(points,1.2,25));
+  assert.equal(up([force(5,1),force(5.1,6),force(5.2,40),force(5.3,6)]),'[0,1,0]','only samples in range and in the first quarter second');assert.equal(up([force(0,1)]),'null');
  }
  console.log('FLASH7 shared helpers: PASS (panel home, chosen buttons, one change per click or key, serial reply rules and limits, pyro channels and refusals, launch conditions, forced mission, commands kept back, refresh guard, report lines)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

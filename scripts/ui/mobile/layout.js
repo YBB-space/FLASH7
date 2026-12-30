@@ -247,7 +247,6 @@
         }, 0);
         updateControlAccessUI(currentSt);
         updateNavActionState();
-        updateTabletAbortButton();
         return;
       }
       el.controlsCard.classList.toggle("tablet-collapsed", !tabletControlsOpen);
@@ -258,7 +257,6 @@
       }, 0);
       updateControlAccessUI(currentSt);
       updateNavActionState();
-      updateTabletAbortButton();
     }
 
     function showTabletControlsPanel(){
@@ -334,7 +332,6 @@
         }, 0);
       }
       updateNavActionState();
-      updateTabletAbortButton();
       applyMobileImmersiveMode(false);
       syncControlsToggleButtonsForSettings();
       syncStatusMapInteractionMode();
@@ -499,18 +496,6 @@
         const label = armBtn.querySelector(".mobile-device-control-label");
         if(label) label.textContent = armLocked ? "ARM 잠김" : "ARM 해제";
       }
-    }
-
-    function shouldShowTabletAbortButton(){
-      if(!isTabletControlsLayout() || !el.tabletAbortBtn) return false;
-      return sequenceActive || isFirmwareSequenceRunningState(currentSt) || localTplusActive || tplusUiActive;
-    }
-
-    function updateTabletAbortButton(){
-      if(!el.tabletAbortBtn) return;
-      const show = shouldShowTabletAbortButton();
-      el.tabletAbortBtn.classList.toggle("hidden", !show);
-      el.tabletAbortBtn.disabled = !!(el.abortBtn && el.abortBtn.disabled);
     }
 
     async function startSequenceFromMobileCard(){

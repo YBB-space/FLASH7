@@ -315,9 +315,6 @@
       body.dashboard-view-active .controls-card .control-tile.span-2{
         min-height:49px !important;
       }
-      body.dashboard-view-active .controls-card .control-tile-mode{
-        min-height:49px !important;
-      }
       body.dashboard-view-active .controls-card .control-tile-label{
         font-size:11px !important;
         line-height:1.1 !important;
@@ -332,8 +329,7 @@
         margin-left:auto !important;
       }
       body.dashboard-view-active .controls-card .control-row .control-tile-actions .pill,
-      body.dashboard-view-active .controls-card .control-row .control-tile-actions button,
-      body.dashboard-view-active .controls-card .control-row .control-tile-actions .control-tile-select{
+      body.dashboard-view-active .controls-card .control-row .control-tile-actions button{
         height:25px !important;
         min-width:58px !important;
         max-width:112px !important;
@@ -651,14 +647,6 @@
         margin:0 0 14px !important;
         padding:0 !important;
         border:0 !important;
-      }
-      html:not(.phone-landscape-layout) body #pyroControlOverlay .pyro-control-title{
-        color:#f5f5f5 !important;
-        font-size:22px !important;
-      }
-      html:not(.phone-landscape-layout) body #pyroControlOverlay .pyro-control-close{
-        top:14px !important;
-        right:14px !important;
       }
     }
 

@@ -35,7 +35,6 @@
     let firmwareUpdateBundledLoadPromise = null;
     let firmwareUpdateBundledLoading = false;
     let firmwareUpdateFileSource = "none";
-    let firmwareUpdateBundledManifest = null;
 
     function isFirmwareUpdateOpen(){
       return !!(
@@ -394,14 +393,12 @@
           const blob = await responses[1].blob();
           const name = String(manifest.file || "firmware.bin");
           const file = new File([blob], name, {type:"application/octet-stream"});
-          firmwareUpdateBundledManifest = manifest;
           await selectFirmwareUpdateFile(file, {
             source:"bundled",
             manifest
           });
           return true;
         }catch(error){
-          firmwareUpdateBundledManifest = null;
           firmwareUpdateValidationError = error && error.message
             ? String(error.message)
             : "프로젝트 기본 펌웨어를 불러오지 못했습니다.";

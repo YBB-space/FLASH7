@@ -1,7 +1,6 @@
 /* FLASH7 export state and close-guard runtime. */
     let reportExportedOnce = false;
 
-    let reportExportedRevision = 0;
     let pendingExportLeaveAction = null;
     const FLIGHT_TRANSITION_REASON_NAMES = Object.freeze([
       "NONE",
@@ -872,6 +871,36 @@
       return {sourceRows, verticalSpeeds, rawPoints, baseLat, baseLon};
     }
 
+    // Turns the attitude by the measured rates over dt seconds and keeps it a unit quaternion.
+    function stepReportAttitude(quat, point, dt){
+      const [qw, qx, qy, qz] = quat;
+      const gx = isFinite(point.gx) ? point.gx * DEG_TO_RAD : 0;
+      const gy = isFinite(point.gy) ? point.gy * DEG_TO_RAD : 0;
+      const gz = isFinite(point.gz) ? point.gz * DEG_TO_RAD : 0;
+      const next = [
+        qw + (0.5 * ((-qx * gx) - (qy * gy) - (qz * gz)) * dt),
+        qx + (0.5 * (( qw * gx) + (qy * gz) - (qz * gy)) * dt),
+        qy + (0.5 * (( qw * gy) - (qx * gz) + (qz * gx)) * dt),
+        qz + (0.5 * (( qw * gz) + (qx * gy) - (qy * gx)) * dt)
+      ];
+      const magnitude = Math.hypot(next[0], next[1], next[2], next[3]);
+      return magnitude > 1e-9 ? next.map((value)=>value / magnitude) : next;
+    }
+    // Sum of the force directions in the first 0.25 s, from samples between minG and maxG; null without any.
+    function sumReportLaunchUp(rawPoints, minG, maxG){
+      const sum = [0, 0, 0];
+      let samples = 0;
+      rawPoints.forEach((point)=>{
+        if((point.elapsedSec - rawPoints[0].elapsedSec) > 0.25) return;
+        const magnitude = Math.hypot(point.ax, point.ay, point.az);
+        if(!isFinite(magnitude) || magnitude < minG || magnitude > maxG) return;
+        sum[0] += point.ax / magnitude;
+        sum[1] += point.ay / magnitude;
+        sum[2] += point.az / magnitude;
+        samples++;
+      });
+      return samples ? sum : null;
+    }
     function reconstructReportTrajectory({
       sourceRows, verticalSpeeds, rawPoints, baseLat, baseLon
     }){
@@ -882,11 +911,17 @@
           : null;
       };
       const dot3 = (a, b)=>(a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
-      const cross3 = (a, b)=>[
-        (a[1] * b[2]) - (a[2] * b[1]),
-        (a[2] * b[0]) - (a[0] * b[2]),
-        (a[0] * b[1]) - (a[1] * b[0])
-      ];
+      // Two level directions for the measured launch direction; the seed is any axis not close to it.
+      const horizontalAxes = (up)=>{
+        const seed = Math.abs(up[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
+        const seedDotUp = dot3(seed, up);
+        const x = normalize3([
+          seed[0] - (up[0] * seedDotUp),
+          seed[1] - (up[1] * seedDotUp),
+          seed[2] - (up[2] * seedDotUp)
+        ]);
+        return [x, x ? normalize3(vec3Cross(up, x)) : null];
+      };
       const rotateByQuat = (quat, vector)=>{
         const w = quat[0], x = quat[1], y = quat[2], z = quat[3];
         const tx = 2 * ((y * vector[2]) - (z * vector[1]));
@@ -1118,28 +1153,9 @@
         const headingDistanceM = Math.hypot(headingReference.eastM, headingReference.northM);
 
         if(firstMoved && headingDistanceM >= 5){
-          const launchElapsedSec = rawPoints[0].elapsedSec;
-          const upSum = [0, 0, 0];
-          let upSamples = 0;
-          rawPoints.forEach((point)=>{
-            if((point.elapsedSec - launchElapsedSec) > 0.25) return;
-            const magnitude = Math.hypot(point.ax, point.ay, point.az);
-            if(!isFinite(magnitude) || magnitude < 1.5 || magnitude > 8) return;
-            upSum[0] += point.ax / magnitude;
-            upSum[1] += point.ay / magnitude;
-            upSum[2] += point.az / magnitude;
-            upSamples++;
-          });
-          const up = normalize3(upSamples ? upSum : [rawPoints[0].ax, rawPoints[0].ay, rawPoints[0].az]);
+          const up = normalize3(sumReportLaunchUp(rawPoints, 1.5, 8) || [rawPoints[0].ax, rawPoints[0].ay, rawPoints[0].az]);
           if(up){
-            const seed = Math.abs(up[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
-            const seedDotUp = dot3(seed, up);
-            const horizontalX = normalize3([
-              seed[0] - (up[0] * seedDotUp),
-              seed[1] - (up[1] * seedDotUp),
-              seed[2] - (up[2] * seedDotUp)
-            ]);
-            const horizontalY = horizontalX ? normalize3(cross3(up, horizontalX)) : null;
+            const [horizontalX, horizontalY] = horizontalAxes(up);
             if(horizontalX && horizontalY){
               let quat = [1, 0, 0, 0];
               let velocityX = 0;
@@ -1154,18 +1170,7 @@
                 const point = rawPoints[index];
                 const previous = rawPoints[index - 1];
                 const dt = Math.max(0.001, Math.min(0.05, point.elapsedSec - previous.elapsedSec));
-                const gx = isFinite(point.gx) ? point.gx * DEG_TO_RAD : 0;
-                const gy = isFinite(point.gy) ? point.gy * DEG_TO_RAD : 0;
-                const gz = isFinite(point.gz) ? point.gz * DEG_TO_RAD : 0;
-                const qw = quat[0], qx = quat[1], qy = quat[2], qz = quat[3];
-                quat = [
-                  qw + (0.5 * ((-qx * gx) - (qy * gy) - (qz * gz)) * dt),
-                  qx + (0.5 * (( qw * gx) + (qy * gz) - (qz * gy)) * dt),
-                  qy + (0.5 * (( qw * gy) - (qx * gz) + (qz * gx)) * dt),
-                  qz + (0.5 * (( qw * gz) + (qx * gy) - (qy * gx)) * dt)
-                ];
-                const quatMagnitude = Math.hypot(quat[0], quat[1], quat[2], quat[3]);
-                if(quatMagnitude > 1e-9) quat = quat.map((value)=>value / quatMagnitude);
+                quat = stepReportAttitude(quat, point, dt);
 
                 const accelMagnitude = Math.hypot(point.ax, point.ay, point.az);
                 const worldAccel = rotateByQuat(quat, [point.ax, point.ay, point.az]);
@@ -1249,7 +1254,7 @@
                   }
                 }
                 positionMode = "IMU_GPS_FUSION";
-                imuAssistEndElapsedSec = transitionPoint.elapsedSec - launchElapsedSec;
+                imuAssistEndElapsedSec = transitionPoint.elapsedSec - rawPoints[0].elapsedSec;
               }
             }
           }
@@ -1261,33 +1266,14 @@
       if(rawPoints.length > 1){
         const launchElapsedSec = rawPoints[0].elapsedSec;
         const launchAltitudeM = rawPoints[0].altitudeM;
-        const upSum = [0, 0, 0];
-        let upSamples = 0;
-        rawPoints.forEach((point)=>{
-          if((point.elapsedSec - launchElapsedSec) > 0.25) return;
-          const magnitude = Math.hypot(point.ax, point.ay, point.az);
-          if(!isFinite(magnitude) || magnitude < 1.2 || magnitude > 25) return;
-          upSum[0] += point.ax / magnitude;
-          upSum[1] += point.ay / magnitude;
-          upSum[2] += point.az / magnitude;
-          upSamples++;
-        });
         const firstAccel = rawPoints.find((point)=>
           isFinite(point.ax) && isFinite(point.ay) && isFinite(point.az) &&
           Math.hypot(point.ax, point.ay, point.az) > 0.1
         );
-        const up = normalize3(upSamples
-          ? upSum
-          : (firstAccel ? [firstAccel.ax, firstAccel.ay, firstAccel.az] : [0, 0, 1]));
+        const up = normalize3(sumReportLaunchUp(rawPoints, 1.2, 25)
+          || (firstAccel ? [firstAccel.ax, firstAccel.ay, firstAccel.az] : [0, 0, 1]));
         if(up){
-          const seed = Math.abs(up[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
-          const seedDotUp = dot3(seed, up);
-          const horizontalX = normalize3([
-            seed[0] - (up[0] * seedDotUp),
-            seed[1] - (up[1] * seedDotUp),
-            seed[2] - (up[2] * seedDotUp)
-          ]);
-          const horizontalZ = horizontalX ? normalize3(cross3(up, horizontalX)) : null;
+          const [horizontalX, horizontalZ] = horizontalAxes(up);
           if(horizontalX && horizontalZ){
             let quat = [1, 0, 0, 0];
             let velocityX = 0;
@@ -1318,18 +1304,7 @@
               const point = rawPoints[index];
               const previous = rawPoints[index - 1];
               const dt = Math.max(0.001, Math.min(0.05, point.elapsedSec - previous.elapsedSec));
-              const gx = isFinite(point.gx) ? point.gx * DEG_TO_RAD : 0;
-              const gy = isFinite(point.gy) ? point.gy * DEG_TO_RAD : 0;
-              const gz = isFinite(point.gz) ? point.gz * DEG_TO_RAD : 0;
-              const qw = quat[0], qx = quat[1], qy = quat[2], qz = quat[3];
-              quat = [
-                qw + (0.5 * ((-qx * gx) - (qy * gy) - (qz * gz)) * dt),
-                qx + (0.5 * (( qw * gx) + (qy * gz) - (qz * gy)) * dt),
-                qy + (0.5 * (( qw * gy) - (qx * gz) + (qz * gx)) * dt),
-                qz + (0.5 * (( qw * gz) + (qx * gy) - (qy * gx)) * dt)
-              ];
-              const quatMagnitude = Math.hypot(quat[0], quat[1], quat[2], quat[3]);
-              if(quatMagnitude > 1e-9) quat = quat.map((value)=>value / quatMagnitude);
+              quat = stepReportAttitude(quat, point, dt);
 
               let phaseName = FLIGHT_PHASE_CODE_NAMES[point.flightPhaseCode] || "";
               const rawVerticalSpeed = (point.altitudeM - previous.altitudeM) / dt;
@@ -2045,11 +2020,9 @@
     }
 
     function resetReportExported(){
-      reportExportedRevision = 0;
       reportExportedOnce = false;
     }
     function markReportExported(){
-      reportExportedRevision = logDataRevision;
       reportExportedOnce = true;
       updateExportGuardUi();
     }

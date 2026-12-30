@@ -5,9 +5,6 @@
     let cameraStageSeparationCountdownUntil = 0;
     let cameraStageSeparationTriggerAt = 0;
     let cameraStageSeparationCountdownTimer = 0;
-    let cameraEventStateText = "";
-    let cameraEventStateUntil = 0;
-    let cameraLastEventStateKey = "";
     const PARACHUTE_STATUS_HOLD_MS = 18000;
     const BOARD_CONTROL_CONFIRM_TIMEOUT_MS = 5000;
     let parachuteDeployAtMs = 0;
@@ -21,8 +18,6 @@
     let autoWifiConnectTimer = null;
     let serialConnectRequireGround = false;
     let lastAutoSerialScanMs = 0;
-    let welcomeConnectCompleted = false;
-    let welcomeConnectionVerifiedAtMs = 0;
     let groundStationConnectionEstablished = false;
     let groundStationWaitStartedAt = 0;
     let groundStationWaitTimer = null;
@@ -1305,7 +1300,6 @@
           cameraHudStageSwitchLatched = true;
           ensureSecondaryGyroPathFromPrimary();
           setAutomaticActiveStage(2, "SEPARATION");
-          latchCameraEventState("단분리 · HUD 2단 전환");
         }
       }else if(stageId === 1){
         cameraHudStageSwitchLatched = false;
@@ -1564,7 +1558,6 @@
         setCameraStageSeparating(true);
         if(previousProgress <= 0 && cameraStageSeparationProgress > 0){
           ensureSecondaryGyroPathFromPrimary();
-          latchCameraEventState("단분리 · T+2.0 S");
         }
         return;
       }
@@ -1599,12 +1592,8 @@
       if(!cameraStageSeparationFallbackAt) cameraStageSeparationFallbackAt = Date.now();
       const elapsedMs = Date.now() - cameraStageSeparationFallbackAt;
       const fadeDurationMs = 1800;
-      const previousProgress = cameraStageSeparationProgress;
       cameraStageSeparationProgress = Math.max(0, Math.min(1, elapsedMs / fadeDurationMs));
       setCameraStageSeparating(cameraStageSeparationProgress > 0);
-      if(previousProgress <= 0 && cameraStageSeparationProgress > 0){
-        latchCameraEventState("단분리 · 서보 CH1");
-      }
       scheduleCameraStageSeparationRender();
     }
 
@@ -1614,7 +1603,6 @@
       cameraStageSeparationProgress = 0;
       ensureSecondaryGyroPathFromPrimary();
       setCameraStageSeparating(true);
-      latchCameraEventState("단분리");
       syncCameraHud();
       if(cameraStageSeparationManualRaf) cancelAnimationFrame(cameraStageSeparationManualRaf);
       const renderFrame = ()=>{
@@ -1692,14 +1680,6 @@
         cameraStageSeparationCountdownTimer = setTimeout(tick, 100);
       };
       tick();
-    }
-
-    function latchCameraEventState(text){
-      const value = String(text || "").replace(/\s+/g, " ").trim();
-      if(!value) return;
-      cameraLastEventStateKey = value.toUpperCase();
-      cameraEventStateText = value;
-      cameraEventStateUntil = Date.now() + 2200;
     }
 
     const CAMERA_STATUS_STATE_KEYS = Object.freeze({
@@ -1795,7 +1775,6 @@
       const batteryTone = hasPct ? (pct < 20 ? "bad" : (pct < 40 ? "warn" : "")) : "";
       setValue("BatteryPct", hasPct ? pct + "%" : "--%", batteryTone);
       setValue("Battery", hasVolts ? batteryV.toFixed(2) + " V" : "-- V", batteryTone);
-      if(el.cameraStageBatteryFill) el.cameraStageBatteryFill.setAttribute("width", (13 * pct / 100).toFixed(1));
       setValue("Arm", armText, armText === "ON" ? "warn" : "");
       setValue("State", cameraStatusStateText(stageStateText), !data || fallbackStateTone === "bad" ? "bad" : (fallbackStateTone === "warn" || !connected ? "warn" : ""));
       setValue("Temp", isFinite(tempC) ? tempC.toFixed(1) + "°C" : "--", tempC >= 75 ? "bad" : (tempC >= 60 ? "warn" : ""));
@@ -2188,7 +2167,7 @@
       if(el.mobileHudPreviewToggle) el.mobileHudPreviewToggle.checked = !!uiSettings.mobileHudPreview;
       if(el.mobileFullscreenToggle) el.mobileFullscreenToggle.checked = !!uiSettings.mobileImmersive;
       syncCameraEnabledState();
-      if(isSettingsCommunicationOnlyMode() && !flashLinkUiRemoteValid && !simEnabled && !isReplayDataSourceActive){
+      if(isFlashLinkGroundModeSelected() && !flashLinkUiRemoteValid && !simEnabled && !isReplayDataSourceActive){
         applyFlashLinkGroundWaitingUi(false);
       }
 
@@ -2378,14 +2357,6 @@
       const link = currentWelcomeBoardLink();
       return role === "ground" && !!link && link.role === "ground" && link.linked && link.remoteValid;
     }
-    function markWelcomeConnectionReady(){
-      welcomeConnectCompleted = true;
-      welcomeConnectionVerifiedAtMs = Date.now();
-    }
-    function clearWelcomeConnectionReady(){
-      welcomeConnectCompleted = false;
-      welcomeConnectionVerifiedAtMs = 0;
-    }
     function isWelcomeConnectionReady(){
       return isVerifiedBoardTransportConnected();
     }
@@ -2485,7 +2456,6 @@
       syncWelcomeConnectCopy();
       setWelcomeConnectVisible(true);
       if(boardConnected){
-        markWelcomeConnectionReady();
         if(isWelcomeAvionicsConnected()){
           enterWelcomeDashboard();
           return;
@@ -2505,7 +2475,6 @@
       if(wifiConnectStage === "waiting" || serialConnectStage === "waiting" || serialConnectBusy){
         setWelcomeConnectStatus("connecting", "연결 확인중");
       }else{
-        clearWelcomeConnectionReady();
         setWelcomeConnectStatus("idle", "연결 대기중");
       }
     }
@@ -2564,7 +2533,6 @@
           if(!serialEnabled && !wsConnected && !wsRetryTimer){
             scheduleWsReconnect("welcome board search wifi");
           }
-          markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", connectedBoardRoleLabel() + " 연결 완료");
           syncWelcomeConnectScreen(true);
           showToast("보드를 찾았습니다", "success", {key:"welcome-board-search"});
@@ -2575,7 +2543,6 @@
           const ok = await probeWelcomeWifiBoardReachable();
           if(ok){
             if(!wsConnected && !wsRetryTimer) scheduleWsReconnect("welcome board search wifi");
-            markWelcomeConnectionReady();
             setWelcomeConnectStatus("connected", "Wi-Fi 연결 완료");
             syncWelcomeConnectScreen(true);
             showToast("Wi-Fi로 보드를 찾았습니다", "success", {key:"welcome-board-search"});
@@ -2608,7 +2575,6 @@
         
         updateSerialPill();
         if(serialConnected){
-          markWelcomeConnectionReady();
           setWelcomeConnectStatus("connected", "USB 연결 완료");
           syncWelcomeConnectScreen(true);
           showToast("USB로 보드와 연결됐습니다", "success", {key:"welcome-board-search"});
@@ -2645,7 +2611,6 @@
       setWelcomeSimulationMode(null);
       setWelcomeStartView("flight");
       welcomeConnectAttempted = true;
-      markWelcomeConnectionReady();
       if(uiSettings){
         uiSettings.opMode = requested;
         setFlashLinkDisplayDataMode(requested);
@@ -3188,7 +3153,6 @@
     }
     function updateWsAlert(){
       if(isReplayDataSourceActive){
-        wsAlertDismissed = false;
         lastWsAlertActive = false;
         hideWsAlert();
         return;
@@ -3197,7 +3161,6 @@
       const shouldAlert = (simOff || (!simEnabled && !wsLogSilent && connOk && !wsConnected));
 
       if(!shouldAlert){
-        wsAlertDismissed = false;
         lastWsAlertActive = false;
         hideWsAlert();
         return;
@@ -3414,7 +3377,6 @@
         setWifiConnectWizardStage("success");
         showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
         if(welcomeConnectAttempted){
-          markWelcomeConnectionReady();
           syncWelcomeConnectScreen(true);
         }
         return;
@@ -3512,7 +3474,6 @@
       if(serialConnected){
         setSerialConnectWizardStage("success");
         if(welcomeConnectAttempted){
-          markWelcomeConnectionReady();
           syncWelcomeConnectScreen(true);
         }
       }else{
@@ -3874,7 +3835,11 @@
         resetGyroPathTracking();
         resetGyroAttitudeState();
         resetInspectionUI();
-        if(wasEnabled) clearSequenceWaiting();
+        if(wasEnabled){
+          clearSequenceWaiting();
+          // A board that sends no voltage or temperature must not show the simulated ones.
+          clearBoardReadings();
+        }
         setBoardLinkDown();
         if(!silent) showToast(t("simDisabledToast"), "info", {key:"sim-toggle"});
         devRelay1Locked = false;
@@ -3884,8 +3849,10 @@
         lockoutLatched = false;
         lockoutRelayMask = 0;
         setLockoutVisual(false);
-        if(wasEnabled) showSimulationEnded();
-        else setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+        if(wasEnabled){
+          showSimulationEnded();
+          updateMotorInfoPanel();
+        }else setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
         setDevToolsVisible(false);
       }
       
@@ -4364,7 +4331,6 @@
         setCameraStageSeparating(true);
         if(!simState.stageSeparationAnnounced){
           simState.stageSeparationAnnounced = true;
-          latchCameraEventState("단분리 · T+2.0 S");
           showToast("단이 분리됐습니다\n시뮬레이션 이륙 2초 후입니다.", "info", {key:"sim-stage-separation"});
         }
       }else if(!cameraStageSeparationManualAt){

@@ -108,6 +108,7 @@ vm.runInContext(
   context
 );
 context.GYRO_ABSOLUTE_TRAJECTORY_ENABLED = false;
+vm.runInContext(coreSource.match(/^    function vec3Cross\([\s\S]*?^    \}\n/m)[0], context);
 context.GYRO_FUSION_ACCEL_CLAMP_MPS2 = 220;
 context.GYRO_LOCAL_PHASE_DYNAMICS = {
   PRE_FLIGHT:{accelTau:0.45},

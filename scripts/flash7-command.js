@@ -176,7 +176,7 @@
     }
     function getCommandRefusal(path){
       if(simEnabled || !isSingleStageMission()) return "";
-      if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundStorageUi() ? "ignite" : "";
+      if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundModeSelected() ? "ignite" : "";
       if(!isVehicleCommitted()) return "";
       if(/^\/pyro_test\b/.test(path)) return "pyro";
       if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|mission_\w+)=/.test(path)) return "settings";

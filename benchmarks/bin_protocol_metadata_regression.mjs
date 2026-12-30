@@ -149,7 +149,6 @@ const proceedContext = vm.createContext({
   DATA_SOURCE_REPLAY:"replay",
   el:{welcomeConnectScreen:{classList:{contains:()=>false}}},
   window:{__flashSetActiveView:view=>transitions.push("view:" + view)},
-  markWelcomeConnectionReady:()=>{},
   setWelcomeConnectStatus:()=>{},
   setWelcomeConnectVisible:visible=>transitions.push("welcome:" + visible),
   enterReplayMode:()=>transitions.push("enter"),
