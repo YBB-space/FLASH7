@@ -2523,7 +2523,7 @@
       }
     }
     async function saveMissionProfileToBoard(){
-      if(refuseInSimulation("미션 저장을")) return false;
+      if(refuseInSimulation("미션 저장을") || refuseCommand("/mission_profile")) return false;
       if(missionFirmwareLocked){
         showToast(missionEditUnavailableMessage(), "notice", {
           key:"mission-firmware-lock",

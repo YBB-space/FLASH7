@@ -167,8 +167,9 @@
     // people can stand back, but never while the vehicle waits for its launch or flies. The motor has an igniter of
     // its own, so the radio carries no forced ignition.
     function isVehicleCommitted(){
+      // The sequence can end before the flight does, for example when the operator ends it in the air.
       return missionStandbyUiActive || localTplusActive || sequenceActive || virtualMissionActive ||
-        isFirmwareSequenceRunningState(currentSt);
+        isFirmwareSequenceRunningState(currentSt) || (hasRocketLeftPad() && !flightRecord.landed);
     }
     function getCommandRefusal(path){
       if(simEnabled || !isSingleStageMission()) return "";
@@ -183,7 +184,10 @@
       if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_role|mission_\w+)=/.test(path)) return "settings";
       // A new zero or pressure reference changes the altitude that decides about the ejections.
       if(/^\/(gyro_zero|baro_reference)\b/.test(path)) return "settings";
+      if(/^\/mission_profile\b/.test(path)) return "settings";
       if(/^\/storage\/spi_flash\/init\b/.test(path)) return "storage";
+      // Reading a record holds back the live data. After the landing the sequence may still be open.
+      if(/^\/storage\/spi_flash\/read\b/.test(path)) return hasRocketLeftPad() && flightRecord.landed ? "" : "download";
       if(/^\/firmware\//.test(path)) return "update";
       return "";
     }
@@ -194,6 +198,7 @@
       servo:"지금은 서보를 움직일 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       settings:"지금은 보드 설정을 바꿀 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 저장하세요.",
       storage:"지금은 저장공간을 비울 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
+      download:"지금은 보드의 비행 기록을 내려받을 수 없습니다\n내려받는 동안 실시간 데이터가 멈춥니다. 착지한 뒤나 미션 대기, 시퀀스를 끝낸 뒤에 받으세요.",
       update:"지금은 펌웨어를 업데이트할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요."
     });
     // True when the command must not go out; the operator is told why.

@@ -21013,6 +21013,7 @@ const NOTICE_REASONS=Object.freeze([
   [/LOCKOUT/,()=>"제어가 잠겨 있습니다(LOCKOUT). "+lockoutRestartAdvice()],
   [/SAFETY_MODE(?!_REQUIRED)/,"안전 모드가 켜져 있어 실행할 수 없습니다."],
   [/ARM_(UNSAFE|RELEASED|LOCK)/,"ARM 상태를 확인하세요."],
+  [/NOT_ALLOWED_NOW/,"미션 대기나 비행이 시작되어 멈췄습니다. 착지한 뒤에 다시 받으세요."],
   [/PERMISSION_DENIED/,"보드가 허락하지 않았습니다. 설비 점검을 다시 하세요."],
   [/SEQUENCE_ACTIVE|BUSY/,"보드가 다른 작업을 하고 있습니다. 끝난 뒤 다시 시도하세요."],
   [/GYRO_NOT_READY/,"아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요."],
@@ -35175,8 +35176,18 @@ function bindPlatformLayoutEvents(scope){
       const closeBtn = overlay.querySelector("#dataListCloseBtn");
       if(closeBtn) closeBtn.addEventListener("click", close);
     }
+    // Every read of a flight record from the board, by USB, Wi-Fi or radio. The recordings of the app stay available.
+    const BOARD_RECORD_READ_PATH = "/storage/spi_flash/read";
+    function refuseBoardRecordDownload(){
+      return refuseCommand(BOARD_RECORD_READ_PATH);
+    }
+    // For a transfer that is running when the vehicle gets committed, for example from another computer.
+    function assertBoardRecordDownloadAllowed(){
+      if(getCommandRefusal(BOARD_RECORD_READ_PATH)) throw new Error("NOT_ALLOWED_NOW");
+    }
     function startDataListDownloadSelection(overlay, downloadBtn){
       if(downloadBtn.disabled) return;
+      if(getDataListView(overlay._originFilter) !== "app" && refuseBoardRecordDownload()) return;
       const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
       if(!items.length){
         showToast("내려받을 비행 기록이 없습니다", "notice", {key:"storage-download-empty"});
@@ -35289,8 +35300,10 @@ function bindPlatformLayoutEvents(scope){
           const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
           const selected = items.find(item=>String(item && item.dataKey || "") === key);
           if(!selected) return;
+          const refused = ()=>selected.kind !== "app" && refuseBoardRecordDownload();
+          if(refused()) return;
           const confirmed = await confirmDataListDownload(selected);
-          if(!confirmed) return;
+          if(!confirmed || refused()) return;
           await downloadDataListRecord(overlay, downloadBtn, selected);
         });
       }
@@ -35896,6 +35909,7 @@ function bindPlatformLayoutEvents(scope){
       const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
       updateStorageDownloadProgress(0, dataBytes, "USB 시리얼 전송 중…", true);
       while(off < dataBytes){
+        assertBoardRecordDownloadAllowed();
         const len = Math.min(SPI_FLASH_SERIAL_CHUNK_BYTES, dataBytes - off);
         const bytes = await fetchSpiFlashChunkViaSerial(baseOffset + off, len);
         if(!bytes.byteLength) throw new Error("SERIAL_EMPTY_CHUNK");
@@ -35983,6 +35997,7 @@ function bindPlatformLayoutEvents(scope){
       let off = 0;
       updateStorageDownloadProgress(0, dataBytes, "A.I LINK 데이터 수신 중…", true);
       while(off < dataBytes){
+        assertBoardRecordDownloadAllowed();
         const len = Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, dataBytes - off);
         const bytes = await fetchSpiFlashRemoteChunk(baseOffset + off, len, stageNode);
         if(!bytes.byteLength) throw new Error("REMOTE_EMPTY_CHUNK");
@@ -36223,6 +36238,8 @@ function bindPlatformLayoutEvents(scope){
       while(true){
         const result = await reader.read();
         if(result.done) break;
+        try{ assertBoardRecordDownloadAllowed(); }
+        catch(err){ reader.cancel().catch(()=>{}); throw err; }
         if(result.value && result.value.byteLength){
           chunks.push(result.value);
           received += result.value.byteLength;
@@ -36241,6 +36258,7 @@ function bindPlatformLayoutEvents(scope){
         showToast("내려받을 비행 기록을 고르세요", "notice", {key:"storage-download-select"});
         return false;
       }
+      if(refuseBoardRecordDownload()) return false; // before the live data is held back
       const remoteTarget =
         !!(selectedItem && selectedItem.remote) ||
         (
@@ -39319,7 +39337,7 @@ function bindPlatformLayoutEvents(scope){
       }
     }
     async function saveMissionProfileToBoard(){
-      if(refuseInSimulation("미션 저장을")) return false;
+      if(refuseInSimulation("미션 저장을") || refuseCommand("/mission_profile")) return false;
       if(missionFirmwareLocked){
         showToast(missionEditUnavailableMessage(), "notice", {
           key:"mission-firmware-lock",
@@ -43981,8 +43999,9 @@ function bindPlatformLayoutEvents(scope){
     // people can stand back, but never while the vehicle waits for its launch or flies. The motor has an igniter of
     // its own, so the radio carries no forced ignition.
     function isVehicleCommitted(){
+      // The sequence can end before the flight does, for example when the operator ends it in the air.
       return missionStandbyUiActive || localTplusActive || sequenceActive || virtualMissionActive ||
-        isFirmwareSequenceRunningState(currentSt);
+        isFirmwareSequenceRunningState(currentSt) || (hasRocketLeftPad() && !flightRecord.landed);
     }
     function getCommandRefusal(path){
       if(simEnabled || !isSingleStageMission()) return "";
@@ -43997,7 +44016,10 @@ function bindPlatformLayoutEvents(scope){
       if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_role|mission_\w+)=/.test(path)) return "settings";
       // A new zero or pressure reference changes the altitude that decides about the ejections.
       if(/^\/(gyro_zero|baro_reference)\b/.test(path)) return "settings";
+      if(/^\/mission_profile\b/.test(path)) return "settings";
       if(/^\/storage\/spi_flash\/init\b/.test(path)) return "storage";
+      // Reading a record holds back the live data. After the landing the sequence may still be open.
+      if(/^\/storage\/spi_flash\/read\b/.test(path)) return hasRocketLeftPad() && flightRecord.landed ? "" : "download";
       if(/^\/firmware\//.test(path)) return "update";
       return "";
     }
@@ -44008,6 +44030,7 @@ function bindPlatformLayoutEvents(scope){
       servo:"지금은 서보를 움직일 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       settings:"지금은 보드 설정을 바꿀 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 저장하세요.",
       storage:"지금은 저장공간을 비울 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
+      download:"지금은 보드의 비행 기록을 내려받을 수 없습니다\n내려받는 동안 실시간 데이터가 멈춥니다. 착지한 뒤나 미션 대기, 시퀀스를 끝낸 뒤에 받으세요.",
       update:"지금은 펌웨어를 업데이트할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요."
     });
     // True when the command must not go out; the operator is told why.

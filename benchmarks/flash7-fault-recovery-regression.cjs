@@ -151,11 +151,25 @@ async function separateSources(){
  // These requests do not pass sendCommand, so each asks for itself before it writes to the board.
  assert.match(pick('flash7-storage.js',['resetSpiFlashStorage']),/^[^\n]*\n\s*if\(refuseStorageReset\(\)\) return false;/);assert.match(pick('flash7-storage.js',['refuseStorageReset']),/refuseInSimulation\([^)]*\) \|\| refuseCommand\("\/storage\/spi_flash\/init"\)/);
  assert.match(pick('flash7-hardware.js',['runIntelligentCalibration']),/^[^\n]*\n\s*if\(refuseCommand\("\/baro_reference"\)\) return;/);assert.match(pick('flash7-bootstrap.js',['executeGyroZero']),/^[^\n]*\n[^\n]*refuseCommand\("\/gyro_zero"\)\) return;/);
- // A download that stops early is no finished download.
- const load=async size=>{const files=[],kinds=[],d=vm.createContext({document:{getElementById:()=>null},isFlashLinkGroundModeSelected:()=>false,canUseSerialForSpiFlash:()=>false,requestStorageHttp:async()=>({size}),
-   downloadBlobAsFile:blob=>files.push(blob.size),showToast:(_text,kind)=>kinds.push(kind),noticeReason:r=>r,fetchSpiFlashStatus:async()=>null});
-  vm.runInContext(pick('flash7-storage.js',['downloadSpiFlashDump']),d);return[await d.downloadSpiFlashDump({name:'F1',offset:0,bytes:1000}),files,kinds];};
- assert.deepEqual([await load(1080),await load(300)],[[true,[1080],['success']],[false,[],['error']]]);
+ // A download that stops early is no finished download. In flight none starts, and one that runs then stops.
+ const load=async(size,{refused=false,path='http',startsAt=Infinity}={})=>{const files=[],kinds=[],stream=[],reads=[];let committed=refused;
+  const d=vm.createContext({TextDecoder,Response,document:{getElementById:()=>null},isFlashLinkGroundModeSelected:()=>path==='radio',canUseSerialForSpiFlash:()=>path!=='http',setSerialStreamState:async on=>(stream.push(on),true),delay:async()=>{},
+   getCommandRefusal:()=>committed?'download':'',refuseCommand:()=>committed,normalizeStorageStageNode:()=>0,latestAvionicsStorageInfo:{},latestAvionicsStorageByStage:{},buildSpiFlashBinHeader:()=>new Uint8Array(80),updateStorageDownloadProgress(){},
+   fetchSpiFlashStatusViaSerial:async()=>({}),requestStorageHttp:async(_path,_ms,read)=>{reads.push('http');const parts=Math.ceil(size/100);let i=0;const body=new ReadableStream({pull(c){if(i>=startsAt)committed=true;if(i++<parts)c.enqueue(new Uint8Array(100));else c.close();}},{highWaterMark:0});return read(new Response(body));},
+   Blob,Uint8Array,downloadBlobAsFile:blob=>files.push(blob.size),showToast:(text,kind)=>kinds.push(kind+(/NOT_ALLOWED_NOW/.test(text)?':stopped':'')),noticeReason:r=>r,fetchSpiFlashStatus:async()=>null});
+  const chunk=async(_off,len)=>{reads.push(len);if(reads.length>startsAt)committed=true;return new Uint8Array(len);};Object.assign(d,{fetchSpiFlashChunkViaSerial:chunk,fetchSpiFlashRemoteChunk:chunk});
+  vm.runInContext('const SPI_FLASH_SERIAL_CHUNK_BYTES=100,SPI_FLASH_REMOTE_CHUNK_BYTES=100,BOARD_RECORD_READ_PATH="/storage/spi_flash/read";'+
+   pick('flash7-storage.js',['refuseBoardRecordDownload','assertBoardRecordDownloadAllowed','readStorageDownloadResponseBlob','downloadSpiFlashDumpViaSerial','downloadSpiFlashDumpViaFlashLink','downloadSpiFlashDump']),d);
+  const ok=await d.downloadSpiFlashDump({name:'F1',origin:'avionics',offset:0,bytes:1000});return[ok,files,kinds,stream,reads.length];};
+ assert.deepEqual([await load(1100),await load(300)],[[true,[1100],['success'],[],1],[false,[],['error'],[],1]]);
+ for(const path of ['usb','radio']){assert.deepEqual(await load(0,{path}),[true,[1080],['success'],[false,true],10]);
+  assert.deepEqual(await load(0,{path,startsAt:3}),[false,[],['error:stopped'],[false,true],4],path+': the live data comes back');}
+ assert.deepEqual(await load(1100,{startsAt:3}),[false,[],['error:stopped'],[],1]);
+ for(const path of ['http','usb','radio'])assert.deepEqual(await load(1100,{path,refused:true}),[false,[],[],[],0],path+': the live data is never held back');
+ // The window asks before its confirmation and again after it; the recordings of the app stay available.
+ {const list=pick('flash7-storage.js',['ensureDataListOverlay','startDataListDownloadSelection']);
+  assert.match(list,/kind !== "app" && refuseBoardRecordDownload\(\);\s*if\(refused\(\)\) return;\s*const confirmed[^\n]*\s*if\(!confirmed \|\| refused\(\)\) return;/);assert.match(list,/!== "app" && refuseBoardRecordDownload\(\)\) return;/);}
+ assert.match(pick('flash7-mission.js',['saveMissionProfileToBoard']),/^[^\n]*\n[^\n]*refuseCommand\("\/mission_profile"\)\) return false;/);
  // The launch conditions count until the last confirmation.
  const begin=async blocked=>{const sent=[],m=vm.createContext({el:{},setOverlayVisible(){},ensureFlightLoggingForMission:async()=>true,missionStandbyUnsafeStageIds:()=>[],getLaunchGuard:()=>({blocked}),showLaunchGuardToast(){},
    sendAnsweredCommand:async cmd=>{sent.push(cmd.http);return{ok:false,refused:true,reason:'BUSY'};},wasRefusalExplained:()=>true});

@@ -167,19 +167,23 @@ const names=parent=>parent.children.map(node=>node.name).join();
  }
  {
   // What ARAEA-I may send: tests over the radio, but no forced ignition there and nothing that fires or changes the board once it is committed.
-  const idle={simEnabled:false,single:true,radio:false,lockoutLatched:false,missionStandbyUiActive:false,localTplusActive:false,sequenceActive:false,virtualMissionActive:false,currentSt:0};
-  const k=vm.createContext({...idle,isSingleStageMission:()=>k.single,isFlashLinkGroundUi:()=>k.radio,isFlashLinkGroundModeSelected:()=>false,isFirmwareSequenceRunningState:st=>st===1||st===2});
+  const idle={simEnabled:false,single:true,radio:false,lockoutLatched:false,missionStandbyUiActive:false,localTplusActive:false,sequenceActive:false,virtualMissionActive:false,currentSt:0,air:false,flightRecord:{landed:false}};
+  const k=vm.createContext({...idle,hasRocketLeftPad:()=>k.air,isSingleStageMission:()=>k.single,isFlashLinkGroundUi:()=>k.radio,isFlashLinkGroundModeSelected:()=>false,isFirmwareSequenceRunningState:st=>st===1||st===2});
   vm.runInContext(['isVehicleCommitted','getCommandRefusal'].map(n=>sourceFunction('flash7-command.js',n)).join(''),k);
   const why=(path,set={})=>{Object.assign(k,idle,set);return k.getCommandRefusal(path);};
   const tests=['/pyro_test?ch=2&ms=500&node=1','/countdown_start','/precount?uw=0&cd=10000','/mission_force_timed','/mission_standby'];
   for(const path of tests)for(const radio of [false,true])assert.equal(why(path,{radio}),'',path);
-  for(const path of ['/gyro_zero','/baro_reference','/storage/spi_flash/init','/servo?ch=1&deg=90','/reset','/identity/reset?confirm=RESET','/set?op_mode=daq&flash_link_role=avionics'])assert.equal(why(path),'',path+' on the ground');
+  for(const path of ['/gyro_zero','/baro_reference','/mission_profile','/storage/spi_flash/init','/storage/spi_flash/read','/servo?ch=1&deg=90','/reset','/identity/reset?confirm=RESET','/set?op_mode=daq&flash_link_role=avionics'])assert.equal(why(path),'',path+' on the ground');
   for(const path of ['/ignite','/force_ignite'])assert.deepEqual([why(path),why(path,{radio:true}),why(path,{radio:true,single:false}),why(path,{radio:true,simEnabled:true})],['','ignite','','']);
-  for(const busy of [{missionStandbyUiActive:true},{localTplusActive:true},{sequenceActive:true},{virtualMissionActive:true},{currentSt:2}])for(const radio of [false,true]){
+  for(const busy of [{missionStandbyUiActive:true},{localTplusActive:true},{sequenceActive:true},{virtualMissionActive:true},{currentSt:2},{air:true}])for(const radio of [false,true]){
    const set={...busy,radio};
    assert.equal(why('/pyro_test?ch=3&ms=500',set),'pyro');assert.equal(why('/servo?ch=1&deg=90&node=1',set),'servo');assert.equal(why('/firmware/begin?size=1',set),'update');
-   for(const path of ['/set?ign_ms=1000','/set?cd_ms=10000','/set?daq_seq_pyro=1','/set?mission_launch_grace_ms=1&mission_link_loss_ms=2','/gyro_zero?roll=0&pitch=0&yaw=0&node=1','/baro_reference?sea_level_hpa=1013.25'])assert.equal(why(path,set),'settings',path);
+   for(const path of ['/set?ign_ms=1000','/set?cd_ms=10000','/set?daq_seq_pyro=1','/set?mission_launch_grace_ms=1&mission_link_loss_ms=2','/gyro_zero?roll=0&pitch=0&yaw=0&node=1','/baro_reference?sea_level_hpa=1013.25','/mission_profile'])assert.equal(why(path,set),'settings',path);
    assert.equal(why('/storage/spi_flash/init?node=1',set),'storage');
+   assert.equal(why('/storage/spi_flash/read',set),'download');assert.deepEqual([why('/storage/spi_flash/read',{...set,single:false}),why('/storage/spi_flash/read',{...set,simEnabled:true})],['','']);
+   const down={...set,air:true,flightRecord:{landed:true}};assert.equal(why('/storage/spi_flash/read',down),'','the record can be read after the landing, also with an open sequence');
+   assert.equal(why('/reset',down),set.air?'':'reboot');
+   for(const path of ['/storage/spi_flash/status','/storage/spi_flash/list','/storage/spi_flash/remote/list?node=1'])assert.equal(why(path,set),'',path+' holds nothing back');
    for(const path of ['/reset','/reset?node=1','RESET','/identity/reset?confirm=RESET'])assert.equal(why(path,set),'reboot',path);
    for(const path of ['/set?op_mode=daq&flash_link_role=avionics','/set?flash_link_role=ground&flash_link_node_id=1'])assert.equal(why(path,set),'settings',path+' restarts the board');
    assert.equal(why('/reset?node=1',{...set,lockoutLatched:true}),'','only a restart frees a locked board');

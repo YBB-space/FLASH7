@@ -2379,8 +2379,18 @@
       const closeBtn = overlay.querySelector("#dataListCloseBtn");
       if(closeBtn) closeBtn.addEventListener("click", close);
     }
+    // Every read of a flight record from the board, by USB, Wi-Fi or radio. The recordings of the app stay available.
+    const BOARD_RECORD_READ_PATH = "/storage/spi_flash/read";
+    function refuseBoardRecordDownload(){
+      return refuseCommand(BOARD_RECORD_READ_PATH);
+    }
+    // For a transfer that is running when the vehicle gets committed, for example from another computer.
+    function assertBoardRecordDownloadAllowed(){
+      if(getCommandRefusal(BOARD_RECORD_READ_PATH)) throw new Error("NOT_ALLOWED_NOW");
+    }
     function startDataListDownloadSelection(overlay, downloadBtn){
       if(downloadBtn.disabled) return;
+      if(getDataListView(overlay._originFilter) !== "app" && refuseBoardRecordDownload()) return;
       const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
       if(!items.length){
         showToast("내려받을 비행 기록이 없습니다", "notice", {key:"storage-download-empty"});
@@ -2493,8 +2503,10 @@
           const items = Array.isArray(overlay._dataItems) ? overlay._dataItems : [];
           const selected = items.find(item=>String(item && item.dataKey || "") === key);
           if(!selected) return;
+          const refused = ()=>selected.kind !== "app" && refuseBoardRecordDownload();
+          if(refused()) return;
           const confirmed = await confirmDataListDownload(selected);
-          if(!confirmed) return;
+          if(!confirmed || refused()) return;
           await downloadDataListRecord(overlay, downloadBtn, selected);
         });
       }
@@ -3100,6 +3112,7 @@
       const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
       updateStorageDownloadProgress(0, dataBytes, "USB 시리얼 전송 중…", true);
       while(off < dataBytes){
+        assertBoardRecordDownloadAllowed();
         const len = Math.min(SPI_FLASH_SERIAL_CHUNK_BYTES, dataBytes - off);
         const bytes = await fetchSpiFlashChunkViaSerial(baseOffset + off, len);
         if(!bytes.byteLength) throw new Error("SERIAL_EMPTY_CHUNK");
@@ -3187,6 +3200,7 @@
       let off = 0;
       updateStorageDownloadProgress(0, dataBytes, "A.I LINK 데이터 수신 중…", true);
       while(off < dataBytes){
+        assertBoardRecordDownloadAllowed();
         const len = Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, dataBytes - off);
         const bytes = await fetchSpiFlashRemoteChunk(baseOffset + off, len, stageNode);
         if(!bytes.byteLength) throw new Error("REMOTE_EMPTY_CHUNK");
@@ -3427,6 +3441,8 @@
       while(true){
         const result = await reader.read();
         if(result.done) break;
+        try{ assertBoardRecordDownloadAllowed(); }
+        catch(err){ reader.cancel().catch(()=>{}); throw err; }
         if(result.value && result.value.byteLength){
           chunks.push(result.value);
           received += result.value.byteLength;
@@ -3445,6 +3461,7 @@
         showToast("내려받을 비행 기록을 고르세요", "notice", {key:"storage-download-select"});
         return false;
       }
+      if(refuseBoardRecordDownload()) return false; // before the live data is held back
       const remoteTarget =
         !!(selectedItem && selectedItem.remote) ||
         (

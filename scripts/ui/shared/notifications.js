@@ -94,6 +94,7 @@ const NOTICE_REASONS=Object.freeze([
   [/LOCKOUT/,()=>"제어가 잠겨 있습니다(LOCKOUT). "+lockoutRestartAdvice()],
   [/SAFETY_MODE(?!_REQUIRED)/,"안전 모드가 켜져 있어 실행할 수 없습니다."],
   [/ARM_(UNSAFE|RELEASED|LOCK)/,"ARM 상태를 확인하세요."],
+  [/NOT_ALLOWED_NOW/,"미션 대기나 비행이 시작되어 멈췄습니다. 착지한 뒤에 다시 받으세요."],
   [/PERMISSION_DENIED/,"보드가 허락하지 않았습니다. 설비 점검을 다시 하세요."],
   [/SEQUENCE_ACTIVE|BUSY/,"보드가 다른 작업을 하고 있습니다. 끝난 뒤 다시 시도하세요."],
   [/GYRO_NOT_READY/,"아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요."],
