@@ -45,10 +45,10 @@ assert.ok(titles.length>200);for(const [where,title]of titles){assert.doesNotMat
  vm.runInContext(fs.readFileSync('scripts/ui/shared/side-modals.js','utf8')+shell.slice(from,to)+';globalThis.icons=SIDE_MODAL_ICONS;globalThis.paths=SIDE_MODAL_ICON_PATHS;',box);
  for(const name of Object.values(box.icons))assert.ok(box.paths[name],'missing icon '+name);
  for(const [,id] of fs.readFileSync('ui/shared/document.html','utf8').matchAll(/id="(\w+Overlay)"/g))assert.ok(box.icons[id] || ['missionOverlay','replayDataPickerOverlay','replaySeekOverlay','controlsOverlay'].includes(id),'no modal icon for '+id);
- const overlay=id=>{const names=new Set(['hidden']);return {id,names,style:{},setAttribute(){},classList:{add:n=>names.add(n),remove:n=>names.delete(n),toggle:(n,on)=>on?names.add(n):names.delete(n)}};};
+ const overlay=id=>{const names=new Set(['hidden']);return {id,names,style:{},setAttribute(){},classList:{add:n=>names.add(n),remove:n=>names.delete(n),contains:n=>names.has(n),toggle:(n,on)=>on?names.add(n):names.delete(n)}};};
  const side=overlay('confirmOverlay'),page=overlay('missionOverlay'),tool=overlay('hardwareServoOverlay');
  box.setOverlayVisible(side,true);box.setOverlayVisible(page,true);docked=true;box.setOverlayVisible(tool,true);
  assert.deepEqual([side,page,tool].map(o=>o.names.has('side-modal')),[true,false,false]);
- box.setOverlayVisible(side,false);assert.ok(!side.names.has('side-modal') && side.names.has('hidden'));assert.equal(placed,4);
+ box.setOverlayVisible(side,false);assert.ok(!side.names.has('side-modal') && side.names.has('hidden'));assert.equal(placed,4);box.setOverlayVisible(side,false);assert.equal(placed,4,'closing a closed modal measures nothing');
  for(const f of fs.readdirSync('scripts').filter(f=>f.endsWith('.js'))){const text=fs.readFileSync('scripts/'+f,'utf8');for(const m of text.matchAll(/overlay\.style\.display = "flex";/g))assert.match(text.slice(m.index,m.index+200),/mountControlCenterSurface/,f+' opens a modal outside setOverlayVisible');}}
 console.log('FLASH7 notifications: PASS (stable order, key updates, fading rescue, reading pause, minimum visible time, sticky and critical rules)');

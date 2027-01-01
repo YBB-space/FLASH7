@@ -86,6 +86,15 @@ if (typeof window !== "undefined") {
     // 상태/버퍼
     // =====================
 
+    // Reading a size or a position makes the browser lay out the whole page first. While samples arrive, charts, the
+    // ABORT button and the like therefore keep what was read less than half a second ago. Every other redraw (window,
+    // page, panel, replay jump) reads it again.
+    const LAYOUT_REUSE_MS = 500;
+    let sampleRenderPass = false;
+    function canReuseLayout(readAtMs){
+      return sampleRenderPass && performance.now() - readAtMs < LAYOUT_REUSE_MS;
+    }
+
     let logLines = [];
     let logData = [];
     let eventLog = [];
@@ -326,9 +335,6 @@ if (typeof window !== "undefined") {
     // Absolute heading is not available yet. Terrain marks the GPS launch place,
     // but GPS must not rotate or bend the local flight path.
     const GYRO_ABSOLUTE_TRAJECTORY_ENABLED = false;
-    const MOBILE_MOCKUP_3MF_PATH = "3d/ALTIS INTELLIGNET3b3 Mockup.3mf";
-    const MOBILE_MOCKUP_PREVIEW_PATH = "3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json";
-    const MOBILE_MOCKUP_MAX_TRIANGLES = 16000;
     const GYRO_ROCKET_RENDER_PITCH_UPRIGHT_DEG = 0;
     const GYRO_TRAIL_FILTER_ALPHA = 0.16;
     const GYRO_TRAIL_FILTER_ALPHA_ALT = 0.22;
@@ -667,9 +673,6 @@ if (typeof window !== "undefined") {
     let gyroGl = null;
     const gyroRocketMeshPromises = new Map();
     let gyroRocketMeshKey = "";
-    let mobileMockup3d = null;
-    let mobileMockup3dPromise = null;
-    let mobileMockup3dRaf = 0;
     let gyroViewportBindingsReady = false;
     const gyroCameraState = {
       yawDeg: GYRO_CAMERA_DEFAULT.yawDeg,
@@ -1613,308 +1616,6 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         throw new Error("FLASH7 ZIP helper missing");
       }
       return await api.readTextEntry(arrayBuffer, wantedNames);
-    }
-
-    function parseMobileMockup3mfMesh(xmlText){
-      const api = (typeof window !== "undefined") ? window.FLASH7_MESH : null;
-      if(!api || typeof api.parseMobileMockup3mfMesh !== "function"){
-        throw new Error("FLASH7 mesh helper missing");
-      }
-      return api.parseMobileMockup3mfMesh(xmlText, {
-        maxTriangles: MOBILE_MOCKUP_MAX_TRIANGLES
-      });
-    }
-
-function requestMobileMockup3dMesh(){
-      if(mobileMockup3dPromise) return mobileMockup3dPromise;
-      const previewCandidates = [
-        new URL(MOBILE_MOCKUP_PREVIEW_PATH, window.location.href).href,
-        new URL("./3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json", window.location.href).href,
-        new URL("/3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json", window.location.origin).href,
-        new URL("/flash7/3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json", window.location.origin).href
-      ];
-      const sourceCandidates = [
-        new URL(MOBILE_MOCKUP_3MF_PATH, window.location.href).href,
-        new URL("./3d/ALTIS INTELLIGNET3b3 Mockup.3mf", window.location.href).href,
-        new URL("/3d/ALTIS INTELLIGNET3b3 Mockup.3mf", window.location.origin).href,
-        new URL("/flash7/3d/ALTIS INTELLIGNET3b3 Mockup.3mf", window.location.origin).href
-      ];
-      mobileMockup3dPromise = (async ()=>{
-        for(const src of Array.from(new Set(previewCandidates))){
-          try{
-            const res = await fetch(src, {cache:"no-store"});
-            if(!res.ok) continue;
-            const mesh = await res.json();
-            if(mesh && mesh.count && mesh.pos && mesh.norm){
-              return {
-                pos: mesh.pos,
-                norm: mesh.norm,
-                col: mesh.col,
-                count: mesh.count
-              };
-            }
-          }catch(err){
-            console.warn("[mobile mockup] preview mesh load failed:", src, err);
-          }
-        }
-        for(const src of Array.from(new Set(sourceCandidates))){
-          try{
-            const res = await fetch(src, {cache:"no-store"});
-            if(!res.ok) continue;
-            const buf = await res.arrayBuffer();
-            const xml = await readZipTextEntry(buf, ["3D/3dmodel.model", "3d/3dmodel.model"]);
-            return parseMobileMockup3mfMesh(xml);
-          }catch(err){
-            console.warn("[mobile mockup] 3MF load failed:", src, err);
-          }
-        }
-        return null;
-      })();
-      return mobileMockup3dPromise;
-    }
-
-    function buildMobileMockupColorArray(vertexCount){
-      const count = Math.max(0, Math.round(Number(vertexCount) || 0));
-      const out = new Array(count * 4);
-      for(let i=0;i<count;i++){
-        const j = i * 4;
-        out[j] = 0.78;
-        out[j + 1] = 0.78;
-        out[j + 2] = 0.72;
-        out[j + 3] = 1;
-      }
-      return out;
-    }
-
-    function resizeMobileMockup3d(){
-      if(!mobileMockup3d || !mobileMockup3d.canvas) return;
-      const canvas = mobileMockup3d.canvas;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-      const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-      if(canvas.width !== w || canvas.height !== h){
-        canvas.width = w;
-        canvas.height = h;
-      }
-      mobileMockup3d.width = w;
-      mobileMockup3d.height = h;
-    }
-
-    function renderMobileMockup3d(ts){
-      if(!mobileMockup3d || !mobileMockup3d.gl) return;
-      resizeMobileMockup3d();
-      const gl = mobileMockup3d.gl;
-      const w = mobileMockup3d.width || 1;
-      const h = mobileMockup3d.height || 1;
-      gl.viewport(0, 0, w, h);
-      gl.enable(gl.DEPTH_TEST);
-      gl.disable(gl.CULL_FACE);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      if(mobileMockup3d.meshCount > 0){
-        const aspect = w / Math.max(1, h);
-        const proj = mat4Perspective(42 * DEG_TO_RAD, aspect, 0.05, 80);
-        const view = mat4LookAt([2.55, 1.55, 4.65], [0, 0.02, 0], [0, 1, 0]);
-        const now = Number(ts) || 0;
-        if(mobileMockup3d.autoSpin && !mobileMockup3d.dragging){
-          const lastTs = mobileMockup3d.lastTs || now;
-          const dt = Math.max(0, Math.min(48, now - lastTs));
-          mobileMockup3d.yaw += dt * 0.00024;
-        }
-        mobileMockup3d.lastTs = now;
-        const yaw = mobileMockup3d.yaw;
-        const pitch = mobileMockup3d.pitch;
-        const model = mat4Mul(
-          mat4Translate(0, 0.12, 0),
-          mat4Mul(
-            quatToMat4(quatMul(
-              quatFromAxisAngle([0,1,0], yaw),
-              quatFromAxisAngle([1,0,0], pitch)
-            )),
-            mat4Scale(1.2,1.2,1.2)
-          )
-        );
-        const p = mobileMockup3d.prog;
-        gl.useProgram(p.prog);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mobileMockup3d.posBuf);
-        gl.enableVertexAttribArray(p.aPos);
-        gl.vertexAttribPointer(p.aPos, 3, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mobileMockup3d.normBuf);
-        gl.enableVertexAttribArray(p.aNorm);
-        gl.vertexAttribPointer(p.aNorm, 3, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mobileMockup3d.colBuf);
-        gl.enableVertexAttribArray(p.aCol);
-        gl.vertexAttribPointer(p.aCol, 4, gl.FLOAT, false, 0, 0);
-        gl.uniformMatrix4fv(p.uModel, false, new Float32Array(model));
-        gl.uniformMatrix4fv(p.uView, false, new Float32Array(view));
-        gl.uniformMatrix4fv(p.uProj, false, new Float32Array(proj));
-        gl.uniform3f(p.uLightDir, -0.42, 0.96, 0.58);
-        gl.uniform3f(p.uCameraPos, 2.55, 1.55, 4.65);
-        gl.uniform1f(p.uAmbient, 0.72);
-        gl.drawArrays(gl.TRIANGLES, 0, mobileMockup3d.meshCount);
-      }
-      mobileMockup3dRaf = requestAnimationFrame(renderMobileMockup3d);
-    }
-
-    function attachMobileMockup3dInteraction(){
-      if(!mobileMockup3d || !mobileMockup3d.canvas || mobileMockup3d.interactionReady) return;
-      const canvas = mobileMockup3d.canvas;
-      const clampPitch = (value)=>Math.max(0.42, Math.min(1.46, Number(value) || 1));
-      const startDrag = (ev)=>{
-        if(!mobileMockup3d) return;
-        mobileMockup3d.dragging = true;
-        mobileMockup3d.autoSpin = false;
-        mobileMockup3d.pointerId = ev.pointerId;
-        mobileMockup3d.lastX = ev.clientX;
-        mobileMockup3d.lastY = ev.clientY;
-        canvas.classList.add("is-dragging");
-        if(canvas.setPointerCapture && ev.pointerId != null){
-          try{ canvas.setPointerCapture(ev.pointerId); }catch(_e){}
-        }
-        ev.preventDefault();
-      };
-      const moveDrag = (ev)=>{
-        if(!mobileMockup3d || !mobileMockup3d.dragging) return;
-        if(mobileMockup3d.pointerId != null && ev.pointerId !== mobileMockup3d.pointerId) return;
-        const dx = Number(ev.clientX) - Number(mobileMockup3d.lastX || ev.clientX);
-        const dy = Number(ev.clientY) - Number(mobileMockup3d.lastY || ev.clientY);
-        mobileMockup3d.lastX = ev.clientX;
-        mobileMockup3d.lastY = ev.clientY;
-        mobileMockup3d.yaw += dx * 0.010;
-        mobileMockup3d.pitch = clampPitch(mobileMockup3d.pitch + dy * 0.0075);
-        ev.preventDefault();
-      };
-      const endDrag = (ev)=>{
-        if(!mobileMockup3d || !mobileMockup3d.dragging) return;
-        if(mobileMockup3d.pointerId != null && ev && ev.pointerId !== mobileMockup3d.pointerId) return;
-        mobileMockup3d.dragging = false;
-        mobileMockup3d.autoSpin = true;
-        mobileMockup3d.lastTs = 0;
-        mobileMockup3d.pointerId = null;
-        canvas.classList.remove("is-dragging");
-        if(canvas.releasePointerCapture && ev && ev.pointerId != null){
-          try{ canvas.releasePointerCapture(ev.pointerId); }catch(_e){}
-        }
-      };
-      canvas.addEventListener("pointerdown", startDrag, {passive:false});
-      canvas.addEventListener("pointermove", moveDrag, {passive:false});
-      canvas.addEventListener("pointerup", endDrag, {passive:true});
-      canvas.addEventListener("pointercancel", endDrag, {passive:true});
-      canvas.addEventListener("lostpointercapture", endDrag, {passive:true});
-      mobileMockup3d.interactionReady = true;
-    }
-
-    function initMobileMockup3d(){
-      if(!el.mobileMockupCanvas || mobileMockup3d) return;
-      let gl = null;
-      try{
-        gl = el.mobileMockupCanvas.getContext("webgl", {alpha:true, antialias:true, premultipliedAlpha:false});
-      }catch(_e){
-        gl = null;
-      }
-      if(!gl) return;
-      const vs = `
-        attribute vec3 aPos;
-        attribute vec3 aNorm;
-        attribute vec4 aCol;
-        uniform mat4 uModel;
-        uniform mat4 uView;
-        uniform mat4 uProj;
-        uniform vec3 uLightDir;
-        uniform float uAmbient;
-        varying vec4 vCol;
-        varying vec3 vNormal;
-        varying vec3 vWorldPos;
-        void main(){
-          vec4 worldPos = uModel * vec4(aPos, 1.0);
-          vNormal = normalize((uModel * vec4(aNorm, 0.0)).xyz);
-          vWorldPos = worldPos.xyz;
-          vCol = aCol;
-          gl_Position = uProj * uView * worldPos;
-        }`;
-      const fs = `
-        precision mediump float;
-        varying vec4 vCol;
-        varying vec3 vNormal;
-        varying vec3 vWorldPos;
-        uniform vec3 uLightDir;
-        uniform vec3 uCameraPos;
-        uniform float uAmbient;
-        void main(){
-          vec3 n = normalize(vNormal);
-          vec3 l = normalize(uLightDir);
-          vec3 l2 = normalize(vec3(0.72, 0.38, -0.64));
-          vec3 v = normalize(uCameraPos - vWorldPos);
-          vec3 h = normalize(l + v);
-          vec3 h2 = normalize(l2 + v);
-          vec3 baseCol = max(vCol.rgb, vec3(0.13));
-          float luma = dot(baseCol, vec3(0.299, 0.587, 0.114));
-          baseCol = mix(vec3(0.26), baseCol, smoothstep(0.06, 0.32, luma));
-          float key = max(dot(n, l), 0.0);
-          float fill = max(dot(n, l2), 0.0);
-          float gloss = 0.18 + (1.0 - smoothstep(0.18, 0.62, luma)) * 0.20;
-          float spec = pow(max(dot(n, h), 0.0), 30.0) * gloss;
-          spec += pow(max(dot(n, h2), 0.0), 76.0) * gloss * 0.62;
-          float rim = pow(1.0 - max(dot(n, v), 0.0), 2.15) * 0.20;
-          float shade = uAmbient + (key * 0.42) + (fill * 0.16);
-          vec3 col = (baseCol * shade) + (vec3(0.92, 0.96, 1.0) * spec) + (vec3(0.50, 0.56, 0.62) * rim);
-          col = pow(clamp(col, 0.0, 1.0), vec3(0.92));
-          gl_FragColor = vec4(col, vCol.a);
-        }`;
-      let prog;
-      try{
-        const linked = createGyroProgram(gl, vs, fs);
-        prog = {
-          prog: linked,
-          aPos: gl.getAttribLocation(linked, "aPos"),
-          aNorm: gl.getAttribLocation(linked, "aNorm"),
-          aCol: gl.getAttribLocation(linked, "aCol"),
-          uModel: gl.getUniformLocation(linked, "uModel"),
-          uView: gl.getUniformLocation(linked, "uView"),
-          uProj: gl.getUniformLocation(linked, "uProj"),
-          uLightDir: gl.getUniformLocation(linked, "uLightDir"),
-          uCameraPos: gl.getUniformLocation(linked, "uCameraPos"),
-          uAmbient: gl.getUniformLocation(linked, "uAmbient")
-        };
-      }catch(err){
-        console.warn("[mobile mockup] shader init failed:", err);
-        return;
-      }
-      mobileMockup3d = {
-        canvas: el.mobileMockupCanvas,
-        gl,
-        prog,
-        posBuf: null,
-        normBuf: null,
-        colBuf: null,
-        meshCount: 0,
-        width: 0,
-        height: 0,
-        yaw: -0.54,
-        pitch: 1,
-        lastTs: 0,
-        autoSpin: true,
-        dragging: false,
-        pointerId: null,
-        lastX: 0,
-        lastY: 0,
-        interactionReady: false
-      };
-      attachMobileMockup3dInteraction();
-      const slide = el.mobileMockupCanvas.closest(".mobile-device-preview-slide");
-      if(slide) slide.classList.add("is-loading");
-      requestMobileMockup3dMesh().then((mesh)=>{
-        if(!mobileMockup3d || !mesh || !mesh.count) return;
-        mobileMockup3d.posBuf = createGyroArrayBuffer(gl, mesh.pos, gl.STATIC_DRAW);
-        mobileMockup3d.normBuf = createGyroArrayBuffer(gl, mesh.norm, gl.STATIC_DRAW);
-        mobileMockup3d.colBuf = createGyroArrayBuffer(gl, (mesh.col && mesh.col.length) ? mesh.col : buildMobileMockupColorArray(mesh.count), gl.STATIC_DRAW);
-        mobileMockup3d.meshCount = mesh.count;
-        if(slide){
-          slide.classList.remove("is-loading");
-          slide.classList.add("is-3d-ready");
-        }
-      });
-      if(!mobileMockup3dRaf) mobileMockup3dRaf = requestAnimationFrame(renderMobileMockup3d);
     }
 
     function isGyroViewportExpanded(){
@@ -4955,7 +4656,6 @@ function requestMobileMockup3dMesh(){
     let virtualMissionActive = false;
 
     // ✅ RelaySafe/LOCKOUT
-    let relaySafeEnabled = true;
     let safetyModeEnabled = false;
     const pendingBoardControls = {
       safety:null,

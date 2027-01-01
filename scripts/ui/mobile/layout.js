@@ -530,16 +530,25 @@
       }
     }
 
-    function pauseSequenceFromMobileCard(){
+    async function pauseSequenceFromMobileCard(){
       if(lockoutLatched) return;
       if(currentSt === 2 || currentSt === 3 || localTplusActive){
         showToast("이륙 후에는 일시정지할 수 없습니다\n멈추려면 중단을 누르세요.", "notice");
         return;
       }
       const cdMs = getCountdownDurationMs();
+      const wasWaiting = userWaitingLocal;
       userWaitingLocal = true;
-      sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
-      showToast("보드에 일시정지를 요청했습니다", "info", {key:"mobile-sequence-pause"});
+      const result = await sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
+      if(result && result.ok){
+        showToast(t("pauseRequestedToast"), "info", {key:"mobile-sequence-pause"});
+        return;
+      }
+      // The countdown may still run, so the screen must not show it as waiting.
+      if(!wasWaiting) userWaitingLocal = false;
+      setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+      addLogLine(t("pauseFailedLog"), "ERR");
+      if(!wasRefusalExplained(result)) showToast(t("pauseFailedToast"), "error", {key:"mobile-sequence-pause", duration:7000});
     }
 
     function stopSequenceFromMobileCard(){

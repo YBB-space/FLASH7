@@ -578,7 +578,6 @@
       el.cameraMapMount = document.getElementById("cameraMapMount");
       el.mobilePreviewCarousel = document.getElementById("mobilePreviewCarousel");
       el.mobileMapPreviewMount = document.getElementById("mobileMapPreviewMount");
-      el.mobileMockupCanvas = document.getElementById("mobileMockupCanvas");
       el.mobilePreviewDots = document.querySelectorAll(".mobile-preview-dots span");
       el.mobileChartPreviewSlide = document.querySelector(".mobile-chart-preview-slide");
       el.mobileChartSelectBtn = document.getElementById("mobileChartSelectBtn");
@@ -595,7 +594,6 @@
       cacheReplayPickerElements();
       initMobilePreviewCarousel();
       initMobileChartPicker();
-      initMobileMockup3d();
       el.statusMapCoordText = document.getElementById("statusMapCoordText");
       el.statusMapZoomText = document.getElementById("statusMapZoomText");
       el.statusMapExpandBtn = document.getElementById("statusMapExpandBtn");
@@ -1510,13 +1508,9 @@
     function bindSafetyAndSerialToggles(){
       if(el.relaySafeToggle){
         el.relaySafeToggle.addEventListener("change",()=>{
-          relaySafeEnabled = !!el.relaySafeToggle.checked;
-          uiSettings.relaySafe = relaySafeEnabled;
-          saveSettings();
-          
-          sendCommand({http:"/set?rs="+(relaySafeEnabled?1:0), ser:"RS "+(relaySafeEnabled?1:0)}, true);
-          showToast(relaySafeEnabled ? t("relaySafeOnToast") : t("relaySafeOffToast"),
-            relaySafeEnabled?"info":"warn",{key:"relay-safe-toggle"});
+          saveBoardSwitch(el.relaySafeToggle, "relaySafe", (value)=>({http:"/set?rs="+value, ser:"RS "+value}), (on)=>{
+            showToast(on ? t("relaySafeOnToast") : t("relaySafeOffToast"), on ? "info" : "warn", {key:"relay-safe-toggle"});
+          });
         });
       }
 
@@ -1650,32 +1644,20 @@
       }
       if(el.muteModeToggle){
         el.muteModeToggle.addEventListener("change",()=>{
-          const muteEnabled = !!el.muteModeToggle.checked;
-          uiSettings.muteMode = muteEnabled;
-          saveSettings();
-          sendCommand({http:"/set?mute="+(muteEnabled?1:0), ser:"/set?mute="+(muteEnabled?1:0)}, true);
-          showToast(
-            muteEnabled ? "무음 모드를 켰습니다\n버저 소리가 나지 않습니다." : "무음 모드를 껐습니다\n버저 소리가 납니다.",
-            "info",
-            {key:"mute-mode-toggle"}
-          );
+          saveBoardSwitch(el.muteModeToggle, "muteMode", (value)=>({http:"/set?mute="+value, ser:"/set?mute="+value}), (on)=>{
+            showToast(
+              on ? "무음 모드를 켰습니다\n버저 소리가 나지 않습니다." : "무음 모드를 껐습니다\n버저 소리가 납니다.",
+              "info",
+              {key:"mute-mode-toggle"}
+            );
+          });
         });
       }
       if(el.rollControlToggle){
         el.rollControlToggle.addEventListener("change",()=>{
-          const enabled = !!el.rollControlToggle.checked;
-          uiSettings.rollControl = enabled;
-          saveSettings();
-          if(acknowledgeWelcomeMissionLocalSave()) return;
-          sendCommand({
-            http:"/set?roll_control="+(enabled?1:0),
-            ser:"/set?roll_control="+(enabled?1:0)
-          }, true);
-          showToast(
-            enabled ? "롤 제어를 켰습니다" : "롤 제어를 껐습니다",
-            "info",
-            {key:"roll-control-toggle"}
-          );
+          saveBoardSwitch(el.rollControlToggle, "rollControl", (value)=>({http:"/set?roll_control="+value, ser:"/set?roll_control="+value}), (on)=>{
+            showToast(on ? "롤 제어를 켰습니다" : "롤 제어를 껐습니다", "info", {key:"roll-control-toggle"});
+          });
         });
       }
     }
@@ -3921,8 +3903,14 @@
       return clampToRange(range, isNaN(parsed) ? fallback : parsed);
     }
 
-    // The board keeps this time. When it did not arrive there, the app returns to the previous one instead of showing
-    // a time that the board does not use.
+    // The board keeps these settings. When one did not arrive there, the app returns to the previous value instead of
+    // showing one that the board does not use.
+    function reportBoardSettingNotSaved(command, result){
+      addLogLine("Board setting not saved :: " + command.http, "ERR");
+      if(wasRefusalExplained(result)) return;
+      showToast(t("boardSettingNotSavedToast"), "error", {key:"board-setting-not-saved", duration:6000});
+    }
+
     async function saveBoardTime(key, value, command, changedTextKey){
       const before = uiSettings[key];
       const store = (next)=>{
@@ -3935,13 +3923,34 @@
       const result = await sendCommand(command, false);
       if(!result || !result.ok){
         if(uiSettings[key] === value) store(before);
-        addLogLine("Board setting not saved :: " + command.http, "ERR");
-        if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
-        showToast(t("boardTimeNotSavedToast"), "error", {key:"board-time-not-saved", duration:6000});
+        reportBoardSettingNotSaved(command, result);
         return;
       }
       if(before !== value) showToast(t(changedTextKey, {from:before, to:value, safety:safetyLineSuffix()}),"notice");
       addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+    }
+
+    // The same for a switch. It stays locked until the board has answered, so quick clicks cannot overtake each other.
+    // Only the switch is set back: other fields of the page may hold values that are not saved yet.
+    async function saveBoardSwitch(toggle, key, commandFor, announce){
+      const on = !!toggle.checked, command = commandFor(on ? 1 : 0);
+      uiSettings[key] = on;
+      saveSettings();
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      toggle.disabled = true;
+      let result = null;
+      try{
+        result = await sendCommand(command, true);
+      }finally{
+        toggle.disabled = false;
+      }
+      if(result && result.ok) return announce(on);
+      if(uiSettings[key] === on){
+        uiSettings[key] = !on;
+        saveSettings();
+      }
+      toggle.checked = !!uiSettings[key];
+      reportBoardSettingNotSaved(command, result);
     }
 
     async function applyIgnitionTime(){
@@ -4582,7 +4591,6 @@
         syncDesktopGyroPreviewMount();
         syncCameraMapPreviewMount();
         syncMobileMapPreviewMount();
-        resizeMobileMockup3d();
         if(isMobileLayout()){
           hideControlsModal();
           if(el.controlsCard){

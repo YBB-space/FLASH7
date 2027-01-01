@@ -25,7 +25,7 @@
     // =====================
     // 캔버스 DPR 보정
     // =====================
-    function ensureCanvasSize(canvas){
+    function measureCanvas(canvas){
       const rect = canvas.getBoundingClientRect();
       if(rect.width < 2 || rect.height < 2 || canvas.offsetParent === null){
         return null;
@@ -50,6 +50,15 @@
       const cssW = Math.max(160, (fixedW && fixedW > 0) ? fixedW : Math.floor(parentContentWidth || rect.width || 200));
       const fixedH = canvas.dataset.fixedHeight ? Number(canvas.dataset.fixedHeight) : null;
       const cssH = Math.max(180, (fixedH && fixedH > 0) ? fixedH : (rect.height || 220));
+      return {cssW, cssH};
+    }
+    // A hidden canvas has no size and is not drawn.
+    function ensureCanvasSize(canvas){
+      if(!canvas._measured || !canReuseLayout(canvas._measured.atMs)){
+        canvas._measured = {size:measureCanvas(canvas), atMs:performance.now()};
+      }
+      if(!canvas._measured.size) return null;
+      const {cssW, cssH} = canvas._measured.size;
       const dpr  = window.devicePixelRatio || 1;
 
       if(canvas._cssW!==cssW || canvas._cssH!==cssH || canvas._dpr!==dpr){
@@ -818,9 +827,13 @@
           {short:"G", color:"#38bdf8"},
           {short:"추력", color:"#f59e0b"}
         ];
-        el.mobileChartPreviewLegend.innerHTML = legendDefs.map(def=>
+        const html = legendDefs.map(def=>
           '<span><i style="--legend-color:' + def.color + '"></i>' + def.short + '</span>'
         ).join("");
+        if(el.mobileChartPreviewLegend._html !== html){
+          el.mobileChartPreviewLegend._html = html;
+          el.mobileChartPreviewLegend.innerHTML = html;
+        }
       }
       if(!hasSelection || !online){
         if(el.mobileChartPreviewCanvas) drawMobileChartPreviewDefault(el.mobileChartPreviewCanvas);

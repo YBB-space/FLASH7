@@ -20,7 +20,6 @@ function bindPlatformLayoutEvents(scope){
     syncDesktopGyroPreviewMount();
     syncCameraMapPreviewMount();
     syncMobileMapPreviewMount();
-    resizeMobileMockup3d();
     if(gyroGl){
       resizeGyroGl();
       renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);

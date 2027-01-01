@@ -194,6 +194,11 @@
       return true;
     }
 
+    // sendCommand itself tells the operator about a lockout or a command that is not allowed now.
+    function wasRefusalExplained(result){
+      return !!result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "");
+    }
+
     async function sendCommand(cmd, logIt){
       if(simEnabled){
         handleSimCommand(cmd);

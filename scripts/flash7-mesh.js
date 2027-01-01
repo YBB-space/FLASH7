@@ -160,6 +160,8 @@
     return mesh;
   }
 
+  // Reads the rocket models. The name stays as it is: browsers keep this file separately, and an
+  // older copy must still fit a newer flash7.runtime.js.
   function parseMobileMockup3mfMesh(xmlText, options){
     if(!xmlText) throw new Error("Empty 3MF model");
     const opts = options || {};

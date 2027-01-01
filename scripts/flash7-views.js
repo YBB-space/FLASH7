@@ -4304,9 +4304,10 @@
     }
 
     function syncMobilePreviewConnectionState(){
+      let changed = true;
       try{
         const online = isDeviceUiOnline();
-        const changed = lastMobilePreviewOnline !== online;
+        changed = lastMobilePreviewOnline !== online;
         lastMobilePreviewOnline = online;
         document.documentElement.classList.toggle("mobile-preview-offline", !online);
         document.documentElement.classList.toggle("board-connected", online);
@@ -4314,7 +4315,8 @@
           scheduleOfflineGyroDefaultPreview();
         }
       }catch(_e){}
-      renderMobileChartPreview();
+      // Several status updates of one sample come through here; its charts bring the preview along.
+      if(changed || !sampleRenderPass) renderMobileChartPreview();
     }
 
     function syncMobileBoardHeader(){

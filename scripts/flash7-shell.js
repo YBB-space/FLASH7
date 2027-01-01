@@ -449,7 +449,6 @@
         uiSettings.flashLinkStage2Mode = uiSettings.flashLinkStage2Mode === true;
         uiSettings.flashLinkDataMode = normalizeDataModeValue(uiSettings.flashLinkDataMode, "flight");
       }
-      relaySafeEnabled = !!uiSettings.relaySafe;
       uiSettings.refreshGuard = uiSettings.refreshGuard !== false;
       safetyModeEnabled = !!uiSettings.safetyMode;
       uiSettings.armLock = !!uiSettings.armLock;
@@ -2323,6 +2322,7 @@
     const delay = (ms)=>new Promise(resolve=>setTimeout(resolve, ms));
     function setOverlayVisible(node, visible, displayMode){
       if(!node) return;
+      const wasVisible = !node.classList.contains("hidden");
       if(visible){
         node.classList.remove("hidden");
         node.style.display = displayMode || "flex";
@@ -2342,7 +2342,8 @@
         releaseWelcomeConnectionSurface(node);
         setSideModal(node, false);
       }
-      placeNotificationRail();
+      // Closing what is closed already, as the status updates of every sample do, moves no notice.
+      if(visible || wasVisible) placeNotificationRail();
     }
     function isDesktopWelcomeLayout(){
       return !isMobileLayout();

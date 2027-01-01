@@ -40,7 +40,7 @@ for(const gapMs of [10,100,500,1000]){
  assert.equal(before.active,true);
  assert.deepEqual(tilt({pitch:0,rate:30,steps:Math.ceil(3834/gapMs)+1,gapMs}).sent,['LAUNCHER STOP'],'stops at the first sample past 115 deg, every '+gapMs+' ms');
 }
-const incoming=sourceFunction('flash7-telemetry.js','onIncomingSample');
+const incoming=sourceFunction('flash7-telemetry.js','processIncomingSample');
 assert.match(incoming,/scheduleLiveGyroRender\(gy\);\s*updateLauncherAutoTilt\(\);/,'every received sample checks the launcher angle');
 assert.doesNotMatch(sourceFunction('flash7-core.js','updateLauncherPitchAngle'),/stopLauncher|launcherAutoActive\s*=[^=]/,'showing the angle never controls the launcher');
 

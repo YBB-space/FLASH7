@@ -55,7 +55,9 @@
       // renderer is still portaled into the camera view when that page opens.
       restoreGyroViewportFromDesktopPreview();
     }
+    let desktopNavAbortPlacedMs = -Infinity;
     function positionDesktopNavAbortButton(){
+      desktopNavAbortPlacedMs = performance.now();
       if(!el.desktopNavAbortBtn || (window.innerWidth <= 900 && !isTabletControlsLayout())) return;
       // A panel open over the middle of the right edge would cover it: step to the panel's left. Pages docked on
       // the left do not matter, and with no room beside the panel the button stays home, on top of it.
@@ -63,7 +65,8 @@
       const right=[el.controlCenterPanel,el.alarmHistoryPanel].map(panel=>panel?.getBoundingClientRect())
         .filter(rect=>rect?.width>0 && rect.right>home && rect.left-12-width>=12)
         .reduce((value,rect)=>Math.max(value,window.innerWidth-rect.left+12),18);
-      el.desktopNavAbortBtn.style.setProperty("--desktop-abort-right",Math.round(right)+"px");
+      const offset=Math.round(right)+"px",style=el.desktopNavAbortBtn.style;
+      if(style.getPropertyValue("--desktop-abort-right")!==offset) style.setProperty("--desktop-abort-right",offset);
     }
 
     function updateDesktopNavAbortButton(){
@@ -79,16 +82,19 @@
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive || tplusUiActive || isAraeaSimulationRunning()
       );
+      const wasVisible = el.desktopNavAbortBtn.classList.contains("is-visible");
       el.desktopNavAbortBtn.disabled = disabled;
       el.desktopNavAbortBtn.classList.toggle("is-visible", visible);
       el.desktopNavAbortBtn.classList.toggle("is-active", visible && !disabled);
       const isStop = tplusUiActive || isFirmwareTplusState(currentSt) || localTplusActive;
       const label = isAraeaSimulationRunning() ? "비행 시뮬레이션 중단" : isStop ? "시퀀스 종료" : "시퀀스 중단";
       const text=el.desktopNavAbortBtn.querySelector(".desktop-nav-abort-label");
-      if(text) text.textContent=isStop && !isAraeaSimulationRunning() ? "END SEQUENCE" : "ABORT";
+      const caption=isStop && !isAraeaSimulationRunning() ? "END SEQUENCE" : "ABORT";
+      const captionChanged=!!text && text.textContent!==caption;
+      if(captionChanged) text.textContent=caption;
       el.desktopNavAbortBtn.setAttribute("aria-label", label);
       el.desktopNavAbortBtn.setAttribute("title", label);
-      if(visible) positionDesktopNavAbortButton();
+      if(visible && (!wasVisible || captionChanged || !canReuseLayout(desktopNavAbortPlacedMs))) positionDesktopNavAbortButton();
     }
 
     function isDesktopControlDrawerOpen(){

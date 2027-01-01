@@ -114,7 +114,7 @@ assert.equal(api.dismissControlCenterSurface(),true);assert.equal(panel.classLis
   const source=require('fs').readFileSync(require('path').join(__dirname,'../scripts/ui/desktop/layout.js'),'utf8');
   const body=source.match(/function positionDesktopNavAbortButton\(\)\{[\s\S]*?\n    \}/)[0];
   const abortRight=(left,right)=>{let value;const panel=(l,r)=>({getBoundingClientRect:()=>({left:l,right:r,width:r-l})});
-    new Function('el','window',body+';positionDesktopNavAbortButton()')({desktopNavAbortBtn:{offsetWidth:103,style:{setProperty:(_,v)=>{value=v;}}},controlCenterPanel:panel(left,right),alarmHistoryPanel:panel(0,0)},{innerWidth:1440});return value;};
+    new Function('el','window',body+';positionDesktopNavAbortButton()')({desktopNavAbortBtn:{offsetWidth:103,style:{getPropertyValue:()=>'',setProperty:(_,v)=>{value=v;}}},controlCenterPanel:panel(left,right),alarmHistoryPanel:panel(0,0)},{innerWidth:1440});return value;};
   require('assert').deepStrictEqual([abortRight(0,0),abortRight(1042,1422),abortRight(18,368),abortRight(18,1422)],['18px','410px','18px','18px']);
 }
 console.log('FLASH7 control center: PASS (same DOM, nested pages, focus/order restoration, cancellation, busy transfer, contextual confirmations)');

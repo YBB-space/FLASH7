@@ -107,7 +107,7 @@ for(const legacy of [false, true]){
   const effects = [
     "hideMobileControlsPanel", "applyTabletControlsLayout", "applyPhoneLandscapeLayout",
     "syncDesktopGyroPreviewMount", "syncCameraMapPreviewMount", "syncMobileMapPreviewMount",
-    "resizeMobileMockup3d", "refreshChartLayout", "scheduleStatusMapRefresh",
+    "refreshChartLayout", "scheduleStatusMapRefresh",
     "renderChipTempModal", "syncWelcomeConnectScreen", "syncMobileImmersiveToggleState"
   ];
   for(const name of effects) context[name] = ()=>calls.set(name, (calls.get(name) || 0) + 1);

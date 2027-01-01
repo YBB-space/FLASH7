@@ -12531,7 +12531,6 @@
     .mobile-map-preview-slide{
       display:contents;
     }
-    .mobile-device-preview-slide,
     .mobile-chart-preview-slide,
     .mobile-preview-dots{
       display:none;
@@ -13169,7 +13168,6 @@
       .mobile-preview-carousel::-webkit-scrollbar{
         display:none;
       }
-      .mobile-device-preview-slide,
       .mobile-gyro-preview-slide,
       .mobile-map-preview-slide,
       .mobile-chart-preview-slide{
@@ -13182,7 +13180,6 @@
         scroll-snap-align:start;
         scroll-snap-stop:always;
       }
-      .mobile-device-preview-slide::before,
       .mobile-gyro-preview-slide::before,
       .mobile-map-preview-slide::before,
       .mobile-chart-preview-slide::before{
@@ -13197,29 +13194,11 @@
         backdrop-filter:saturate(185%) blur(76px);
         -webkit-backdrop-filter:saturate(185%) blur(76px);
       }
-      .mobile-device-preview-slide > *,
       .mobile-gyro-preview-slide > *,
       .mobile-map-preview-slide > *,
       .mobile-chart-preview-slide > *{
         position:relative;
         z-index:1;
-      }
-      body.dashboard-view-active .mobile-device-preview-slide{
-        position:relative;
-        overflow:hidden;
-        border:1px solid rgba(255,255,255,.18);
-        border-radius:8px;
-        background:linear-gradient(180deg, rgba(255,255,255,.075), rgba(255,255,255,.025)), rgba(16,16,16,.10);
-        box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
-        backdrop-filter:saturate(175%) blur(64px);
-        -webkit-backdrop-filter:saturate(175%) blur(64px);
-        display:none !important;
-      }
-      body.dashboard-view-active .mobile-device-preview-art{
-        position:absolute;
-        inset:0;
-        width:100%;
-        height:100%;
       }
       body.dashboard-view-active .mobile-stb-preview-image{
         display:block;
@@ -13227,10 +13206,6 @@
         height:100%;
         object-fit:cover;
         object-position:center;
-      }
-      body.dashboard-view-active .mobile-device-preview-art .mobile-mockup-canvas,
-      body.dashboard-view-active .mobile-device-preview-file{
-        display:none !important;
       }
       body.dashboard-view-active .mobile-gyro-preview-slide .mobile-stb-preview-image,
       body.dashboard-view-active .mobile-map-preview-slide .mobile-stb-preview-image,
@@ -13773,47 +13748,6 @@
         height:100% !important;
         aspect-ratio:auto !important;
       }
-      .mobile-device-preview-slide{
-        position:relative;
-        overflow:hidden;
-        border-radius:8px;
-        border:1px solid rgba(255,255,255,.18);
-        background:linear-gradient(180deg, rgba(255,255,255,.075), rgba(255,255,255,.025)), rgba(16,16,16,.10);
-        box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
-        backdrop-filter:saturate(175%) blur(64px);
-        -webkit-backdrop-filter:saturate(175%) blur(64px);
-        color:var(--color-neutral-100);
-      }
-      .mobile-device-preview-art{
-        position:absolute;
-        inset:0;
-        display:block;
-        background:rgba(0,0,0,.045);
-      }
-      .mobile-device-preview-art::before{
-        content:none;
-      }
-      .mobile-device-preview-art::after{
-        content:none;
-      }
-      .mobile-mockup-canvas{
-        position:absolute;
-        inset:0 0 auto 0;
-        width:100%;
-        height:calc(100% - 54px);
-        display:block;
-        z-index:1;
-        cursor:grab;
-        touch-action:none;
-        -webkit-user-select:none;
-        user-select:none;
-      }
-      .mobile-mockup-canvas.is-dragging{
-        cursor:grabbing;
-      }
-      .mobile-device-preview-slide.is-loading .mobile-mockup-canvas{
-        opacity:.55;
-      }
       .mobile-device-status-strip{
         position:absolute;
         left:4%;
@@ -13875,9 +13809,6 @@
       }
       .status-flight-preview > .mobile-device-status-strip em{
         font-size:11px;
-      }
-      .mobile-device-preview-file{
-        display:none;
       }
       .mobile-preview-dots{
         display:flex;
@@ -15454,7 +15385,6 @@
         display:none !important;
       }
       body.dashboard-view-active .mobile-chart-preview-slide,
-      body.dashboard-view-active .mobile-device-preview-slide,
       body.dashboard-view-active .mobile-map-preview-slide,
       body.dashboard-view-active .mobile-preview-dots,
       body.dashboard-view-active .mobile-chart-picker-overlay{

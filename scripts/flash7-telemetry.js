@@ -1329,7 +1329,17 @@
       };
     }
 
+    // A forced refresh comes from a replay jump or a page change, so it reads every size again.
     function onIncomingSample(data, srcTag, opts){
+      sampleRenderPass = !(opts && opts.forceUi);
+      try{
+        processIncomingSample(data, srcTag, opts);
+      }finally{
+        sampleRenderPass = false;
+      }
+    }
+
+    function processIncomingSample(data, srcTag, opts){
       const src = String(srcTag || "").toUpperCase();
       const isReplaySample = (src === "REPLAY");
       const sampleOptions = opts || {};

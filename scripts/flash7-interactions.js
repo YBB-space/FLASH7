@@ -250,9 +250,19 @@
       missionStandbyUiActive=false;
       lpLastSentSec=3;
       setOverlayVisible(confirmOverlayEl, true);
+      prepareBoardCountdown();
+    }
+
+    // The instruction for the long press follows once the board knows about the countdown.
+    async function prepareBoardCountdown(){
       const cdMs = getCountdownDurationMs();
-      sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
-      showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
+      const result = await sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
+      const ok = !!(result && result.ok);
+      if(!ok) addLogLine(t("precountFailedLog"), "ERR");
+      // Closed meanwhile, or the long press has ended and reports its own result.
+      if(!userWaitingLocal || wasRefusalExplained(result)) return;
+      if(ok) showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
+      else showToast(t("precountFailedToast"), "error", {key:"precount-failed", duration:7000});
     }
 
     // Says that the countdown was requested only when the command went out.
@@ -265,7 +275,7 @@
         return;
       }
       addLogLine(t("countdownStartFailedLog"), "ERR");
-      if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
+      if(wasRefusalExplained(result)) return;
       const http = result && result.httpResult;
       showToast(http && http.status >= 400
         ? t("countdownStartRefusedToast", {reason:noticeReason(http.reason)})

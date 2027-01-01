@@ -61,8 +61,10 @@ async function commandResults(){
   const c=vm.createContext({Date,uiSettings:{countdownSec:10,ignDurationMs:1000,thrustUnit:'kgf'},suppressCountdownToastUntil:0,toasts,logs,sent,
    t:(key,p)=>key+(p&&p.from!=null?' '+p.from+'>'+p.to:'')+(p&&p.reason?' '+p.reason:''),safetyLineSuffix:()=>'',noticeReason:r=>'why '+r,
    showToast:(text,kind)=>toasts.push([text,kind]),addLogLine:(text,tag)=>logs.push(tag),saveSettings(){},applySettingsToUI(){},acknowledgeWelcomeMissionLocalSave:()=>false,
+   userWaitingLocal:false,lockoutLatched:false,localTplusActive:false,sequenceActive:true,currentSt:1,buttons:0,getCountdownDurationMs:()=>10000,setButtonsFromState:()=>{c.buttons++;},
    sendCommand:async command=>{sent.push(command.http);return result;},...extra});
-  vm.runInContext(pick('flash7-interactions.js',['startBoardCountdown'])+pick('flash7-bootstrap.js',['saveBoardTime']),c);return c;
+  vm.runInContext(pick('flash7-command.js',['wasRefusalExplained'])+pick('flash7-interactions.js',['startBoardCountdown','prepareBoardCountdown'])+
+   pick('flash7-bootstrap.js',['reportBoardSettingNotSaved','saveBoardTime','saveBoardSwitch'])+pick('ui/mobile/layout.js',['pauseSequenceFromMobileCard']),c);return c;
  };
  const start=async result=>{const c=make(result);await c.startBoardCountdown();assert.deepEqual(c.sent,['/countdown_start'],'sent once');return plain([c.toasts,c.logs]);};
  assert.deepEqual(await start({ok:true}),[[['countdownRequestedToast','ignite']],['CMD']]);
@@ -72,9 +74,29 @@ async function commandResults(){
  assert.deepEqual((await start(undefined))[0],[['countdownStartFailedToast','error']]);
  const save=async(result,extra)=>{const c=make(result,extra);await c.saveBoardTime('countdownSec',15,{http:'/set?cd_ms=15000'},'countdownChangedToast');return[c.uiSettings.countdownSec,plain(c.toasts),c.sent.length];};
  assert.deepEqual(await save({ok:true}),[15,[['countdownChangedToast 10>15','notice']],1]);
- assert.deepEqual(await save({ok:false}),[10,[['boardTimeNotSavedToast','error']],1],'a time that the board did not get is not kept');
+ assert.deepEqual(await save({ok:false}),[10,[['boardSettingNotSavedToast','error']],1],'a time that the board did not get is not kept');
  assert.deepEqual(await save({ok:false},{acknowledgeWelcomeMissionLocalSave:()=>true}),[15,[],0],'the start screen stores it in the app only');
  const c=make({ok:false});c.sendCommand=async()=>{c.uiSettings.countdownSec=20;return{ok:false};};await c.saveBoardTime('countdownSec',15,{http:'/x'},'k');assert.equal(c.uiSettings.countdownSec,20,'a value that the board reported meanwhile stays');
+ // Switches of the board: RelaySafe, roll control and mute.
+ const turn=async(result,on,extra)=>{const c=make(result,extra),toggle={checked:on,disabled:false};c.uiSettings.relaySafe=!on;
+  const done=c.saveBoardSwitch(toggle,'relaySafe',v=>({http:'/set?rs='+v}),v=>c.toasts.push([v?'on':'off','info']));const locked=toggle.disabled;await done;
+  return[c.uiSettings.relaySafe,toggle.checked,locked,toggle.disabled,plain(c.sent),plain(c.toasts)];};
+ const lostToast=[['boardSettingNotSavedToast','error']];
+ assert.deepEqual(await turn({ok:true},true),[true,true,true,false,['/set?rs=1'],[['on','info']]]);assert.deepEqual(await turn({ok:true},false),[false,false,true,false,['/set?rs=0'],[['off','info']]]);
+ assert.deepEqual(await turn({ok:false},true),[false,false,true,false,['/set?rs=1'],lostToast],'the switch goes back');assert.deepEqual(await turn({ok:false},false),[true,true,true,false,['/set?rs=0'],lostToast]);
+ assert.deepEqual(await turn({ok:false,reason:'LOCKOUT'},true),[false,false,true,false,['/set?rs=1'],[]]);
+ assert.deepEqual(await turn({ok:false},true,{acknowledgeWelcomeMissionLocalSave:()=>true}),[true,true,false,false,[],[]],'the start screen stores it in the app only');
+ const boot=read('flash7-bootstrap.js');for(const [toggle,key] of [['relaySafeToggle','relaySafe'],['muteModeToggle','muteMode'],['rollControlToggle','rollControl']])assert.ok(boot.includes('saveBoardSwitch(el.'+toggle+', "'+key+'"'),key+' waits for the board');
+ // Pause on the phone.
+ const pause=async(result,extra)=>{const c=make(result,extra);await c.pauseSequenceFromMobileCard();return[c.userWaitingLocal,plain(c.toasts),c.sent.length];};
+ assert.deepEqual(await pause({ok:true}),[true,[['pauseRequestedToast','info']],1]);
+ assert.deepEqual(await pause({ok:false}),[false,[['pauseFailedToast','error']],1],'a countdown that may still run is not shown as waiting');
+ assert.deepEqual(await pause({ok:false},{userWaitingLocal:true}),[true,[['pauseFailedToast','error']],1]);
+ assert.equal((await pause({ok:true},{currentSt:3}))[2],0,'nothing is sent after the launch');
+ // The window before the long press.
+ const prepare=async(result,waiting=true)=>{const c=make(result,{userWaitingLocal:waiting});await c.prepareBoardCountdown();return plain([c.toasts,c.sent]);};
+ assert.deepEqual(await prepare({ok:true}),[[['preSequenceToast','warn']],['/precount?uw=1&cd=10000']]);
+ assert.deepEqual((await prepare({ok:false}))[0],[['precountFailedToast','error']]);assert.deepEqual((await prepare({ok:false},false))[0],[],'a closed window needs no advice');
 }
 
 // Commands that do not arrive are a link problem, not an error of the screen.

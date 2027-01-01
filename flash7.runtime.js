@@ -87,6 +87,15 @@ if (typeof window !== "undefined") {
     // 상태/버퍼
     // =====================
 
+    // Reading a size or a position makes the browser lay out the whole page first. While samples arrive, charts, the
+    // ABORT button and the like therefore keep what was read less than half a second ago. Every other redraw (window,
+    // page, panel, replay jump) reads it again.
+    const LAYOUT_REUSE_MS = 500;
+    let sampleRenderPass = false;
+    function canReuseLayout(readAtMs){
+      return sampleRenderPass && performance.now() - readAtMs < LAYOUT_REUSE_MS;
+    }
+
     let logLines = [];
     let logData = [];
     let eventLog = [];
@@ -327,9 +336,6 @@ if (typeof window !== "undefined") {
     // Absolute heading is not available yet. Terrain marks the GPS launch place,
     // but GPS must not rotate or bend the local flight path.
     const GYRO_ABSOLUTE_TRAJECTORY_ENABLED = false;
-    const MOBILE_MOCKUP_3MF_PATH = "3d/ALTIS INTELLIGNET3b3 Mockup.3mf";
-    const MOBILE_MOCKUP_PREVIEW_PATH = "3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json";
-    const MOBILE_MOCKUP_MAX_TRIANGLES = 16000;
     const GYRO_ROCKET_RENDER_PITCH_UPRIGHT_DEG = 0;
     const GYRO_TRAIL_FILTER_ALPHA = 0.16;
     const GYRO_TRAIL_FILTER_ALPHA_ALT = 0.22;
@@ -668,9 +674,6 @@ if (typeof window !== "undefined") {
     let gyroGl = null;
     const gyroRocketMeshPromises = new Map();
     let gyroRocketMeshKey = "";
-    let mobileMockup3d = null;
-    let mobileMockup3dPromise = null;
-    let mobileMockup3dRaf = 0;
     let gyroViewportBindingsReady = false;
     const gyroCameraState = {
       yawDeg: GYRO_CAMERA_DEFAULT.yawDeg,
@@ -1614,308 +1617,6 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         throw new Error("FLASH7 ZIP helper missing");
       }
       return await api.readTextEntry(arrayBuffer, wantedNames);
-    }
-
-    function parseMobileMockup3mfMesh(xmlText){
-      const api = (typeof window !== "undefined") ? window.FLASH7_MESH : null;
-      if(!api || typeof api.parseMobileMockup3mfMesh !== "function"){
-        throw new Error("FLASH7 mesh helper missing");
-      }
-      return api.parseMobileMockup3mfMesh(xmlText, {
-        maxTriangles: MOBILE_MOCKUP_MAX_TRIANGLES
-      });
-    }
-
-function requestMobileMockup3dMesh(){
-      if(mobileMockup3dPromise) return mobileMockup3dPromise;
-      const previewCandidates = [
-        new URL(MOBILE_MOCKUP_PREVIEW_PATH, window.location.href).href,
-        new URL("./3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json", window.location.href).href,
-        new URL("/3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json", window.location.origin).href,
-        new URL("/flash7/3d/ALTIS_INTELLIGNET3b3_Mockup.preview.json", window.location.origin).href
-      ];
-      const sourceCandidates = [
-        new URL(MOBILE_MOCKUP_3MF_PATH, window.location.href).href,
-        new URL("./3d/ALTIS INTELLIGNET3b3 Mockup.3mf", window.location.href).href,
-        new URL("/3d/ALTIS INTELLIGNET3b3 Mockup.3mf", window.location.origin).href,
-        new URL("/flash7/3d/ALTIS INTELLIGNET3b3 Mockup.3mf", window.location.origin).href
-      ];
-      mobileMockup3dPromise = (async ()=>{
-        for(const src of Array.from(new Set(previewCandidates))){
-          try{
-            const res = await fetch(src, {cache:"no-store"});
-            if(!res.ok) continue;
-            const mesh = await res.json();
-            if(mesh && mesh.count && mesh.pos && mesh.norm){
-              return {
-                pos: mesh.pos,
-                norm: mesh.norm,
-                col: mesh.col,
-                count: mesh.count
-              };
-            }
-          }catch(err){
-            console.warn("[mobile mockup] preview mesh load failed:", src, err);
-          }
-        }
-        for(const src of Array.from(new Set(sourceCandidates))){
-          try{
-            const res = await fetch(src, {cache:"no-store"});
-            if(!res.ok) continue;
-            const buf = await res.arrayBuffer();
-            const xml = await readZipTextEntry(buf, ["3D/3dmodel.model", "3d/3dmodel.model"]);
-            return parseMobileMockup3mfMesh(xml);
-          }catch(err){
-            console.warn("[mobile mockup] 3MF load failed:", src, err);
-          }
-        }
-        return null;
-      })();
-      return mobileMockup3dPromise;
-    }
-
-    function buildMobileMockupColorArray(vertexCount){
-      const count = Math.max(0, Math.round(Number(vertexCount) || 0));
-      const out = new Array(count * 4);
-      for(let i=0;i<count;i++){
-        const j = i * 4;
-        out[j] = 0.78;
-        out[j + 1] = 0.78;
-        out[j + 2] = 0.72;
-        out[j + 3] = 1;
-      }
-      return out;
-    }
-
-    function resizeMobileMockup3d(){
-      if(!mobileMockup3d || !mobileMockup3d.canvas) return;
-      const canvas = mobileMockup3d.canvas;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-      const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-      if(canvas.width !== w || canvas.height !== h){
-        canvas.width = w;
-        canvas.height = h;
-      }
-      mobileMockup3d.width = w;
-      mobileMockup3d.height = h;
-    }
-
-    function renderMobileMockup3d(ts){
-      if(!mobileMockup3d || !mobileMockup3d.gl) return;
-      resizeMobileMockup3d();
-      const gl = mobileMockup3d.gl;
-      const w = mobileMockup3d.width || 1;
-      const h = mobileMockup3d.height || 1;
-      gl.viewport(0, 0, w, h);
-      gl.enable(gl.DEPTH_TEST);
-      gl.disable(gl.CULL_FACE);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      if(mobileMockup3d.meshCount > 0){
-        const aspect = w / Math.max(1, h);
-        const proj = mat4Perspective(42 * DEG_TO_RAD, aspect, 0.05, 80);
-        const view = mat4LookAt([2.55, 1.55, 4.65], [0, 0.02, 0], [0, 1, 0]);
-        const now = Number(ts) || 0;
-        if(mobileMockup3d.autoSpin && !mobileMockup3d.dragging){
-          const lastTs = mobileMockup3d.lastTs || now;
-          const dt = Math.max(0, Math.min(48, now - lastTs));
-          mobileMockup3d.yaw += dt * 0.00024;
-        }
-        mobileMockup3d.lastTs = now;
-        const yaw = mobileMockup3d.yaw;
-        const pitch = mobileMockup3d.pitch;
-        const model = mat4Mul(
-          mat4Translate(0, 0.12, 0),
-          mat4Mul(
-            quatToMat4(quatMul(
-              quatFromAxisAngle([0,1,0], yaw),
-              quatFromAxisAngle([1,0,0], pitch)
-            )),
-            mat4Scale(1.2,1.2,1.2)
-          )
-        );
-        const p = mobileMockup3d.prog;
-        gl.useProgram(p.prog);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mobileMockup3d.posBuf);
-        gl.enableVertexAttribArray(p.aPos);
-        gl.vertexAttribPointer(p.aPos, 3, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mobileMockup3d.normBuf);
-        gl.enableVertexAttribArray(p.aNorm);
-        gl.vertexAttribPointer(p.aNorm, 3, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mobileMockup3d.colBuf);
-        gl.enableVertexAttribArray(p.aCol);
-        gl.vertexAttribPointer(p.aCol, 4, gl.FLOAT, false, 0, 0);
-        gl.uniformMatrix4fv(p.uModel, false, new Float32Array(model));
-        gl.uniformMatrix4fv(p.uView, false, new Float32Array(view));
-        gl.uniformMatrix4fv(p.uProj, false, new Float32Array(proj));
-        gl.uniform3f(p.uLightDir, -0.42, 0.96, 0.58);
-        gl.uniform3f(p.uCameraPos, 2.55, 1.55, 4.65);
-        gl.uniform1f(p.uAmbient, 0.72);
-        gl.drawArrays(gl.TRIANGLES, 0, mobileMockup3d.meshCount);
-      }
-      mobileMockup3dRaf = requestAnimationFrame(renderMobileMockup3d);
-    }
-
-    function attachMobileMockup3dInteraction(){
-      if(!mobileMockup3d || !mobileMockup3d.canvas || mobileMockup3d.interactionReady) return;
-      const canvas = mobileMockup3d.canvas;
-      const clampPitch = (value)=>Math.max(0.42, Math.min(1.46, Number(value) || 1));
-      const startDrag = (ev)=>{
-        if(!mobileMockup3d) return;
-        mobileMockup3d.dragging = true;
-        mobileMockup3d.autoSpin = false;
-        mobileMockup3d.pointerId = ev.pointerId;
-        mobileMockup3d.lastX = ev.clientX;
-        mobileMockup3d.lastY = ev.clientY;
-        canvas.classList.add("is-dragging");
-        if(canvas.setPointerCapture && ev.pointerId != null){
-          try{ canvas.setPointerCapture(ev.pointerId); }catch(_e){}
-        }
-        ev.preventDefault();
-      };
-      const moveDrag = (ev)=>{
-        if(!mobileMockup3d || !mobileMockup3d.dragging) return;
-        if(mobileMockup3d.pointerId != null && ev.pointerId !== mobileMockup3d.pointerId) return;
-        const dx = Number(ev.clientX) - Number(mobileMockup3d.lastX || ev.clientX);
-        const dy = Number(ev.clientY) - Number(mobileMockup3d.lastY || ev.clientY);
-        mobileMockup3d.lastX = ev.clientX;
-        mobileMockup3d.lastY = ev.clientY;
-        mobileMockup3d.yaw += dx * 0.010;
-        mobileMockup3d.pitch = clampPitch(mobileMockup3d.pitch + dy * 0.0075);
-        ev.preventDefault();
-      };
-      const endDrag = (ev)=>{
-        if(!mobileMockup3d || !mobileMockup3d.dragging) return;
-        if(mobileMockup3d.pointerId != null && ev && ev.pointerId !== mobileMockup3d.pointerId) return;
-        mobileMockup3d.dragging = false;
-        mobileMockup3d.autoSpin = true;
-        mobileMockup3d.lastTs = 0;
-        mobileMockup3d.pointerId = null;
-        canvas.classList.remove("is-dragging");
-        if(canvas.releasePointerCapture && ev && ev.pointerId != null){
-          try{ canvas.releasePointerCapture(ev.pointerId); }catch(_e){}
-        }
-      };
-      canvas.addEventListener("pointerdown", startDrag, {passive:false});
-      canvas.addEventListener("pointermove", moveDrag, {passive:false});
-      canvas.addEventListener("pointerup", endDrag, {passive:true});
-      canvas.addEventListener("pointercancel", endDrag, {passive:true});
-      canvas.addEventListener("lostpointercapture", endDrag, {passive:true});
-      mobileMockup3d.interactionReady = true;
-    }
-
-    function initMobileMockup3d(){
-      if(!el.mobileMockupCanvas || mobileMockup3d) return;
-      let gl = null;
-      try{
-        gl = el.mobileMockupCanvas.getContext("webgl", {alpha:true, antialias:true, premultipliedAlpha:false});
-      }catch(_e){
-        gl = null;
-      }
-      if(!gl) return;
-      const vs = `
-        attribute vec3 aPos;
-        attribute vec3 aNorm;
-        attribute vec4 aCol;
-        uniform mat4 uModel;
-        uniform mat4 uView;
-        uniform mat4 uProj;
-        uniform vec3 uLightDir;
-        uniform float uAmbient;
-        varying vec4 vCol;
-        varying vec3 vNormal;
-        varying vec3 vWorldPos;
-        void main(){
-          vec4 worldPos = uModel * vec4(aPos, 1.0);
-          vNormal = normalize((uModel * vec4(aNorm, 0.0)).xyz);
-          vWorldPos = worldPos.xyz;
-          vCol = aCol;
-          gl_Position = uProj * uView * worldPos;
-        }`;
-      const fs = `
-        precision mediump float;
-        varying vec4 vCol;
-        varying vec3 vNormal;
-        varying vec3 vWorldPos;
-        uniform vec3 uLightDir;
-        uniform vec3 uCameraPos;
-        uniform float uAmbient;
-        void main(){
-          vec3 n = normalize(vNormal);
-          vec3 l = normalize(uLightDir);
-          vec3 l2 = normalize(vec3(0.72, 0.38, -0.64));
-          vec3 v = normalize(uCameraPos - vWorldPos);
-          vec3 h = normalize(l + v);
-          vec3 h2 = normalize(l2 + v);
-          vec3 baseCol = max(vCol.rgb, vec3(0.13));
-          float luma = dot(baseCol, vec3(0.299, 0.587, 0.114));
-          baseCol = mix(vec3(0.26), baseCol, smoothstep(0.06, 0.32, luma));
-          float key = max(dot(n, l), 0.0);
-          float fill = max(dot(n, l2), 0.0);
-          float gloss = 0.18 + (1.0 - smoothstep(0.18, 0.62, luma)) * 0.20;
-          float spec = pow(max(dot(n, h), 0.0), 30.0) * gloss;
-          spec += pow(max(dot(n, h2), 0.0), 76.0) * gloss * 0.62;
-          float rim = pow(1.0 - max(dot(n, v), 0.0), 2.15) * 0.20;
-          float shade = uAmbient + (key * 0.42) + (fill * 0.16);
-          vec3 col = (baseCol * shade) + (vec3(0.92, 0.96, 1.0) * spec) + (vec3(0.50, 0.56, 0.62) * rim);
-          col = pow(clamp(col, 0.0, 1.0), vec3(0.92));
-          gl_FragColor = vec4(col, vCol.a);
-        }`;
-      let prog;
-      try{
-        const linked = createGyroProgram(gl, vs, fs);
-        prog = {
-          prog: linked,
-          aPos: gl.getAttribLocation(linked, "aPos"),
-          aNorm: gl.getAttribLocation(linked, "aNorm"),
-          aCol: gl.getAttribLocation(linked, "aCol"),
-          uModel: gl.getUniformLocation(linked, "uModel"),
-          uView: gl.getUniformLocation(linked, "uView"),
-          uProj: gl.getUniformLocation(linked, "uProj"),
-          uLightDir: gl.getUniformLocation(linked, "uLightDir"),
-          uCameraPos: gl.getUniformLocation(linked, "uCameraPos"),
-          uAmbient: gl.getUniformLocation(linked, "uAmbient")
-        };
-      }catch(err){
-        console.warn("[mobile mockup] shader init failed:", err);
-        return;
-      }
-      mobileMockup3d = {
-        canvas: el.mobileMockupCanvas,
-        gl,
-        prog,
-        posBuf: null,
-        normBuf: null,
-        colBuf: null,
-        meshCount: 0,
-        width: 0,
-        height: 0,
-        yaw: -0.54,
-        pitch: 1,
-        lastTs: 0,
-        autoSpin: true,
-        dragging: false,
-        pointerId: null,
-        lastX: 0,
-        lastY: 0,
-        interactionReady: false
-      };
-      attachMobileMockup3dInteraction();
-      const slide = el.mobileMockupCanvas.closest(".mobile-device-preview-slide");
-      if(slide) slide.classList.add("is-loading");
-      requestMobileMockup3dMesh().then((mesh)=>{
-        if(!mobileMockup3d || !mesh || !mesh.count) return;
-        mobileMockup3d.posBuf = createGyroArrayBuffer(gl, mesh.pos, gl.STATIC_DRAW);
-        mobileMockup3d.normBuf = createGyroArrayBuffer(gl, mesh.norm, gl.STATIC_DRAW);
-        mobileMockup3d.colBuf = createGyroArrayBuffer(gl, (mesh.col && mesh.col.length) ? mesh.col : buildMobileMockupColorArray(mesh.count), gl.STATIC_DRAW);
-        mobileMockup3d.meshCount = mesh.count;
-        if(slide){
-          slide.classList.remove("is-loading");
-          slide.classList.add("is-3d-ready");
-        }
-      });
-      if(!mobileMockup3dRaf) mobileMockup3dRaf = requestAnimationFrame(renderMobileMockup3d);
     }
 
     function isGyroViewportExpanded(){
@@ -4956,7 +4657,6 @@ function requestMobileMockup3dMesh(){
     let virtualMissionActive = false;
 
     // ✅ RelaySafe/LOCKOUT
-    let relaySafeEnabled = true;
     let safetyModeEnabled = false;
     const pendingBoardControls = {
       safety:null,
@@ -5932,7 +5632,6 @@ function requestMobileMockup3dMesh(){
         uiSettings.flashLinkStage2Mode = uiSettings.flashLinkStage2Mode === true;
         uiSettings.flashLinkDataMode = normalizeDataModeValue(uiSettings.flashLinkDataMode, "flight");
       }
-      relaySafeEnabled = !!uiSettings.relaySafe;
       uiSettings.refreshGuard = uiSettings.refreshGuard !== false;
       safetyModeEnabled = !!uiSettings.safetyMode;
       uiSettings.armLock = !!uiSettings.armLock;
@@ -7806,6 +7505,7 @@ function requestMobileMockup3dMesh(){
     const delay = (ms)=>new Promise(resolve=>setTimeout(resolve, ms));
     function setOverlayVisible(node, visible, displayMode){
       if(!node) return;
+      const wasVisible = !node.classList.contains("hidden");
       if(visible){
         node.classList.remove("hidden");
         node.style.display = displayMode || "flex";
@@ -7825,7 +7525,8 @@ function requestMobileMockup3dMesh(){
         releaseWelcomeConnectionSurface(node);
         setSideModal(node, false);
       }
-      placeNotificationRail();
+      // Closing what is closed already, as the status updates of every sample do, moves no notice.
+      if(visible || wasVisible) placeNotificationRail();
     }
     function isDesktopWelcomeLayout(){
       return !isMobileLayout();
@@ -14624,9 +14325,10 @@ function updateDaqMockUi(force){
     }
 
     function syncMobilePreviewConnectionState(){
+      let changed = true;
       try{
         const online = isDeviceUiOnline();
-        const changed = lastMobilePreviewOnline !== online;
+        changed = lastMobilePreviewOnline !== online;
         lastMobilePreviewOnline = online;
         document.documentElement.classList.toggle("mobile-preview-offline", !online);
         document.documentElement.classList.toggle("board-connected", online);
@@ -14634,7 +14336,8 @@ function updateDaqMockUi(force){
           scheduleOfflineGyroDefaultPreview();
         }
       }catch(_e){}
-      renderMobileChartPreview();
+      // Several status updates of one sample come through here; its charts bring the preview along.
+      if(changed || !sampleRenderPass) renderMobileChartPreview();
     }
 
     function syncMobileBoardHeader(){
@@ -21625,7 +21328,9 @@ function initMissionOperations(appScope) {
       // renderer is still portaled into the camera view when that page opens.
       restoreGyroViewportFromDesktopPreview();
     }
+    let desktopNavAbortPlacedMs = -Infinity;
     function positionDesktopNavAbortButton(){
+      desktopNavAbortPlacedMs = performance.now();
       if(!el.desktopNavAbortBtn || (window.innerWidth <= 900 && !isTabletControlsLayout())) return;
       // A panel open over the middle of the right edge would cover it: step to the panel's left. Pages docked on
       // the left do not matter, and with no room beside the panel the button stays home, on top of it.
@@ -21633,7 +21338,8 @@ function initMissionOperations(appScope) {
       const right=[el.controlCenterPanel,el.alarmHistoryPanel].map(panel=>panel?.getBoundingClientRect())
         .filter(rect=>rect?.width>0 && rect.right>home && rect.left-12-width>=12)
         .reduce((value,rect)=>Math.max(value,window.innerWidth-rect.left+12),18);
-      el.desktopNavAbortBtn.style.setProperty("--desktop-abort-right",Math.round(right)+"px");
+      const offset=Math.round(right)+"px",style=el.desktopNavAbortBtn.style;
+      if(style.getPropertyValue("--desktop-abort-right")!==offset) style.setProperty("--desktop-abort-right",offset);
     }
 
     function updateDesktopNavAbortButton(){
@@ -21649,16 +21355,19 @@ function initMissionOperations(appScope) {
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive || tplusUiActive || isAraeaSimulationRunning()
       );
+      const wasVisible = el.desktopNavAbortBtn.classList.contains("is-visible");
       el.desktopNavAbortBtn.disabled = disabled;
       el.desktopNavAbortBtn.classList.toggle("is-visible", visible);
       el.desktopNavAbortBtn.classList.toggle("is-active", visible && !disabled);
       const isStop = tplusUiActive || isFirmwareTplusState(currentSt) || localTplusActive;
       const label = isAraeaSimulationRunning() ? "비행 시뮬레이션 중단" : isStop ? "시퀀스 종료" : "시퀀스 중단";
       const text=el.desktopNavAbortBtn.querySelector(".desktop-nav-abort-label");
-      if(text) text.textContent=isStop && !isAraeaSimulationRunning() ? "END SEQUENCE" : "ABORT";
+      const caption=isStop && !isAraeaSimulationRunning() ? "END SEQUENCE" : "ABORT";
+      const captionChanged=!!text && text.textContent!==caption;
+      if(captionChanged) text.textContent=caption;
       el.desktopNavAbortBtn.setAttribute("aria-label", label);
       el.desktopNavAbortBtn.setAttribute("title", label);
-      if(visible) positionDesktopNavAbortButton();
+      if(visible && (!wasVisible || captionChanged || !canReuseLayout(desktopNavAbortPlacedMs))) positionDesktopNavAbortButton();
     }
 
     function isDesktopControlDrawerOpen(){
@@ -22545,16 +22254,25 @@ function initDesktopSplitEntry(){
       }
     }
 
-    function pauseSequenceFromMobileCard(){
+    async function pauseSequenceFromMobileCard(){
       if(lockoutLatched) return;
       if(currentSt === 2 || currentSt === 3 || localTplusActive){
         showToast("이륙 후에는 일시정지할 수 없습니다\n멈추려면 중단을 누르세요.", "notice");
         return;
       }
       const cdMs = getCountdownDurationMs();
+      const wasWaiting = userWaitingLocal;
       userWaitingLocal = true;
-      sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
-      showToast("보드에 일시정지를 요청했습니다", "info", {key:"mobile-sequence-pause"});
+      const result = await sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
+      if(result && result.ok){
+        showToast(t("pauseRequestedToast"), "info", {key:"mobile-sequence-pause"});
+        return;
+      }
+      // The countdown may still run, so the screen must not show it as waiting.
+      if(!wasWaiting) userWaitingLocal = false;
+      setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
+      addLogLine(t("pauseFailedLog"), "ERR");
+      if(!wasRefusalExplained(result)) showToast(t("pauseFailedToast"), "error", {key:"mobile-sequence-pause", duration:7000});
     }
 
     function stopSequenceFromMobileCard(){
@@ -22593,7 +22311,6 @@ function bindPlatformLayoutEvents(scope){
     syncDesktopGyroPreviewMount();
     syncCameraMapPreviewMount();
     syncMobileMapPreviewMount();
-    resizeMobileMockup3d();
     if(gyroGl){
       resizeGyroGl();
       renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
@@ -22671,7 +22388,7 @@ function bindPlatformLayoutEvents(scope){
     // =====================
     // 캔버스 DPR 보정
     // =====================
-    function ensureCanvasSize(canvas){
+    function measureCanvas(canvas){
       const rect = canvas.getBoundingClientRect();
       if(rect.width < 2 || rect.height < 2 || canvas.offsetParent === null){
         return null;
@@ -22696,6 +22413,15 @@ function bindPlatformLayoutEvents(scope){
       const cssW = Math.max(160, (fixedW && fixedW > 0) ? fixedW : Math.floor(parentContentWidth || rect.width || 200));
       const fixedH = canvas.dataset.fixedHeight ? Number(canvas.dataset.fixedHeight) : null;
       const cssH = Math.max(180, (fixedH && fixedH > 0) ? fixedH : (rect.height || 220));
+      return {cssW, cssH};
+    }
+    // A hidden canvas has no size and is not drawn.
+    function ensureCanvasSize(canvas){
+      if(!canvas._measured || !canReuseLayout(canvas._measured.atMs)){
+        canvas._measured = {size:measureCanvas(canvas), atMs:performance.now()};
+      }
+      if(!canvas._measured.size) return null;
+      const {cssW, cssH} = canvas._measured.size;
       const dpr  = window.devicePixelRatio || 1;
 
       if(canvas._cssW!==cssW || canvas._cssH!==cssH || canvas._dpr!==dpr){
@@ -23464,9 +23190,13 @@ function bindPlatformLayoutEvents(scope){
           {short:"G", color:"#38bdf8"},
           {short:"추력", color:"#f59e0b"}
         ];
-        el.mobileChartPreviewLegend.innerHTML = legendDefs.map(def=>
+        const html = legendDefs.map(def=>
           '<span><i style="--legend-color:' + def.color + '"></i>' + def.short + '</span>'
         ).join("");
+        if(el.mobileChartPreviewLegend._html !== html){
+          el.mobileChartPreviewLegend._html = html;
+          el.mobileChartPreviewLegend.innerHTML = html;
+        }
       }
       if(!hasSelection || !online){
         if(el.mobileChartPreviewCanvas) drawMobileChartPreviewDefault(el.mobileChartPreviewCanvas);
@@ -32178,7 +31908,17 @@ function bindPlatformLayoutEvents(scope){
       };
     }
 
+    // A forced refresh comes from a replay jump or a page change, so it reads every size again.
     function onIncomingSample(data, srcTag, opts){
+      sampleRenderPass = !(opts && opts.forceUi);
+      try{
+        processIncomingSample(data, srcTag, opts);
+      }finally{
+        sampleRenderPass = false;
+      }
+    }
+
+    function processIncomingSample(data, srcTag, opts){
       const src = String(srcTag || "").toUpperCase();
       const isReplaySample = (src === "REPLAY");
       const sampleOptions = opts || {};
@@ -36838,9 +36578,19 @@ function bindPlatformLayoutEvents(scope){
       missionStandbyUiActive=false;
       lpLastSentSec=3;
       setOverlayVisible(confirmOverlayEl, true);
+      prepareBoardCountdown();
+    }
+
+    // The instruction for the long press follows once the board knows about the countdown.
+    async function prepareBoardCountdown(){
       const cdMs = getCountdownDurationMs();
-      sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
-      showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
+      const result = await sendCommand({http:"/precount?uw=1&cd="+cdMs, ser:"PRECOUNT 1 "+cdMs}, false);
+      const ok = !!(result && result.ok);
+      if(!ok) addLogLine(t("precountFailedLog"), "ERR");
+      // Closed meanwhile, or the long press has ended and reports its own result.
+      if(!userWaitingLocal || wasRefusalExplained(result)) return;
+      if(ok) showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
+      else showToast(t("precountFailedToast"), "error", {key:"precount-failed", duration:7000});
     }
 
     // Says that the countdown was requested only when the command went out.
@@ -36853,7 +36603,7 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       addLogLine(t("countdownStartFailedLog"), "ERR");
-      if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
+      if(wasRefusalExplained(result)) return;
       const http = result && result.httpResult;
       showToast(http && http.status >= 400
         ? t("countdownStartRefusedToast", {reason:noticeReason(http.reason)})
@@ -44135,6 +43885,11 @@ function bindPlatformLayoutEvents(scope){
       return true;
     }
 
+    // sendCommand itself tells the operator about a lockout or a command that is not allowed now.
+    function wasRefusalExplained(result){
+      return !!result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "");
+    }
+
     async function sendCommand(cmd, logIt){
       if(simEnabled){
         handleSimCommand(cmd);
@@ -45002,7 +44757,6 @@ function bindPlatformLayoutEvents(scope){
       el.cameraMapMount = document.getElementById("cameraMapMount");
       el.mobilePreviewCarousel = document.getElementById("mobilePreviewCarousel");
       el.mobileMapPreviewMount = document.getElementById("mobileMapPreviewMount");
-      el.mobileMockupCanvas = document.getElementById("mobileMockupCanvas");
       el.mobilePreviewDots = document.querySelectorAll(".mobile-preview-dots span");
       el.mobileChartPreviewSlide = document.querySelector(".mobile-chart-preview-slide");
       el.mobileChartSelectBtn = document.getElementById("mobileChartSelectBtn");
@@ -45019,7 +44773,6 @@ function bindPlatformLayoutEvents(scope){
       cacheReplayPickerElements();
       initMobilePreviewCarousel();
       initMobileChartPicker();
-      initMobileMockup3d();
       el.statusMapCoordText = document.getElementById("statusMapCoordText");
       el.statusMapZoomText = document.getElementById("statusMapZoomText");
       el.statusMapExpandBtn = document.getElementById("statusMapExpandBtn");
@@ -45934,13 +45687,9 @@ function bindPlatformLayoutEvents(scope){
     function bindSafetyAndSerialToggles(){
       if(el.relaySafeToggle){
         el.relaySafeToggle.addEventListener("change",()=>{
-          relaySafeEnabled = !!el.relaySafeToggle.checked;
-          uiSettings.relaySafe = relaySafeEnabled;
-          saveSettings();
-          
-          sendCommand({http:"/set?rs="+(relaySafeEnabled?1:0), ser:"RS "+(relaySafeEnabled?1:0)}, true);
-          showToast(relaySafeEnabled ? t("relaySafeOnToast") : t("relaySafeOffToast"),
-            relaySafeEnabled?"info":"warn",{key:"relay-safe-toggle"});
+          saveBoardSwitch(el.relaySafeToggle, "relaySafe", (value)=>({http:"/set?rs="+value, ser:"RS "+value}), (on)=>{
+            showToast(on ? t("relaySafeOnToast") : t("relaySafeOffToast"), on ? "info" : "warn", {key:"relay-safe-toggle"});
+          });
         });
       }
 
@@ -46074,32 +45823,20 @@ function bindPlatformLayoutEvents(scope){
       }
       if(el.muteModeToggle){
         el.muteModeToggle.addEventListener("change",()=>{
-          const muteEnabled = !!el.muteModeToggle.checked;
-          uiSettings.muteMode = muteEnabled;
-          saveSettings();
-          sendCommand({http:"/set?mute="+(muteEnabled?1:0), ser:"/set?mute="+(muteEnabled?1:0)}, true);
-          showToast(
-            muteEnabled ? "무음 모드를 켰습니다\n버저 소리가 나지 않습니다." : "무음 모드를 껐습니다\n버저 소리가 납니다.",
-            "info",
-            {key:"mute-mode-toggle"}
-          );
+          saveBoardSwitch(el.muteModeToggle, "muteMode", (value)=>({http:"/set?mute="+value, ser:"/set?mute="+value}), (on)=>{
+            showToast(
+              on ? "무음 모드를 켰습니다\n버저 소리가 나지 않습니다." : "무음 모드를 껐습니다\n버저 소리가 납니다.",
+              "info",
+              {key:"mute-mode-toggle"}
+            );
+          });
         });
       }
       if(el.rollControlToggle){
         el.rollControlToggle.addEventListener("change",()=>{
-          const enabled = !!el.rollControlToggle.checked;
-          uiSettings.rollControl = enabled;
-          saveSettings();
-          if(acknowledgeWelcomeMissionLocalSave()) return;
-          sendCommand({
-            http:"/set?roll_control="+(enabled?1:0),
-            ser:"/set?roll_control="+(enabled?1:0)
-          }, true);
-          showToast(
-            enabled ? "롤 제어를 켰습니다" : "롤 제어를 껐습니다",
-            "info",
-            {key:"roll-control-toggle"}
-          );
+          saveBoardSwitch(el.rollControlToggle, "rollControl", (value)=>({http:"/set?roll_control="+value, ser:"/set?roll_control="+value}), (on)=>{
+            showToast(on ? "롤 제어를 켰습니다" : "롤 제어를 껐습니다", "info", {key:"roll-control-toggle"});
+          });
         });
       }
     }
@@ -48345,8 +48082,14 @@ function bindPlatformLayoutEvents(scope){
       return clampToRange(range, isNaN(parsed) ? fallback : parsed);
     }
 
-    // The board keeps this time. When it did not arrive there, the app returns to the previous one instead of showing
-    // a time that the board does not use.
+    // The board keeps these settings. When one did not arrive there, the app returns to the previous value instead of
+    // showing one that the board does not use.
+    function reportBoardSettingNotSaved(command, result){
+      addLogLine("Board setting not saved :: " + command.http, "ERR");
+      if(wasRefusalExplained(result)) return;
+      showToast(t("boardSettingNotSavedToast"), "error", {key:"board-setting-not-saved", duration:6000});
+    }
+
     async function saveBoardTime(key, value, command, changedTextKey){
       const before = uiSettings[key];
       const store = (next)=>{
@@ -48359,13 +48102,34 @@ function bindPlatformLayoutEvents(scope){
       const result = await sendCommand(command, false);
       if(!result || !result.ok){
         if(uiSettings[key] === value) store(before);
-        addLogLine("Board setting not saved :: " + command.http, "ERR");
-        if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
-        showToast(t("boardTimeNotSavedToast"), "error", {key:"board-time-not-saved", duration:6000});
+        reportBoardSettingNotSaved(command, result);
         return;
       }
       if(before !== value) showToast(t(changedTextKey, {from:before, to:value, safety:safetyLineSuffix()}),"notice");
       addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+    }
+
+    // The same for a switch. It stays locked until the board has answered, so quick clicks cannot overtake each other.
+    // Only the switch is set back: other fields of the page may hold values that are not saved yet.
+    async function saveBoardSwitch(toggle, key, commandFor, announce){
+      const on = !!toggle.checked, command = commandFor(on ? 1 : 0);
+      uiSettings[key] = on;
+      saveSettings();
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      toggle.disabled = true;
+      let result = null;
+      try{
+        result = await sendCommand(command, true);
+      }finally{
+        toggle.disabled = false;
+      }
+      if(result && result.ok) return announce(on);
+      if(uiSettings[key] === on){
+        uiSettings[key] = !on;
+        saveSettings();
+      }
+      toggle.checked = !!uiSettings[key];
+      reportBoardSettingNotSaved(command, result);
     }
 
     async function applyIgnitionTime(){
@@ -49006,7 +48770,6 @@ function bindPlatformLayoutEvents(scope){
         syncDesktopGyroPreviewMount();
         syncCameraMapPreviewMount();
         syncMobileMapPreviewMount();
-        resizeMobileMockup3d();
         if(isMobileLayout()){
           hideControlsModal();
           if(el.controlsCard){
