@@ -72,7 +72,7 @@ function initMissionOperations(appScope) {
       phase = String(
         data.flight_phase ||
           { 0: 'PRE_FLIGHT', 1: 'POWERED_FLIGHT', 2: 'COASTING', 3: 'DESCENT', 4: 'LANDED' }[
-            Number(data.flightPhaseCode ?? data.flight_phase_code)
+            Number(data.flightPhaseCode ?? data.flight_phase_code ?? NaN)
           ] ||
           {
             powered: 'POWERED_FLIGHT',

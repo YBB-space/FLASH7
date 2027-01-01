@@ -357,6 +357,7 @@ if (typeof window !== "undefined") {
     const GYRO_FUSION_GPS_MIN_ACCURACY_M = 0.18;
     const GYRO_FUSION_GPS_MAX_ACCURACY_M = 35;
     const GYRO_FUSION_GPS_STALE_MS = 2200;
+    const GYRO_FUSION_PAD_GPS_ALPHA = 0.2; // share of each new fix while the vehicle stands on the pad
     const GYRO_FUSION_BARO_STALE_MS = 1200;
     const GYRO_FUSION_STATIONARY_HOLD_MS = 320;
     const GYRO_FUSION_MAX_SPEED_MPS = 420;
@@ -655,7 +656,6 @@ if (typeof window !== "undefined") {
     }
     let rxHzWindow = 0;
     let sampleRateHzWindow = 0;
-    let gyroLastUiMs = 0;
     let liveGyroRenderRaf = 0;
     let liveGyroLastRateY = 0;
     let offlineGyroPreviewRenderRaf = 0;
@@ -674,6 +674,7 @@ if (typeof window !== "undefined") {
     const gyroRocketMeshPromises = new Map();
     let gyroRocketMeshKey = "";
     let gyroViewportBindingsReady = false;
+    let gyroContextLossBound = false;
     const gyroCameraState = {
       yawDeg: GYRO_CAMERA_DEFAULT.yawDeg,
       pitchDeg: GYRO_CAMERA_DEFAULT.pitchDeg,
@@ -825,9 +826,9 @@ if (typeof window !== "undefined") {
         data.attitude_q ?? data.attitudeQuat ?? null
       );
       if(firmwareQuat) state.attitudeQuat = firmwareQuat.slice();
-      const rollDeg = Number(data.gr ?? data.gyro_roll_deg ?? data.roll_deg);
-      const pitchDeg = Number(data.gp ?? data.gyro_pitch_deg ?? data.pitch_deg);
-      const yawDeg = Number(data.gyw ?? data.gyro_yaw_deg ?? data.yaw_deg);
+      const rollDeg = firstFiniteNumber([data.gr, data.gyro_roll_deg, data.roll_deg]);
+      const pitchDeg = firstFiniteNumber([data.gp, data.gyro_pitch_deg, data.pitch_deg]);
+      const yawDeg = firstFiniteNumber([data.gyw, data.gyro_yaw_deg, data.yaw_deg]);
       if(isFinite(rollDeg) && isFinite(pitchDeg) && isFinite(yawDeg)){
         // Keep the vehicle-preview transform separate from the quaternion used
         // by trajectory physics. Ground/relay telemetry previously rendered
@@ -1210,7 +1211,6 @@ if (typeof window !== "undefined") {
       return quatNormalize(quatMul(gyroUiAttitudeQuat, baseQuat));
     }
     function resetGyroAttitudeState(){
-      gyroLastUiMs = 0;
       gyroAttitudeLastMs = 0;
       gyroAttitudeReady = false;
       gyroYawDeg = 0;
@@ -1470,7 +1470,10 @@ if (typeof window !== "undefined") {
         }
         return null;
       })();
-      gyroRocketMeshPromises.set(profile.key,promise);return promise;
+      gyroRocketMeshPromises.set(profile.key,promise);
+      // A failed load is not kept, so that the next request tries again.
+      promise.catch(()=>null).then(mesh=>{if(!mesh && gyroRocketMeshPromises.get(profile.key)===promise)gyroRocketMeshPromises.delete(profile.key);});
+      return promise;
     }
     function syncGyroRocketMesh(){
       if(!gyroGl) return;
@@ -1792,7 +1795,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       freezeGyroSceneCamera();
       const basis = getGyroCameraBasis();
       const fov = gyroGl ? gyroGl.fov || GYRO_FOV_DEG : GYRO_FOV_DEG;
-      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.height : 240));
+      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.canvas.clientHeight : 240));
       const sx = -dxPx * pxToWorld;
       const sy = dyPx * pxToWorld;
       gyroCameraState.panX += (basis.right[0] * sx) + (basis.up[0] * sy);
@@ -1881,11 +1884,18 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         requestGyroSceneRender();
       };
       bindGyroSceneControls();
-      const closeExpandedMapFromGyro = (ev)=>{
-        if(ev){
+      // A pointer acts at once. The click that follows it is ignored; one from the keyboard has no pointer and counts.
+      const bindPress = (button, run)=>{
+        if(!button) return;
+        const press = (ev)=>{
           ev.preventDefault();
           ev.stopPropagation();
-        }
+          run();
+        };
+        button.addEventListener("pointerdown", press);
+        button.addEventListener("click", (ev)=>{ if(ev.detail === 0) press(ev); });
+      };
+      const closeExpandedMapFromGyro = ()=>{
         if(!isStatusMapViewportExpanded()) return;
         setStatusMapViewportExpanded(false);
         redraw();
@@ -1900,33 +1910,13 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         redraw();
         return true;
       };
-      if(el.gyro3dExpandBtn){
-        const toggleExpandedFromButton = (ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          if(isGyroViewportExpanded()){
-            setGyroViewportExpanded(false);
-          }else{
-            setGyroViewportExpanded(true);
-          }
-          redraw();
-        };
-        el.gyro3dExpandBtn.addEventListener("pointerdown", toggleExpandedFromButton);
-      }
-      if(el.gyro3dMapCloseBtn){
-        el.gyro3dMapCloseBtn.addEventListener("pointerdown", (ev)=>{
-          closeExpandedMapFromGyro(ev);
-        });
-      }
-      
-      if(el.statusMapReturnGyroBtn){
-        el.statusMapReturnGyroBtn.addEventListener("pointerdown", (ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          scrollMobilePreviewTo(0);
-        });
-      }
-      
+      bindPress(el.gyro3dExpandBtn, ()=>{
+        setGyroViewportExpanded(!isGyroViewportExpanded());
+        redraw();
+      });
+      bindPress(el.gyro3dMapCloseBtn, closeExpandedMapFromGyro);
+      bindPress(el.statusMapReturnGyroBtn, ()=>scrollMobilePreviewTo(0));
+
       const canControl = ()=>{
         const isGyroDashboard = document.body.classList.contains("camera-gyro-plus-layout") &&
           view.classList.contains("is-camera-gyro-plus-mounted");
@@ -1972,6 +1962,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       document.addEventListener("keydown", (ev)=>{
         if(!isGyroViewportExpanded()) return;
+        if(ev.metaKey || ev.ctrlKey || ev.altKey) return; // browser shortcuts such as page zoom
         if(ev.key === "Escape"){
           if(alarmHistoryIsOpen() || controlCenterIsOpen()) return;
           setGyroViewportExpanded(false);
@@ -2145,6 +2136,21 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       gyroViewportBindingsReady = true;
     }
 
+    // The browser may take the 3D context away, for example from a phone page in the background. Without these handlers
+    // the 3D view would stay empty until the page is loaded again.
+    function bindGyroContextLoss(canvas){
+      canvas.addEventListener("webglcontextlost", (ev)=>{
+        ev.preventDefault(); // asks for the context to be given back
+        gyroGl = null;
+        gyroTerrainState.requestToken++;
+        gyroTerrainState.status = "idle"; // its shapes and pictures were on the graphics card
+      });
+      canvas.addEventListener("webglcontextrestored", ()=>{
+        initGyroGl();
+        requestGyroSceneRender();
+      });
+    }
+
     function initGyroGl(){
       if(!el.gyroGl) return;
       let gl = null;
@@ -2297,7 +2303,11 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       };
       const launchPadOwner=gyroGl;
       window.Flash7.appScope?.add(()=>disposeGyroLaunchPadBuffers(gl,launchPadOwner.launchPad));
-      resetGyroCameraPose(true);
+      if(!gyroContextLossBound){
+        gyroContextLossBound = true;
+        bindGyroContextLoss(el.gyroGl);
+        resetGyroCameraPose(true);
+      }
       bindGyroViewportInteractions();
       resizeGyroGl();
       renderGyroGl(0,0,0);
@@ -2643,8 +2653,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
 
     function readGyroFusionHorizontalVelocity(data){
       if(!data || typeof data !== "object") return null;
-      const east = Number(data.velocity_e_mps ?? data.velocityEastMps ?? data.vel_e_mps ?? data.velEastMps);
-      const north = Number(data.velocity_n_mps ?? data.velocityNorthMps ?? data.vel_n_mps ?? data.velNorthMps);
+      const east = firstFiniteNumber([data.velocity_e_mps, data.velocityEastMps, data.vel_e_mps, data.velEastMps]);
+      const north = firstFiniteNumber([data.velocity_n_mps, data.velocityNorthMps, data.vel_n_mps, data.velNorthMps]);
       if(!isFinite(east) || !isFinite(north)) return null;
       const speed = Math.hypot(east, north);
       if(!isFinite(speed) || speed > GYRO_FUSION_MAX_SPEED_MPS) return null;
@@ -2730,6 +2740,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     function updateGyroFusionGps(geo, data, nowMs, allowPositionCorrection, phase){
       if(!geo) return false;
       const now = nowMs || Date.now();
+      const onPad = phase === FLIGHT_PHASES.PRE_FLIGHT;
       if(gyroPathState.originLat == null || gyroPathState.originLon == null){
         gyroPathState.originLat = geo.lat;
         gyroPathState.originLon = geo.lon;
@@ -2737,6 +2748,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         gyroPathState.gpsOffsetX = gyroPathState.fusionPosX;
         gyroPathState.gpsOffsetY = 0;
         gyroPathState.gpsOffsetZ = gyroPathState.fusionPosZ;
+      }else if(onPad && (geo.lat !== gyroPathState.fusionGpsLastLat || geo.lon !== gyroPathState.fusionGpsLastLon)){
+        // The launch point is where the vehicle stands before the flight, not where the board was switched on.
+        gyroPathState.originLat += (geo.lat - gyroPathState.originLat) * GYRO_FUSION_PAD_GPS_ALPHA;
+        gyroPathState.originLon += (geo.lon - gyroPathState.originLon) * GYRO_FUSION_PAD_GPS_ALPHA;
       }
       const latAvg = ((geo.lat + gyroPathState.originLat) * 0.5) * DEG_TO_RAD;
       const gpsX = ((geo.lon - gyroPathState.originLon) *
@@ -2778,7 +2793,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         (isFinite(dtSec) ? Math.min(2, dtSec) : 0) * Math.max(12, velocityMps * 0.55)
       );
       const hasPreviousFix = lastMs > 0 && isFinite(gyroPathState.fusionGpsLastX);
-      if(hasPreviousFix && innovationM > gateM){
+      if(!onPad && hasPreviousFix && innovationM > gateM){
         gyroPathState.fusionGpsRejectCount++;
         return false;
       }
@@ -2792,7 +2807,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       gyroPathState.fusionGpsValidMs = Date.now();
       gyroPathState.fusionGpsAccuracyM = accuracyM;
       gyroPathState.fusionGpsRejectCount = 0;
-      if(phase !== FLIGHT_PHASES.PRE_FLIGHT){
+      if(!onPad){
         const rangeFromLaunchM = Math.hypot(
           gpsX - gyroPathState.fusionLaunchAnchorX,
           gpsZ - gyroPathState.fusionLaunchAnchorZ
@@ -3028,11 +3043,11 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     }
     // The altitude chart's value first, then the barometer, then the GPS altitude.
     function feedGyroFusionAltitude(data, geo, canonicalSample, now, phase){
-      const chartAltitudeM = Number(canonicalSample && canonicalSample.altitudeM);
+      const chartAltitudeM = firstFiniteNumber([canonicalSample && canonicalSample.altitudeM]);
       const hasChartAltitude = isFinite(chartAltitudeM);
       let altitudeM = hasChartAltitude ? chartAltitudeM : readGyroFusionBaroAltitude(data);
       if(!isFinite(altitudeM) && geo && isFinite(geo.alt)) altitudeM = geo.alt;
-      const chartVerticalSpeedMps = Number(canonicalSample && canonicalSample.verticalSpeedMps);
+      const chartVerticalSpeedMps = firstFiniteNumber([canonicalSample && canonicalSample.verticalSpeedMps]);
       return updateGyroFusionBaro(
         altitudeM,
         isFinite(chartVerticalSpeedMps) ? chartVerticalSpeedMps : readTelemetryVerticalSpeedMps(data),
@@ -3139,6 +3154,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       gyroPathState.fusionLocalVelX = 0;
       gyroPathState.fusionLocalVelZ = 0;
       gyroPathState.fusionFlightTracking = true;
+      // The trail begins at the pad again; the one of an earlier flight ends here.
+      gyroPathState.points = [];
+      gyroPathState.filteredX = null;
     }
     function holdGyroFusionOnPad(){
       gyroPathState.fusionFlightTracking = false;
@@ -3411,9 +3429,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       attitudeQuatRaw,
       options
     ){
-      const rollDeg = isFinite(rollRaw) ? Number(rollRaw) : NaN;
-      const pitchDeg = isFinite(pitchRaw) ? Number(pitchRaw) : NaN;
-      const yawDeg = isFinite(yawRaw) ? Number(yawRaw) : NaN;
+      const [rollDeg, pitchDeg, yawDeg] = [rollRaw, pitchRaw, yawRaw].map((value)=>firstFiniteNumber([value]));
       if(!isFinite(rollDeg) || !isFinite(pitchDeg) || !isFinite(yawDeg)) return false;
       const now = nowMs || Date.now();
       // New firmware publishes the already calibrated attitude quaternion.
@@ -3516,13 +3532,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const baseResult = {
         current: {x:0, y:initialBase, z:0},
         bounds:{minX:0, maxX:0, minY:initialBase, maxY:initialBase, minZ:0, maxZ:0},
-        trailPos: [],
-        trailCol: [],
-        trailGlowCol: [],
-        trailAuraCol: [],
-        trailHotCol: [],
         trailWorldPoints: [],
-        trailVertexCount: 0,
         lookTarget: {x:0, y:initialBase, z:0},
         cameraDistance: GYRO_CAMERA_DEFAULT.distance
       };
@@ -3624,14 +3634,6 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         });
       }
 
-      const trailPos = [];
-      const trailCol = [];
-      const trailGlowCol = [];
-      const trailAuraCol = [];
-      const trailHotCol = [];
-      const trailR = 0.98;
-      const trailG = 0.24;
-      const trailB = 0.2;
       let minWX = Infinity, minWY = Infinity, minWZ = Infinity;
       let maxWX = -Infinity, maxWY = -Infinity, maxWZ = -Infinity;
 
@@ -3647,11 +3649,6 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         const wy = baseY + (m.y / scaleY);
         const wz = m.z / scaleXZ;
         smoothPath.push({x: wx, y: wy, z: wz, ms:m.ms});
-        trailPos.push(wx, wy, wz);
-        trailCol.push(trailR, trailG, trailB, 0.98);
-        trailGlowCol.push(trailR, trailG, trailB, 0.92);
-        trailAuraCol.push(trailR, trailG, trailB, 0.86);
-        trailHotCol.push(trailR, trailG, trailB, 0.84);
         if(wx < minWX) minWX = wx;
         if(wy < minWY) minWY = wy;
         if(wz < minWZ) minWZ = wz;
@@ -3696,13 +3693,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       return {
         current: currentWorld,
         bounds:{minX:minWX, maxX:maxWX, minY:minWY, maxY:maxWY, minZ:minWZ, maxZ:maxWZ},
-        trailPos,
-        trailCol,
-        trailGlowCol,
-        trailAuraCol,
-        trailHotCol,
         trailWorldPoints: smoothPath,
-        trailVertexCount: Math.floor(trailPos.length / 3),
         lookTarget,
         cameraDistance
       };
@@ -4490,23 +4481,16 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     function scheduleLiveGyroRender(gyroRateY){
       const rateY = Number(gyroRateY);
       if(isFinite(rateY)) liveGyroLastRateY = rateY;
-      if(!gyroGl) return;
       if(liveGyroRenderRaf) return;
       const draw=time=>{
         liveGyroRenderRaf = 0;
-        if(!gyroGl||document.hidden) return;
-        const nowUi = Date.now();
-        const displayPitchDeg = getGyroDisplayPitchDeg();
+        if(document.hidden) return;
         if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        updateLauncherPitchAngle(displayPitchDeg);
-        if(gyroLastUiMs === 0 || (nowUi - gyroLastUiMs) >= 80){
-
-          gyroLastUiMs = nowUi;
-        }
-        if(getGyroPreviewMode()==="3d"&&Date.now()<gyroSceneMotionUntil)liveGyroRenderRaf=requestAnimationFrame(draw);
+        updateLauncherPitchAngle(getGyroDisplayPitchDeg());
+        if(gyroGl&&getGyroPreviewMode()==="3d"&&Date.now()<gyroSceneMotionUntil)liveGyroRenderRaf=requestAnimationFrame(draw);
       };
       liveGyroRenderRaf=requestAnimationFrame(draw);
     }

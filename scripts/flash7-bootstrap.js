@@ -32,6 +32,8 @@
       replayRecentFileSelections = replayRecentFileSelections.slice(0, 8);
     }
     function clearLoadedReplay(){
+      pauseReplayPlayback({silent:true});
+      setActiveDataSource(DATA_SOURCE_LIVE);
       replayState.samples = [];
       replayState.fileName = "";
       replayState.sourceFiles = [];
@@ -50,6 +52,7 @@
       return false;
     }
 
+    let replayLoadSerial = 0;
     async function loadReplayFiles(fileOrFiles){
       const files = Array.from(
         fileOrFiles && typeof fileOrFiles.length === "number" &&
@@ -68,8 +71,10 @@
       cancelReplaySeekProcessing();
 
       if(el.replayFileBtn) el.replayFileBtn.classList.remove("is-dragover");
+      const serial = ++replayLoadSerial;
       try{
         const parsedEntries = await Promise.all(files.map(parseReplayEntry));
+        if(serial !== replayLoadSerial) return; // another file was picked meanwhile
         const selection = buildSynchronizedReplaySelection(parsedEntries);
         const samples = selection.samples;
         const replayDataMode = inferReplayDataMode(samples) || "flight";
@@ -105,6 +110,7 @@
           {key:"replay-load"}
         );
       }catch(err){
+        if(serial !== replayLoadSerial) return;
         const reason = (err && err.message) ? err.message : String(err || "unknown");
         clearLoadedReplay();
         renderReplayAlarmEvents();
@@ -138,7 +144,6 @@
     }
     function clearReplaySelectionForModeChange(){
       if(!Array.isArray(replayState.samples) || !replayState.samples.length) return;
-      pauseReplayPlayback({silent:true});
       clearLoadedReplay();
     }
     function openReplayFileSelection(){
@@ -3034,9 +3039,9 @@
               ev.preventDefault();
               return;
             }
+            missionDragItem = {paletteKind:kind};
             if(ev.dataTransfer){
               ev.dataTransfer.effectAllowed = "copyMove";
-              ev.dataTransfer.setData("text/x-mission-palette-kind", kind);
               ev.dataTransfer.setData("text/plain", "palette:" + kind);
               if(ev.dataTransfer.setDragImage){
                 const ghost = btn.cloneNode(true);
@@ -3056,6 +3061,7 @@
             if(el.missionBlockCanvas) el.missionBlockCanvas.classList.add("drop-active");
           });
           btn.addEventListener("dragend",()=>{
+            missionDragItem = null;
             clearMissionBranchDropActive();
             stopMissionDragAutoScroll();
             if(el.missionBlockList) el.missionBlockList.classList.remove("is-dragging");
@@ -3069,12 +3075,9 @@
       }
       if(el.missionBlockCanvas){
         el.missionBlockCanvas.addEventListener("dragover",(ev)=>{
-          if(!isMissionEditableNow()) return;
-          const paletteKind = missionPaletteKindFromTransfer(ev);
-          const idx = missionDragIndexFromTransfer(ev);
-          if(!paletteKind && idx == null) return;
+          if(!isMissionEditableNow() || !missionDragItem) return;
           missionUpdateDragAutoScroll(ev.clientY);
-          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev));
+          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch());
           missionSetBranchDropActive(branchTarget);
           ev.preventDefault();
           el.missionBlockCanvas.classList.add("drop-active");
@@ -3087,17 +3090,17 @@
           el.missionBlockCanvas.classList.remove("drop-active");
         });
         el.missionBlockCanvas.addEventListener("drop",(ev)=>{
-          if(!isMissionEditableNow()) return;
+          if(!isMissionEditableNow() || !missionDragItem) return;
           stopMissionDragAutoScroll();
           const rowTarget = ev.target && ev.target.closest ? ev.target.closest(".mission-block-row") : null;
           if(rowTarget) return;
-          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev));
+          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch());
           ev.preventDefault();
           clearMissionBranchDropActive();
           el.missionBlockCanvas.classList.remove("drop-active");
           const current = buildMissionBlocksFromUi();
           if(branchTarget){
-            applyMissionBranchDrop(current, ev, branchTarget);
+            applyMissionBranchDrop(current, branchTarget);
             return;
           }
           applyMissionLinearDrop(current, ev);
@@ -3565,12 +3568,16 @@
       const onKeyUp = (ev)=>{
         if(ev.key === "Enter" || ev.key === " ") stop(ev);
       };
+      // In another window or tab the release never arrives here, and the hold would run to its end by itself.
+      const onLeave = ()=>{ if(!completed) cancel(); };
       button.addEventListener("pointerdown", start);
       button.addEventListener("pointerup", stop);
       button.addEventListener("pointercancel", stop);
       button.addEventListener("lostpointercapture", stop);
       button.addEventListener("keydown", onKeyDown);
       button.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", onLeave);
+      document.addEventListener("visibilitychange", onLeave);
       return ()=>{
         cancel();
         button.removeEventListener("pointerdown", start);
@@ -3579,11 +3586,14 @@
         button.removeEventListener("lostpointercapture", stop);
         button.removeEventListener("keydown", onKeyDown);
         button.removeEventListener("keyup", onKeyUp);
+        window.removeEventListener("blur", onLeave);
+        document.removeEventListener("visibilitychange", onLeave);
         setProgress(0);
       };
     }
 
     function askHardwarePyroConfirm(ch, durMs, targetStage){
+      cancelPyroConfirm();
       const pyroInlineOpen = !!(
         el.pyroControlOverlay &&
         !el.pyroControlOverlay.classList.contains("hidden") &&
@@ -3604,6 +3614,7 @@
           const finish = (ok)=>{
             if(settled) return;
             settled = true;
+            pendingPyroConfirm = null;
             disposeHold();
             el.pyroControlConfirmCancel.removeEventListener("click", onCancel);
             el.pyroControlClose.removeEventListener("click", onCancel);
@@ -3614,6 +3625,7 @@
           const onOk = ()=>finish(true);
           const onCancel = ()=>finish(false);
           const onOverlay = (ev)=>{ if(ev.target === el.pyroControlOverlay) finish(false); };
+          pendingPyroConfirm = onCancel;
           disposeHold = bindThreeSecondPyroHold(el.pyroControlConfirmOk, onOk);
           el.pyroControlConfirmCancel.addEventListener("click", onCancel);
           el.pyroControlClose.addEventListener("click", onCancel);
@@ -3659,6 +3671,7 @@
         const finish = (ok)=>{
           if(settled) return;
           settled = true;
+          pendingPyroConfirm = null;
           disposeHold();
           cancelBtn.removeEventListener("click", onCancel);
           overlay.removeEventListener("click", onOverlay);
@@ -3668,6 +3681,7 @@
         const onOk = ()=>finish(true);
         const onCancel = ()=>finish(false);
         const onOverlay = (ev)=>{ if(ev.target === overlay) finish(false); };
+        pendingPyroConfirm = onCancel;
         disposeHold = bindThreeSecondPyroHold(okBtn, onOk);
         cancelBtn.addEventListener("click", onCancel);
         overlay.addEventListener("click", onOverlay);
@@ -3685,17 +3699,7 @@
     async function runHardwarePyroTest(channel, durationOverrideMs){
       if(refuseCommand("/pyro_test")) return;
       const ch = normalizePyroChannel(channel, 1);
-      let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
-      if(!isFinite(durMs)){
-        durMs = Math.round(toFiniteNumber(el.hardwarePyroDurationInput ? el.hardwarePyroDurationInput.value : NaN, NaN));
-      }
-      if(!isFinite(durMs)){
-        durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput ? el.pyroControlDurationInput.value : NaN, NaN));
-      }
-      if(!isFinite(durMs)){
-        durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-      }
-      durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+      const durMs = readPyroTestMs(durationOverrideMs, el.hardwarePyroDurationInput?.value, el.pyroControlDurationInput?.value);
       if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
       if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
       const targetStage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
@@ -3764,11 +3768,7 @@
       });
       if(el.pyroControlDurationInput){
         el.pyroControlDurationInput.addEventListener("blur", ()=>{
-          let durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput.value, NaN));
-          if(!isFinite(durMs)){
-            durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-          }
-          durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+          const durMs = readPyroTestMs(el.pyroControlDurationInput.value);
           el.pyroControlDurationInput.value = String(durMs);
           if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
         });
@@ -3787,11 +3787,7 @@
       if(el.pyroControlRunBtn){
         el.pyroControlRunBtn.addEventListener("click", async ()=>{
           const ch = pyroControlSelectedChannel;
-          let durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput ? el.pyroControlDurationInput.value : NaN, NaN));
-          if(!isFinite(durMs)){
-            durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-          }
-          durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+          const durMs = readPyroTestMs(el.pyroControlDurationInput?.value);
           if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
           if(el.hardwarePyroDurationInput){
             el.hardwarePyroDurationInput.value = String(durMs);
@@ -3962,16 +3958,26 @@
       await saveBoardTime("countdownSec", cdSec, {http:"/set?cd_ms="+(cdSec*1000), ser:"CDMS "+(cdSec*1000)}, "countdownChangedToast");
     }
 
-    function applyDaqSequencePyroChannel(){
+    async function applyDaqSequencePyroChannel(){
       if(!uiSettings || !el.daqSequencePyroSelect) return;
+      if(refuseCommand("/set?daq_seq_pyro=")) return applySettingsToUI();
       const before = normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1);
       const next = normalizePyroChannel(el.daqSequencePyroSelect.value, before);
-      el.daqSequencePyroSelect.value = String(next);
-      uiSettings.daqSequencePyroChannel = next;
-      saveSettings();
-      applySettingsToUI();
+      const store = (channel)=>{
+        uiSettings.daqSequencePyroChannel = channel;
+        saveSettings();
+        applySettingsToUI();
+      };
+      store(next);
       if(acknowledgeWelcomeMissionLocalSave()) return;
-      syncDaqSequencePyroChannelToBoard(false);
+      // Without a board the channel is kept: the app sends it whenever it connects.
+      const reply = isVerifiedBoardTransportConnected() ? await syncDaqSequencePyroChannelToBoard(false) : null;
+      if(reply && !reply.ok){
+        if(uiSettings.daqSequencePyroChannel === next) store(before);
+        // A refusal has been explained; here the command did not get through.
+        if(!reply.refused) reportBoardSettingNotSaved({http:"/set?daq_seq_pyro=" + next}, reply);
+        return;
+      }
       if(before !== next){
         showToast("점화 채널을 바꿨습니다\nDAQ 시퀀스에서 파이로 CH" + next + "을 사용합니다.", "info", {key:"daq-sequence-pyro-channel"});
         addLogLine("DAQ sequence pyro -> CH" + next, "CFG");
@@ -3981,16 +3987,24 @@
     async function applyMissionTimingSettings(){
       if(!uiSettings) return;
       if(refuseCommand("/set?mission_timing=")) return applySettingsToUI();
+      const before = Object.fromEntries(MISSION_BOARD_SETTINGS.map(({key})=>[key, uiSettings[key]]));
       MISSION_BOARD_SETTINGS.forEach((setting)=>{
-        const parsed = Number(el[setting.input] && el[setting.input].value);
-        uiSettings[setting.key] = clampToRange(setting, isFinite(parsed) ? parsed : setting.fallback);
+        uiSettings[setting.key] = clampToRange(setting, firstFiniteNumber([el[setting.input]?.value, before[setting.key], setting.fallback]));
       });
+      const sent = Object.fromEntries(MISSION_BOARD_SETTINGS.map(({key})=>[key, uiSettings[key]]));
       const query = MISSION_BOARD_SETTINGS.map(({key, wire})=>wire + "=" + uiSettings[key]).join("&");
       saveSettings();
       applySettingsToUI();
       if(acknowledgeWelcomeMissionLocalSave()) return;
-      const result = await sendCommand({http:"/set?" + query, ser:"/set?" + query}, false);
-      showToast(result && result.ok ? "미션 설정을 보드에 저장했습니다" : "미션 설정이 저장됐는지 확인하지 못했습니다\n보드 연결을 확인하고 다시 저장하세요.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
+      const command = {http:"/set?" + query, ser:"/set?" + query};
+      const result = await sendCommand(command, false);
+      if(result && result.ok) return showToast("미션 설정을 보드에 저장했습니다", "success", {key:"mission-timing-save"});
+      if(MISSION_BOARD_SETTINGS.every(({key})=>uiSettings[key] === sent[key])){
+        Object.assign(uiSettings, before);
+        saveSettings();
+        applySettingsToUI();
+      }
+      reportBoardSettingNotSaved(command, result);
     }
 
     function bindTimingAndUnitSettings(){
@@ -4239,17 +4253,7 @@
       }
       if(el.flashLinkDataModeSelect){
         el.flashLinkDataModeSelect.addEventListener("change",()=>{
-          if(!uiSettings) return;
-          const before = normalizeDataModeValue(uiSettings.flashLinkDataMode, "flight");
-          const next = normalizeDataModeValue(el.flashLinkDataModeSelect.value, before);
-          uiSettings.flashLinkDataMode = next;
-          saveSettings();
-          applySettingsToUI();
-          if(before !== next){
-            syncFlashLinkDataModeToBoard(false);
-            const modeLabel = next === "flight" ? t("flashLinkDataModeFlight") : t("flashLinkDataModeDaq");
-            showToast("무선 데이터 모드를 바꿨습니다\n" + modeLabel, "info");
-          }
+          void changeFlashLinkDataMode(el.flashLinkDataModeSelect.value);
         });
       }
     }
@@ -4337,6 +4341,15 @@
             node.addEventListener(evName,(ev)=>{ ev.preventDefault(); node.classList.remove("pressed"); stopLauncherHold(dir); },{passive:false});
           });
         };
+
+        // In another window the release never arrives here. The automatic move has its own limits.
+        const stopLeftLauncherHold = ()=>{
+          if(launcherAutoActive) return;
+          stopLauncherHold("up");
+          stopLauncherHold("down");
+        };
+        window.addEventListener("blur", stopLeftLauncherHold);
+        document.addEventListener("visibilitychange", stopLeftLauncherHold);
 
         bindLauncherHold(launcherUpBtn, "up");
         bindLauncherHold(launcherDownBtn, "down");

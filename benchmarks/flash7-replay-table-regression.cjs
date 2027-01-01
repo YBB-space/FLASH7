@@ -67,4 +67,24 @@ assert.throws(()=>build([]), /시트에 데이터가 없습니다/);
 assert.throws(()=>build([["foo", "bar"], [1, 2]]), /리플레이 컬럼을 찾지 못했습니다/);
 assert.throws(()=>build([["time_s", "thrust"], [1, ""]]), /리플레이 가능한 샘플이 없습니다/);
 
-console.log("Replay table regression: PASS (header search, units, time, gaps, missing channels)");
+// What kind of record it is: a thrust test stays a thrust test, an old flight file without phases is still a flight.
+const between = (start, end)=>source.slice(source.indexOf(start), source.indexOf(end));
+const judge = vm.createContext({FLIGHT_PHASE_CODE_NAMES:["PRE_FLIGHT", "POWERED_FLIGHT", "COASTING", "DESCENT", "LANDED"], REPLAY_SEQUENCE_STATE_TPLUS:3, replayState:{samples:[]}});
+vm.runInContext(between("const REPLAY_FLIGHT_ALTITUDE_M", "function parseReplayRecordingStartMs") + between("function findReplayLaunchTimeMs", "function findReplayLaunchIndex"), judge);
+const kindOf = (rows)=>judge.inferReplayDataMode(build(rows));
+assert.equal(kindOf([["time_s", "thrust"], [0, 1], [.1, 200], [.2, 300]]), "daq");
+assert.equal(kindOf([["time_s", "thrust", "altitude_m"], [0, 1, .4], [.1, 200, -.3], [.2, 300, ""]]), "daq");
+assert.equal(kindOf([["time_s", "ax", "altitude_m"], [0, 1, 0], [.1, 5, 40], [.2, 5, 900]]), "flight");
+assert.equal(kindOf([["time_s", "thrust", "flight_phase_code"], [0, 1, 0], [.1, 2, 1]]), "flight");
+assert.equal(judge.inferReplayDataMode([]), null);
+
+// The launch time: the T+ state first, then powered flight, a positive mission time, and the last countdown value.
+const launchOf = (...samples)=>{ judge.replayState.samples = samples.map(([tsMs, sample])=>({tsMs, sample})); return judge.findReplayLaunchTimeMs(); };
+assert.equal(launchOf([1000, {st:2, td:-500}], [2000, {st:3, td:400}]), 1600);
+assert.equal(launchOf([1000, {st:null, td:null, flight_phase_code:0}], [2000, {st:null, td:null, flight_phase_code:1}]), 2000);
+assert.equal(launchOf([1000, {td:0}], [2000, {td:300}]), 1700);
+assert.equal(launchOf([1000, {td:-5000}], [2000, {td:-4000}]), 6000);
+assert.ok(Number.isNaN(launchOf([1000, {td:null, st:null, flight_phase_code:null}])));
+assert.ok(Number.isNaN(launchOf()));
+
+console.log("Replay table regression: PASS (header search, units, time, gaps, missing channels, kind of record, launch time)");

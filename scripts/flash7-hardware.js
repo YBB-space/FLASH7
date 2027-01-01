@@ -488,7 +488,7 @@
       resetLoadcellStabilityTracking();
       setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_STABILIZE);
       const seedValue = loadcellTelemetryHasRaw ? lastLoadcellRaw : lastThrustKgf;
-      if(isFinite(Number(seedValue))){
+      if(seedValue != null && isFinite(Number(seedValue))){
         requestAnimationFrame(()=>updateLoadcellStabilityState(Number(seedValue)));
       }
     }
@@ -587,7 +587,7 @@
       startLoadcellStabilizationStep();
       requestAnimationFrame(()=>{
         refreshLoadcellInputPreview();
-        if(isFinite(Number(initialDisplayValue))){
+        if(initialDisplayValue != null && isFinite(Number(initialDisplayValue))){
           updateLoadcellStabilityState(Number(initialDisplayValue));
         }
       });
@@ -660,6 +660,7 @@
         return {ok:res.ok, reason:text || ("HTTP " + res.status)};
       }catch(e){ return {ok:false, reason:e && e.message ? e.message : "NETWORK_ERROR"}; }
     }
+    const WEATHER_TIMEOUT_MS = 8000;
     async function runIntelligentCalibration(){
       if(refuseCommand("/baro_reference")) return;
       const status = el.intelligentCalibrationStatus;
@@ -676,9 +677,11 @@
           if(status) status.textContent = "현재 좌표의 해면기압을 조회하는 중…";
           try{
             const weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(lat.toFixed(6)) + "&longitude=" + encodeURIComponent(lon.toFixed(6)) + "&current=pressure_msl&timezone=auto";
-            const weatherRes = await fetch(weatherUrl, {cache:"no-store"});
-            if(!weatherRes.ok) throw new Error("기상 데이터 HTTP " + weatherRes.status);
-            const weather = await weatherRes.json();
+            const weather = await withRequestTimeout(WEATHER_TIMEOUT_MS, async (limit)=>{
+              const weatherRes = await fetch(weatherUrl, Object.assign({cache:"no-store"}, limit));
+              if(!weatherRes.ok) throw new Error("기상 데이터 HTTP " + weatherRes.status);
+              return await weatherRes.json();
+            });
             hpa = Number(weather && weather.current && weather.current.pressure_msl);
             if(!isFinite(hpa) || hpa < 850 || hpa > 1100) throw new Error("유효한 해면기압을 받지 못했습니다.");
             if(status) status.textContent = "기준기압 " + hpa.toFixed(1) + " hPa 저장 및 자이로 영점 보정 중…";
@@ -923,6 +926,15 @@
       updateNavActionState();
     }
     let pyroControlSelectedChannel = 1;
+    // Answers the open "really fire?" question with no. Only one may be open: two would fire with a single hold.
+    let pendingPyroConfirm = null;
+    function cancelPyroConfirm(){
+      if(pendingPyroConfirm) pendingPyroConfirm();
+    }
+    // The first duration that is filled in, else the stored ignition time. An empty field is not zero.
+    function readPyroTestMs(...fields){
+      return clampToRange(PYRO_TEST_MS_RANGE, firstFiniteNumber([...fields, uiSettings && uiSettings.ignDurationMs, 1000]));
+    }
     function syncPyroControlChannelUi(channel){
       pyroControlSelectedChannel = normalizePyroChannel(channel, pyroControlSelectedChannel || 1);
       markActiveButtons(document.querySelectorAll("[data-pyro-modal-channel]"), (button)=>
@@ -935,11 +947,7 @@
     function syncPyroControlDurationFromHardware(){
       if(!el.pyroControlDurationInput) return;
       const raw = el.hardwarePyroDurationInput ? el.hardwarePyroDurationInput.value : el.pyroControlDurationInput.value;
-      let durMs = Math.round(toFiniteNumber(raw, NaN));
-      if(!isFinite(durMs)){
-        durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-      }
-      durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+      const durMs = readPyroTestMs(raw);
       el.pyroControlDurationInput.value = String(durMs);
       if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
     }
@@ -948,13 +956,13 @@
       if(isMobileLayout() && el.mobileControlsPanel){
         hideMobileControlsPanel();
       }
-      if(el.pyroControlDialog) el.pyroControlDialog.classList.remove("is-confirming");
+      cancelPyroConfirm();
       syncPyroControlDurationFromHardware();
       syncPyroControlChannelUi(pyroControlSelectedChannel);
       setOverlayVisible(el.pyroControlOverlay, true);
     }
     function hidePyroControl(){
-      if(el.pyroControlDialog) el.pyroControlDialog.classList.remove("is-confirming");
+      cancelPyroConfirm();
       setOverlayVisible(el.pyroControlOverlay, false);
       updateNavActionState();
     }
@@ -1014,6 +1022,8 @@
     const LAUNCHER_AUTO_STOP_DEG = 115;
     const LAUNCHER_AUTO_DATA_TIMEOUT_MS = 1500; // Wi-Fi polling delivers about two samples per second
     function launcherStep(dir){
+      // A lockout or the safety mode may begin while the button is held.
+      if(lockoutLatched || !canOperateLauncher()) return stopLauncherHold(dir);
       sendCommand({http:"/launcher?dir="+dir, ser:"LAUNCHER "+dir.toUpperCase()}, false);
     }
     function startLauncherHold(dir){

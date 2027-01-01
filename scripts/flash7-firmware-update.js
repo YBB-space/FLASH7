@@ -35,6 +35,11 @@
     let firmwareUpdateBundledLoadPromise = null;
     let firmwareUpdateBundledLoading = false;
     let firmwareUpdateFileSource = "none";
+    let firmwareUpdateConfirmedTransport = "";
+    // The radio transfer runs on the boards; the app only watches it. Single lost answers do not end it.
+    const FIRMWARE_UPDATE_REMOTE_MAX_MISSED = 5;
+    const FIRMWARE_UPDATE_REMOTE_IDLE_MS = 90000;
+    const FIRMWARE_UPDATE_MAX_STALLS = 5;
 
     function isFirmwareUpdateOpen(){
       return !!(
@@ -87,7 +92,7 @@
       if(next !== "local" && !firmwareUpdateGroundRole()) return;
       if(next === "stage2" && !flashLinkUiStage2Mode) return;
       firmwareUpdateTarget = next;
-      firmwareUpdateValidationError = "";
+      if(firmwareUpdateBuffer) firmwareUpdateValidationError = ""; // a file that was rejected stays rejected
       setFirmwareUpdateBlockedVisible(false);
       updateFirmwareUpdateUi();
     }
@@ -341,6 +346,7 @@
           ? firmwareUpdateFile.name + " · " + formatFirmwareBytes(firmwareUpdateFile.size)
           : "--";
       }
+      firmwareUpdateConfirmedTransport = firmwareUpdateTransportLabel();
       setFirmwareUpdateConfirmVisible(true);
     }
 
@@ -391,6 +397,7 @@
           }
           const manifest = await responses[0].json();
           const blob = await responses[1].blob();
+          if(firmwareUpdateFile) return true; // the operator has chosen a file in the meantime
           const name = String(manifest.file || "firmware.bin");
           const file = new File([blob], name, {type:"application/octet-stream"});
           await selectFirmwareUpdateFile(file, {
@@ -399,6 +406,7 @@
           });
           return true;
         }catch(error){
+          if(firmwareUpdateFile) return false;
           firmwareUpdateValidationError = error && error.message
             ? String(error.message)
             : "프로젝트 기본 펌웨어를 불러오지 못했습니다.";
@@ -598,6 +606,7 @@
       }
 
       let offset = 0;
+      let stalls = 0;
       while(offset < bytes.length){
         const confirmStart = offset;
         const confirmEnd = Math.min(
@@ -661,6 +670,9 @@
               // Resume at the authoritative device offset when a retryable
               // frame error left this group only partially written.
               offset = written;
+              // A board that accepts nothing any more must not keep the window busy for ever.
+              stalls = written > confirmStart ? 0 : stalls + 1;
+              if(stalls >= FIRMWARE_UPDATE_MAX_STALLS) throw new Error("SERIAL_TRANSFER_TIMEOUT");
               updateFirmwareProgress(
                 offset,
                 bytes.length,
@@ -668,7 +680,10 @@
               break;
             }
           }
-          if(confirmed) continue;
+          if(confirmed){
+            stalls = 0;
+            continue;
+          }
           if(offset < confirmEnd) continue;
           throw new Error("SERIAL_TRANSFER_TIMEOUT");
         }finally{
@@ -783,6 +798,39 @@
       });
     }
 
+    async function watchRemoteFirmwareTransfer(byteLength, readStatus, abort){
+      let missed = 0;
+      let writtenBefore = -1;
+      let lastProgressAt = performance.now();
+      while(performance.now() - lastProgressAt < FIRMWARE_UPDATE_REMOTE_IDLE_MS){
+        await new Promise((resolve)=>setTimeout(resolve, 120));
+        let status = null;
+        try{
+          status = await readStatus();
+          missed = 0;
+        }catch(error){
+          missed += 1;
+          if(missed >= FIRMWARE_UPDATE_REMOTE_MAX_MISSED) throw error;
+          continue;
+        }
+        const written = Math.max(0, Number(status.written) || 0);
+        const total = Math.max(1, Number(status.total) || byteLength);
+        if(written !== writtenBefore){
+          writtenBefore = written;
+          lastProgressAt = performance.now();
+        }
+        const state = Number(status.status);
+        updateFirmwareProgress(written, total, state === 3 ? "대상 보드에서 이미지 검증 중" : "A.I LINK로 펌웨어 전송 중");
+        if(state === 4){
+          updateFirmwareProgress(total, total, "대상 보드 업데이트 완료");
+          return status;
+        }
+        if(state === 5) throw new Error(String(status.error || "VERIFY_FAILED"));
+      }
+      try{ await abort(); }catch(_error){}
+      throw new Error("TRANSFER_TIMEOUT");
+    }
+
     async function uploadFirmwareOverAiLink(buffer, hash){
       const node = firmwareUpdateRemoteNode();
       if(node <= 0) throw new Error("BAD_TARGET");
@@ -803,41 +851,16 @@
       firmwareUpdateSmoothedBytesPerSec = 0;
       updateFirmwareProgress(0, buffer.byteLength, "A.I LINK 전송 시작");
 
-      const startedAt = performance.now();
-      const deadlineMs = 90000;
-      while(performance.now() - startedAt < deadlineMs){
-        await new Promise((resolve)=>setTimeout(resolve, 120));
-        const status = await requestAiLinkFirmwareJson(
-          "/firmware/remote/status?node=" + encodeURIComponent(node),
-          4000);
-        const written = Math.max(0, Number(status.written) || 0);
-        const total = Math.max(1, Number(status.total) || buffer.byteLength);
-        updateFirmwareProgress(
-          written,
-          total,
-          Number(status.status) === 3
-            ? "대상 보드에서 이미지 검증 중"
-            : "A.I LINK로 펌웨어 전송 중");
-        if(Number(status.status) === 4){
-          updateFirmwareProgress(total, total, "대상 보드 업데이트 완료");
+      return watchRemoteFirmwareTransfer(
+        buffer.byteLength,
+        async ()=>{
+          const status = await requestAiLinkFirmwareJson("/firmware/remote/status?node=" + encodeURIComponent(node), 4000);
+          if(Number(status.active) !== 1 && ![1, 2, 3, 4, 5].includes(Number(status.status))){
+            throw new Error(String(status.error || "UPDATE_NOT_ACTIVE"));
+          }
           return status;
-        }
-        if(Number(status.status) === 5){
-          throw new Error(String(status.error || "VERIFY_FAILED"));
-        }
-        if(
-          Number(status.active) !== 1 &&
-          Number(status.status) !== 1 &&
-          Number(status.status) !== 2 &&
-          Number(status.status) !== 3
-        ){
-          throw new Error(String(status.error || "UPDATE_NOT_ACTIVE"));
-        }
-      }
-      try{
-        await requestAiLinkFirmwareJson("/firmware/remote/abort", 1500);
-      }catch(_error){}
-      throw new Error("TRANSFER_TIMEOUT");
+        },
+        ()=>requestAiLinkFirmwareJson("/firmware/remote/abort", 1500));
     }
 
     async function requestAiLinkFirmwareSerialStatus(node){
@@ -879,7 +902,9 @@
       }
 
       let offset = 0;
+      let stalls = 0;
       while(offset < bytes.length){
+        const confirmStart = offset;
         const confirmEnd = Math.min(
           bytes.length,
           offset + FIRMWARE_UPDATE_REMOTE_SERIAL_CONFIRM_BYTES);
@@ -901,9 +926,9 @@
         if(Number(status.staging) !== 1 || confirmed > bytes.length){
           throw new Error(String(status.error || "SERIAL_TRANSFER_TIMEOUT"));
         }
-        if(confirmed !== offset){
-          offset = confirmed;
-        }
+        offset = confirmed;
+        stalls = confirmed > confirmStart ? 0 : stalls + 1;
+        if(stalls >= FIRMWARE_UPDATE_MAX_STALLS) throw new Error("SERIAL_TRANSFER_TIMEOUT");
         updateFirmwareProgress(
           Math.round(offset * 0.01),
           bytes.length,
@@ -923,45 +948,31 @@
       firmwareUpdateSmoothedBytesPerSec = 0;
       updateFirmwareProgress(0, bytes.length, "A.I LINK 전송 시작");
 
-      const startedAt = performance.now();
-      while(performance.now() - startedAt < 90000){
-        await new Promise((resolve)=>setTimeout(resolve, 120));
-        const status = await requestAiLinkFirmwareSerialStatus(node);
-        const written = Math.max(0, Number(status.written) || 0);
-        const total = Math.max(1, Number(status.total) || bytes.length);
-        updateFirmwareProgress(
-          written,
-          total,
-          Number(status.status) === 3
-            ? "대상 보드에서 이미지 검증 중"
-            : "A.I LINK로 펌웨어 전송 중");
-        if(Number(status.status) === 4){
-          updateFirmwareProgress(total, total, "대상 보드 업데이트 완료");
-          return status;
-        }
-        if(Number(status.status) === 5){
-          throw new Error(String(status.error || "VERIFY_FAILED"));
-        }
-      }
-      try{
-        await requestSerialCommandAck(
+      return watchRemoteFirmwareTransfer(
+        bytes.length,
+        ()=>requestAiLinkFirmwareSerialStatus(node),
+        ()=>requestSerialCommandAck(
           "/firmware/remote/abort?node=" + encodeURIComponent(node),
           (event)=>String(event.message || "").toUpperCase()
             .indexOf("FIRMWARE_REMOTE_ABORT") === 0,
-          {timeoutMs:1500, writeTimeoutMs:1000, firmwareUpdate:true});
-      }catch(_error){}
-      throw new Error("TRANSFER_TIMEOUT");
+          {timeoutMs:1500, writeTimeoutMs:1000, firmwareUpdate:true}));
     }
 
     async function startFirmwareUpdate(){
+      if(firmwareUpdateUiBusy) return;
+      if(firmwareUpdateBuffer) firmwareUpdateValidationError = ""; // from an attempt before
       updateFirmwareUpdateUi();
       if(
-        firmwareUpdateUiBusy ||
         !firmwareUpdateBuffer ||
         !firmwareUpdateSha256 ||
         !el.firmwareUpdateStart ||
-        el.firmwareUpdateStart.disabled
-      ) return;
+        el.firmwareUpdateStart.disabled ||
+        firmwareUpdateTransportLabel() !== firmwareUpdateConfirmedTransport
+      ){
+        // Something changed since the question, for example another board: back to the first page, which shows the reason.
+        setFirmwareUpdateConfirmVisible(false);
+        return;
+      }
 
       const transport = firmwareUpdateTransportKind();
       const buffer = firmwareUpdateBuffer;

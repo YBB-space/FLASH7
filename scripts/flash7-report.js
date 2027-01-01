@@ -839,17 +839,17 @@
         const row = sourceRows[index] || {};
         const altitudeM = Number(altitudes[index]);
         if(!isFinite(altitudeM)) continue;
-        const lat = Number(row.gps_lat);
-        const lon = Number(row.gps_lon);
-        const gpsFix = Number(row.gps_fix);
-        const gpsFixValid = !isFinite(gpsFix) || gpsFix !== 0;
-        const validGps = gpsFixValid && isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+        const lat = firstFiniteNumber([row.gps_lat]);
+        const lon = firstFiniteNumber([row.gps_lon]);
+        // Zero for both means "no position yet".
+        const validGps = firstFiniteNumber([row.gps_fix]) !== 0 && isFinite(lat) && isFinite(lon) &&
+          Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (Math.abs(lat) > 1e-7 || Math.abs(lon) > 1e-7);
         const rowTimeMs = Date.parse(row.time);
         if(!isFinite(startTimeMs) && isFinite(rowTimeMs)) startTimeMs = rowTimeMs;
         const elapsedSec = row.elapsed != null && isFinite(Number(row.elapsed))
           ? Number(row.elapsed) / 1000
           : (isFinite(rowTimeMs) && isFinite(startTimeMs) ? (rowTimeMs - startTimeMs) / 1000 : index * 0.01);
-        const gpsAgeMs = Number(row.gps_age_ms);
+        const gpsAgeMs = firstFiniteNumber([row.gps_age_ms]);
         const gpsMeasurementElapsedSec = validGps && isFinite(gpsAgeMs) && gpsAgeMs >= 0 && gpsAgeMs <= 5000
           ? elapsedSec - (gpsAgeMs / 1000)
           : elapsedSec;
@@ -860,7 +860,7 @@
           altitudeM,
           lat:validGps ? lat : NaN,
           lon:validGps ? lon : NaN,
-          gpsAgeMs:isFinite(gpsAgeMs) ? gpsAgeMs : NaN,
+          gpsAgeMs,
           gpsMeasurementElapsedSec,
           gpsAccuracyM:Number(
             row.gps_accuracy_m ?? row.gpsAccuracyM ??
@@ -1457,7 +1457,7 @@
           if(imuAssistEndElapsedSec != null) positionMode = "IMU_GPS_FUSION";
         }
       }
-      if(rawPoints.length > 1 && integrateReportSensorTrajectory(rawPoints, verticalSpeeds, apogee)){
+      if(positionMode !== "IMU_GPS_FUSION" && rawPoints.length > 1 && integrateReportSensorTrajectory(rawPoints, verticalSpeeds, apogee)){
         positionMode = "IMU_LOCAL";
         imuAssistEndElapsedSec = null;
       }

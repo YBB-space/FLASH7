@@ -17,6 +17,8 @@
     let missionCanvasPanState = null;
     let missionDragAutoScrollRaf = 0;
     let missionDragAutoScrollStep = 0;
+    // What is being dragged: {paletteKind} or {index}. The browser shows the drag data only at the drop.
+    let missionDragItem = null;
 
     function insertMissionPaletteBlock(current, paletteKind, targetIndex, level){
       const inserted = missionBlockTemplate(paletteKind);
@@ -26,7 +28,9 @@
       renderMissionBlocksEditor(current);
     }
 
-    function moveMissionDroppedBlock(current, fromIndex, targetIndex, level){
+    // overIndex is the row under the pointer, or null. A block that is dropped on itself or inside its own group stays.
+    function moveMissionDroppedBlock(current, fromIndex, targetIndex, level, overIndex){
+      if(overIndex != null && overIndex >= fromIndex && overIndex <= missionSubtreeEndIndex(current, fromIndex)) return;
       const moved = missionMoveSubtreeToIndex(current, fromIndex, targetIndex, {
         baseLevel:level,
         resetUi:true
@@ -35,23 +39,22 @@
       renderMissionBlocksEditor(missionBlocksState);
     }
 
-    function applyMissionBranchDrop(current, event, branchTarget){
+    function applyMissionBranchDrop(current, branchTarget){
       const targetIndex = missionBranchInsertIndexFromTarget(branchTarget, current.length);
       const parentIndex = parseInt(String(branchTarget.getAttribute("data-cond-index") || ""), 10);
       const level = normalizeMissionLevel(missionRowLevelFromIndex(parentIndex) + 1);
-      const paletteKind = missionPaletteKindFromTransfer(event);
+      const paletteKind = missionDraggedPaletteKind();
       if(paletteKind){
         insertMissionPaletteBlock(current, paletteKind, targetIndex, level);
         return;
       }
-      const fromIndex = missionDragIndexFromTransfer(event);
+      const fromIndex = missionDraggedIndex();
       if(fromIndex == null || fromIndex < 0 || fromIndex >= current.length) return;
-      if(missionIndexInSubtree(current, fromIndex, parentIndex)) return;
-      moveMissionDroppedBlock(current, fromIndex, targetIndex, level);
+      moveMissionDroppedBlock(current, fromIndex, targetIndex, level, parentIndex);
     }
 
     function applyMissionLinearDrop(current, event){
-      const paletteKind = missionPaletteKindFromTransfer(event);
+      const paletteKind = missionDraggedPaletteKind();
       if(paletteKind){
         const place = missionLinearDropPlacement(current, event);
         const targetIndex = place ? Math.max(0, Math.min(current.length, place.targetIdx)) : current.length;
@@ -59,11 +62,11 @@
           place ? normalizeMissionLevel(place.insertLevel) : undefined);
         return;
       }
-      const fromIndex = missionDragIndexFromTransfer(event);
+      const fromIndex = missionDraggedIndex();
       if(fromIndex == null || fromIndex < 0 || fromIndex >= current.length) return;
       const place = missionLinearDropPlacement(current, event);
       moveMissionDroppedBlock(current, fromIndex, place ? place.targetIdx : current.length,
-        place ? place.insertLevel : undefined);
+        place ? place.insertLevel : undefined, place ? place.overIdx : null);
     }
 
 /* FLASH7 settings and mission authoring/runtime controls. */
@@ -1205,6 +1208,8 @@
       const triggerCmp = normalizeMissionComparator(block.when.cmp, triggerType);
       const delayMs = Math.max(0, Math.round(toFiniteNumber(block.delayMs, 0)));
       const delaySec = formatMissionDelaySec(delayMs);
+      // A mission that was stored without its editor blocks has the waiting time in the action itself.
+      const ownDelayMs = actionType === "wait" ? 0 : delayMs;
       const enabledValue = block.enabled !== false ? "1" : "0";
       const onceValue = block.once !== false ? "1" : "0";
       const uiX = normalizeMissionUiCoord(block.uiX);
@@ -1274,6 +1279,7 @@
               "<span class=\"scratch-badge scratch-badge--delay\">초</span>" +
             "</span>" +
             "<span class=\"scratch-inline\" data-role=\"actionHeadWrap\">" +
+              (ownDelayMs > 0 ? "<span class=\"scratch-badge\" data-role=\"actionDelay\">" + (ownDelayMs / 1000) + "초 뒤</span>" : "") +
               "<span class=\"scratch-text\">실행</span>" +
             "</span>" +
             "<span class=\"scratch-inline\" data-role=\"actionTypeWrap\">" +
@@ -1324,7 +1330,7 @@
       html +=
         "<input type=\"hidden\" data-role=\"enabled\" value=\"" + enabledValue + "\">" +
         "<input type=\"hidden\" data-role=\"once\" value=\"" + onceValue + "\">" +
-        "<input type=\"hidden\" data-role=\"delayMs\" value=\"" + delayMs + "\">" +
+        "<input type=\"hidden\" data-role=\"delayMs\" value=\"" + ownDelayMs + "\">" +
         "<input type=\"hidden\" data-role=\"loopGapMs\" value=\"" + Math.max(0, Math.round(toFiniteNumber(loopInfo.gapMs, 1000))) + "\">";
       html += "</div>";
       return html;
@@ -1394,7 +1400,7 @@
         rowType,
         enabled: readMissionRowFlag(missionRowField(row, "enabled")),
         once: triggerType === "boot" || readMissionRowFlag(missionRowField(row, "once")),
-        delayMs: 0
+        delayMs: valueOf("delayMs")
       };
       if(rowType === "loop"){
         block.then = {type:"wait"};
@@ -1415,8 +1421,7 @@
       };
       block.then = readMissionActionFromRow(valueOf, triggerVarName);
       if(block.then.type === "wait"){
-        const delaySec = toFiniteNumber(valueOf("delaySec"), NaN);
-        block.delayMs = Number.isFinite(delaySec) ? delaySec * 1000 : valueOf("delayMs");
+        block.delayMs = toFiniteNumber(valueOf("delaySec"), 0) * 1000;
       }
       return normalizeMissionBlock(block);
     }
@@ -1436,17 +1441,11 @@
         k === "act_buzzer" || k === "act_find_buzzer" || k === "act_notone" ||
         k === "loop_forever" || k === "loop_count";
     }
-    function missionPaletteKindFromTransfer(ev){
-      const raw = ev && ev.dataTransfer ? String(ev.dataTransfer.getData("text/x-mission-palette-kind") || "") : "";
-      if(isMissionPaletteKind(raw)) return raw;
-      return "";
+    function missionDraggedPaletteKind(){
+      return (missionDragItem && missionDragItem.paletteKind) || "";
     }
-    function missionDragIndexFromTransfer(ev){
-      const raw = ev && ev.dataTransfer
-        ? String(ev.dataTransfer.getData("text/x-mission-block-index") || ev.dataTransfer.getData("text/plain") || "")
-        : "";
-      const n = parseInt(raw, 10);
-      return Number.isFinite(n) ? n : null;
+    function missionDraggedIndex(){
+      return missionDragItem && missionDragItem.index != null ? missionDragItem.index : null;
     }
     function missionPaletteKindIsAction(kind){
       const k = String(kind || "");
@@ -1482,12 +1481,12 @@
       if(idx >= current.length) return 0;
       return normalizeMissionLevel(current[idx].level);
     }
-    function missionCanSnapToBranchFromEvent(ev){
-      const paletteKind = missionPaletteKindFromTransfer(ev);
+    function missionCanSnapDragToBranch(){
+      const paletteKind = missionDraggedPaletteKind();
       if(paletteKind){
         return missionPaletteKindIsAction(paletteKind) || missionPaletteKindIsCondition(paletteKind) || missionPaletteKindIsLoop(paletteKind);
       }
-      const dragIdx = missionDragIndexFromTransfer(ev);
+      const dragIdx = missionDraggedIndex();
       const rowType = missionDragRowTypeFromIndex(dragIdx);
       return rowType === "action" || rowType === "condition" || rowType === "loop";
     }
@@ -1558,11 +1557,6 @@
       const nearLv = normalizeMissionLevel(nearby.getAttribute("data-level"));
       return (nearLv >= directLv) ? nearby : direct;
     }
-    function missionBranchIsSelfTarget(branchEl, rowIndex){
-      if(!branchEl || !Number.isFinite(rowIndex)) return false;
-      const condIdx = parseInt(String(branchEl.getAttribute("data-cond-index") || ""), 10);
-      return Number.isFinite(condIdx) && condIdx === rowIndex;
-    }
     function missionSetBranchDropActive(branchEl){
       clearMissionBranchDropActive();
       if(branchEl) branchEl.classList.add("drop-active");
@@ -1589,11 +1583,6 @@
         end = i;
       }
       return end;
-    }
-    function missionIndexInSubtree(blocks, rootIdx, probeIdx){
-      if(!Number.isFinite(rootIdx) || !Number.isFinite(probeIdx)) return false;
-      const end = missionSubtreeEndIndex(blocks, rootIdx);
-      return probeIdx > rootIdx && probeIdx <= end;
     }
     function missionLinearDropPlacement(current, ev){
       if(!el.missionBlockList) return null;
@@ -1638,7 +1627,7 @@
         targetIdx = idx + 1;
         insertLevel = normalizeMissionLevel(targetRow.level + 1);
       }
-      return {targetIdx, insertLevel};
+      return {targetIdx, insertLevel, overIdx:idx};
     }
     function missionMoveSubtreeToIndex(blocks, fromIdx, targetIdx, opts){
       const list = normalizeMissionBlocks(blocks);
@@ -1710,18 +1699,20 @@
 
       const findAttachBranch = (excludeBranch, px, py)=>{
         if(!el.missionBlockList) return null;
+        const moveTarget = missionMoveTargetForRow(row);
         let branch = missionNearestBranchFromPoint(px, py);
+        // The branches of a condition or loop move along with it. Attaching to one of them would take the group apart.
+        if(branch && moveTarget && moveTarget.contains(branch)) return null;
         if(branch && excludeBranch && branch === excludeBranch){
           branch = null;
         }
         if(branch) return branch;
-        const moveTarget = missionMoveTargetForRow(row);
         if(!moveTarget || !moveTarget.getBoundingClientRect) return null;
         const t = moveTarget.getBoundingClientRect();
         const cx = t.left + (t.width * 0.5);
         const cy = t.top + (t.height * 0.5);
         branch = missionNearestBranchFromPoint(cx, cy);
-        if(branch && excludeBranch && branch === excludeBranch) return null;
+        if(branch && (branch === excludeBranch || moveTarget.contains(branch))) return null;
         return branch;
       };
 
@@ -1747,9 +1738,10 @@
       };
       const resolveAttachBranchPreview = (px, py)=>{
         const candidate = findAttachBranch(null, px, py);
-        if(!candidate) return null;
-        const rowIndex = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-        if(missionBranchIsSelfTarget(candidate, rowIndex)) return null;
+        if(!candidate){
+          clearMissionBranchDropActive();
+          return null;
+        }
         missionSetBranchDropActive(candidate);
         return candidate;
       };
@@ -1761,28 +1753,17 @@
         const currentBranch = row.closest ? row.closest(".mission-if-branch") : null;
         const attachBranch = resolveAttachBranchPreview(state.lastClientX, state.lastClientY);
         const rowIndex = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-        const sameBranch = !!(attachBranch && currentBranch && attachBranch === currentBranch);
-        const canAttach = !!(attachBranch && !sameBranch && !missionBranchIsSelfTarget(attachBranch, rowIndex));
+        const canAttach = !!attachBranch && attachBranch !== currentBranch;
         const curX = normalizeMissionUiCoord(row.getAttribute("data-ui-x"));
         const curY = normalizeMissionUiCoord(row.getAttribute("data-ui-y"));
         const movedDist = Math.hypot(curX - toFiniteNumber(state.uiX, 0), curY - toFiniteNumber(state.uiY, 0));
         const startedNested = normalizeMissionLevel(state.levelBefore) > 0;
         const otherBranch = findAttachBranch(currentBranch, state.lastClientX, state.lastClientY);
-        const shouldForceDetach = startedNested && !otherBranch && movedDist >= 24;
-        if(canAttach){
-          const parentCondIdx = parseInt(String(attachBranch.getAttribute("data-cond-index") || ""), 10);
-          const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-          row.setAttribute("data-level", String(nestedLevel));
+        const detached = !canAttach && startedNested &&
+          ((!otherBranch && movedDist >= 24) || shouldDetachFromBranch());
+        if(startedNested && !detached){
           row.setAttribute("data-ui-x", "0");
           row.setAttribute("data-ui-y", "0");
-        }else{
-          const detached = shouldForceDetach || shouldDetachFromBranch();
-          if(detached){
-            row.setAttribute("data-level", "0");
-          }else if(startedNested){
-            row.setAttribute("data-ui-x", "0");
-            row.setAttribute("data-ui-y", "0");
-          }
         }
         row._freeMoveState = null;
         row.classList.remove("is-free-moving");
@@ -1790,62 +1771,24 @@
           try{ row.releasePointerCapture(ev.pointerId); }catch(_err){}
         }
         clearMissionBranchDropActive();
-        missionBlocksState = buildMissionBlocksFromUi();
-        {
-          // If a condition/loop parent changes nesting level via free-move,
-          // keep its subtree relative depth so child blocks do not spill out.
-          const fromIdx = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-          const rowTypeNow = normalizeMissionRowType(row.getAttribute("data-row-type"));
-          const beforeLevel = normalizeMissionLevel(state && state.levelBefore != null ? state.levelBefore : 0);
-          const afterLevel = normalizeMissionLevel(row.getAttribute("data-level"));
-          if(
-            Number.isFinite(fromIdx) &&
-            fromIdx >= 0 &&
-            fromIdx < missionBlocksState.length &&
-            (rowTypeNow === "condition" || rowTypeNow === "loop") &&
-            beforeLevel !== afterLevel
-          ){
-            let end = fromIdx;
-            for(let i = fromIdx + 1; i < missionBlocksState.length; i++){
-              const lv = normalizeMissionLevel((missionBlocksState[i] || {}).level);
-              if(lv <= beforeLevel) break;
-              end = i;
-            }
-            const delta = afterLevel - beforeLevel;
-            if(delta !== 0 && end > fromIdx){
-              for(let i = fromIdx + 1; i <= end; i++){
-                missionBlocksState[i].level = normalizeMissionLevel(
-                  normalizeMissionLevel((missionBlocksState[i] || {}).level) + delta
-                );
-              }
-            }
-          }
-        }
-
+        // The list still has the levels from before the move, so that a condition takes its whole group along.
+        const current = buildMissionBlocksFromUi();
+        missionBlocksState = current;
+        if(!Number.isFinite(rowIndex) || rowIndex < 0 || rowIndex >= current.length) return;
         if(canAttach){
-          const fromIdx = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-          const current = normalizeMissionBlocks(missionBlocksState);
-          if(Number.isFinite(fromIdx) && fromIdx >= 0 && fromIdx < current.length){
-            const parentCondIdx = parseInt(String(attachBranch.getAttribute("data-cond-index") || ""), 10);
-            if(missionIndexInSubtree(current, fromIdx, parentCondIdx)){
-              renderMissionBlocksEditor(missionBlocksState);
-              return;
-            }
-            const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-            const targetIdx = missionBranchInsertIndexFromTarget(attachBranch, current.length);
-            const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel:nestedLevel, resetUi:true});
-            missionBlocksState = moved.list;
-          }
-          renderMissionBlocksEditor(missionBlocksState);
-          return;
+          const parentIndex = parseInt(String(attachBranch.getAttribute("data-cond-index") || ""), 10);
+          missionBlocksState = missionMoveSubtreeToIndex(current, rowIndex,
+            missionBranchInsertIndexFromTarget(attachBranch, current.length),
+            {baseLevel:normalizeMissionLevel(missionRowLevelFromIndex(parentIndex) + 1), resetUi:true}).list;
+        }else if(detached){
+          // Out of the whole group: left between its blocks, it would cut the ones after it off from their condition.
+          let groupStart = rowIndex;
+          while(groupStart > 0 && normalizeMissionLevel(current[groupStart].level) > 0) groupStart--;
+          const groupEnd = missionSubtreeEndIndex(current, groupStart);
+          missionBlocksState = missionMoveSubtreeToIndex(current, rowIndex, groupEnd + 1,
+            {baseLevel:0, resetUi:missionSubtreeEndIndex(current, rowIndex) !== groupEnd}).list;
         }
-
-        const detached = normalizeMissionLevel(row.getAttribute("data-level")) === 0 &&
-          normalizeMissionLevel(state && state.levelBefore != null ? state.levelBefore : 0) > 0;
-        const nestedSnap = !detached && !canAttach && startedNested;
-        if(detached || nestedSnap){
-          renderMissionBlocksEditor(missionBlocksState);
-        }
+        if(canAttach || startedNested) renderMissionBlocksEditor(missionBlocksState);
       };
 
       row.addEventListener("pointerdown",(ev)=>{
@@ -2029,12 +1972,10 @@
       const list = el.missionBlockList;
       el.missionBlockList.addEventListener("dragover",(ev)=>{
         if(!isMissionEditableNow()) return;
-        const paletteKind = missionPaletteKindFromTransfer(ev);
-        const idx = missionDragIndexFromTransfer(ev);
-        if(!paletteKind && idx == null) return;
+        if(!missionDragItem) return;
         missionUpdateDragAutoScroll(ev.clientY);
         const rowTarget = ev.target && ev.target.closest ? ev.target.closest(".mission-block-row") : null;
-        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev) && !rowTarget);
+        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch() && !rowTarget);
         missionSetBranchDropActive(branchTarget);
         if(rowTarget && !branchTarget) return;
         ev.preventDefault();
@@ -2049,17 +1990,17 @@
         el.missionBlockCanvas.classList.remove("drop-active");
       });
       el.missionBlockList.addEventListener("drop",(ev)=>{
-        if(!isMissionEditableNow()) return;
+        if(!isMissionEditableNow() || !missionDragItem) return;
         stopMissionDragAutoScroll();
         const rowTarget = ev.target && ev.target.closest ? ev.target.closest(".mission-block-row") : null;
-        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev) && !rowTarget);
+        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch() && !rowTarget);
         if(branchTarget){
           ev.preventDefault();
           ev.stopPropagation();
           clearMissionBranchDropActive();
           if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
           const current = buildMissionBlocksFromUi();
-          applyMissionBranchDrop(current, ev, branchTarget);
+          applyMissionBranchDrop(current, branchTarget);
           return;
         }
         if(rowTarget) return;
@@ -2156,14 +2097,14 @@
         clearMissionBranchDropActive();
         if(el.missionBlockList) el.missionBlockList.classList.add("is-dragging");
         row.classList.add("is-dragging");
+        missionDragItem = {index:idx};
         if(ev.dataTransfer){
           ev.dataTransfer.effectAllowed = "move";
-          ev.dataTransfer.setData("text/x-mission-block-index", String(idx));
-          ev.dataTransfer.setData("text/plain", String(idx));
+          ev.dataTransfer.setData("text/plain", String(idx)); // Firefox needs some data to start a drag
         }
       });
       row.addEventListener("dragover",(ev)=>{
-        if(!isMissionEditableNow()) return;
+        if(!isMissionEditableNow() || !missionDragItem) return;
         missionUpdateDragAutoScroll(ev.clientY);
         // While hovering a row, prioritize row reorder semantics over nearby-branch snap.
         const branchTarget = missionResolveBranchDropTarget(ev, false);
@@ -2185,6 +2126,7 @@
         clearMissionBranchDropActive();
       });
       row.addEventListener("dragend",()=>{
+        missionDragItem = null;
         stopMissionDragAutoScroll();
         row.classList.remove("is-dragging", "drop-before", "drop-after", "drop-inside");
         if(el.missionBlockList){
@@ -2196,7 +2138,7 @@
         if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
       });
       row.addEventListener("drop",(ev)=>{
-        if(!isMissionEditableNow()) return;
+        if(!isMissionEditableNow() || !missionDragItem) return;
         stopMissionDragAutoScroll();
         ev.preventDefault();
         ev.stopPropagation();
@@ -2206,7 +2148,7 @@
           missionSetBranchDropActive(null);
           clearMissionRowDropMarks(row);
           const current = buildMissionBlocksFromUi();
-          applyMissionBranchDrop(current, ev, branchTarget);
+          applyMissionBranchDrop(current, branchTarget);
           return;
         }
         clearMissionBranchDropActive();
@@ -2220,15 +2162,15 @@
           targetIdx = idx + 1;
           insertLevel = normalizeMissionLevel(targetRow.level + 1);
         }
-        const paletteKind = missionPaletteKindFromTransfer(ev);
+        const paletteKind = missionDraggedPaletteKind();
         if(paletteKind){
           targetIdx = Math.max(0, Math.min(current.length, targetIdx));
           insertMissionPaletteBlock(current, paletteKind, targetIdx, insertLevel);
           return;
         }
-        const fromIdx = missionDragIndexFromTransfer(ev);
+        const fromIdx = missionDraggedIndex();
         if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-        moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel);
+        moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel, idx);
       });
     }
     function bindMissionRowControls(row, idx){
@@ -2704,6 +2646,7 @@
       }
       if(!isMissionEditableNow()){
         showToast("지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.", "notice", {key:"mission-edit-lock"});
+        if(el.missionImportInput) el.missionImportInput.value = ""; // or the same file could not be chosen again
         return;
       }
       const reader = new FileReader();

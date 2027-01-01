@@ -44,7 +44,7 @@ const context = vm.createContext({
 });
 vm.runInContext([
   ...coreConstants,
-  ...["clampLocal", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
+  ...["clampLocal", "firstFiniteNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
   ...["normalizeDecimalDigits", "roundFixedNumber"].map((name)=>functionOf(read("flash7-shell.js"), name)),
   coreSource.slice(coreSource.indexOf("function getModelRocketHorizontalRangeLimitM"), coreSource.indexOf("const SIM_SAMPLE_HZ")),
   replaySource.slice(replaySource.indexOf("function isotonicAltitudeRegression")),
@@ -211,6 +211,33 @@ const withGps = track(makeFlight({gps:true}).filter((row)=>row.flight_phase_code
 assert.equal(withGps.result.gpsAvailable, true);
 assert.ok(withGps.points.every((point)=>point.positionSource === "IMU_LOCAL"));
 assert.equal(withGps.points.at(-1).verticalSpeedMps, 0, "no vertical speed after the landing");
+
+// Rows without a position are not a position at 0/0, which would be thousands of kilometres from the launch point.
+{
+  const gpsRows = makeFlight({gps:true}).filter((row)=>row.flight_phase_code > 0);
+  const envelope = (rows)=>{
+    const {rawPoints} = context.prepareReportTrajectoryPoints(rows, rows.map((row)=>row.alt_m), rows.map(()=>NaN));
+    const gps = context.readReportGps(rawPoints, NaN, NaN);
+    context.setReportGpsOffsets(rawPoints, gps);
+    return rawPoints.at(-1).gpsRangeEnvelopeM;
+  };
+  const farthest = envelope(gpsRows);
+  assert.ok(farthest > 0 && farthest < 5000, "the recorded flight stays near its launch point");
+  for(const missing of [{gps_lat:null, gps_lon:null, gps_fix:null}, {gps_lat:"", gps_lon:"", gps_fix:""}, {gps_lat:0, gps_lon:0, gps_fix:null}]){
+    const shown = envelope(gpsRows.map((row, index)=>index < 5 ? {...row, ...missing} : row));
+    assert.ok(Math.abs(shown - farthest) < 50, "five rows without a position: " + shown + " m instead of " + farthest + " m");
+  }
+  // The GPS path correction is switched off but kept: with both switches on it decides the path.
+  const switched = vm.createContext({...context});
+  vm.runInContext([...coreConstants, ...["clampLocal", "firstFiniteNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
+    coreSource.slice(coreSource.indexOf("function getModelRocketHorizontalRangeLimitM"), coreSource.indexOf("const SIM_SAMPLE_HZ")), reportSource
+  ].join("\n").replace(/(REPORT_GPS_TRAJECTORY_ENABLED|GYRO_ABSOLUTE_TRAJECTORY_ENABLED) = false/g, "$1 = true"), switched);
+  const prepared = switched.prepareReportTrajectoryPoints(gpsRows, gpsRows.map((row)=>row.alt_m), gpsRows.map(()=>NaN));
+  const fused = switched.reconstructReportTrajectory(prepared);
+  assert.equal(fused.positionMode, "IMU_GPS_FUSION");
+  const end = prepared.rawPoints.at(-1);
+  assert.ok(Math.hypot(end.eastM - end.gpsEastM, end.northM - end.gpsNorthM) < 1, "the corrected path ends at the last GPS position");
+}
 
 // Word report.
 const word = run("docx", flight);

@@ -2764,9 +2764,9 @@
 
     function findReplayLaunchTimeMs(){
       if(!replayState.samples.length) return NaN;
-      let firstPositiveMissionTime = null;
-      let lastNegativeMissionTime = null;
-      let firstPoweredFlightTime = null;
+      let firstPositiveMissionTime = NaN;
+      let lastNegativeMissionTime = NaN;
+      let firstPoweredFlightTime = NaN;
 
       for(let i = 0; i < replayState.samples.length; i++){
         const frame = replayState.samples[i];
@@ -2783,7 +2783,7 @@
             ? frameTs - td
             : frameTs;
         }
-        if(firstPositiveMissionTime == null && isFinite(td) && td > 0){
+        if(!isFinite(firstPositiveMissionTime) && isFinite(td) && td > 0){
           firstPositiveMissionTime = frameTs - td;
         }
         if(isFinite(td) && td < 0){
@@ -2792,7 +2792,7 @@
 
         const phaseCode = Number(sample.flight_phase_code);
         const phaseName = String(sample.flight_phase || "").toUpperCase();
-        if(firstPoweredFlightTime == null &&
+        if(!isFinite(firstPoweredFlightTime) &&
            (phaseCode === 1 || phaseName === "POWERED_FLIGHT")){
           firstPoweredFlightTime = isFinite(td) && td >= 0
             ? frameTs - td
@@ -4910,25 +4910,28 @@
       };
     }
 
+    const REPLAY_FLIGHT_ALTITUDE_M = 10; // a motor on the test stand never gets there
     function inferReplayDataMode(samples){
+      const given = (value)=>value == null || value === "" ? NaN : Number(value);
       const frames = Array.isArray(samples) ? samples : [];
       let flightScore = 0;
       let daqScore = 0;
       for(const frame of frames){
         const sample = frame && frame.sample;
         if(!sample) continue;
-        const storedMode = Number(sample.m);
+        const storedMode = given(sample.m);
         if(storedMode === 1) flightScore += 100;
         else if(storedMode === 0) daqScore += 100;
 
-        const phaseCode = Number(sample.flight_phase_code);
+        const phaseCode = given(sample.flight_phase_code);
         const phaseName = String(sample.flight_phase || "").trim().toUpperCase();
         if((isFinite(phaseCode) && phaseCode >= 0 && phaseCode <= 4) ||
            FLIGHT_PHASE_CODE_NAMES.indexOf(phaseName) >= 0){
           flightScore += 8;
         }
         if(String(sample.data_origin || "").trim().toLowerCase() === "avionics") flightScore += 8;
-        if(isFinite(Number(sample.gps_lat)) && isFinite(Number(sample.gps_lon))) flightScore += 2;
+        if(Math.abs(given(sample.alt_m)) >= REPLAY_FLIGHT_ALTITUDE_M) flightScore += 8;
+        if(isFinite(given(sample.gps_lat)) && isFinite(given(sample.gps_lon))) flightScore += 2;
         if(isFinite(Number(sample.hx_hz)) && Number(sample.hx_hz) > 0) daqScore += 2;
         if(isFinite(Number(sample.t)) && Math.abs(Number(sample.t)) > 0.01) daqScore += 1;
       }

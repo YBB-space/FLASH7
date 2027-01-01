@@ -181,10 +181,12 @@
       if(/^\/pyro_test\b/.test(path)) return "pyro";
       // The bundled firmware opens the recovery bays with servos: moving one would be an ejection by hand.
       if(/^\/servo\?/.test(path)) return "servo";
-      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_role|mission_\w+)=/.test(path)) return "settings";
+      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_(role|data_mode)|mission_\w+)=/.test(path)) return "settings";
       // A new zero or pressure reference changes the altitude that decides about the ejections.
       if(/^\/(gyro_zero|baro_reference)\b/.test(path)) return "settings";
       if(/^\/mission_profile\b/.test(path)) return "settings";
+      // Registering another board would cut off the telemetry of the vehicle.
+      if(/^\/flash_link\/(bind|unbind)\b/.test(path)) return "settings";
       if(/^\/storage\/spi_flash\/init\b/.test(path)) return "storage";
       // Reading a record holds back the live data. After the landing the sequence may still be open.
       if(/^\/storage\/spi_flash\/read\b/.test(path)) return hasRocketLeftPad() && flightRecord.landed ? "" : "download";

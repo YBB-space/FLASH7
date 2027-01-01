@@ -997,12 +997,28 @@
       }
       void applyOperationModeChange(next);
     }
-    function syncFlashLinkDataModeToBoard(logIt){
-      const role = normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole);
-      if(role !== "avionics") return;
-      const dataMode = normalizeDataModeValue(uiSettings && uiSettings.flashLinkDataMode, "flight");
-      const path = "/set?flash_link_data_mode=" + dataMode;
-      sendCommand({http:path, ser:path}, !!logIt);
+    async function changeFlashLinkDataMode(mode){
+      if(!uiSettings) return;
+      const before = normalizeDataModeValue(uiSettings.flashLinkDataMode, "flight");
+      const next = normalizeDataModeValue(mode, before);
+      if(before === next) return;
+      // Only the avionics board keeps this setting.
+      if(normalizeFlashLinkRole(uiSettings.flashLinkRole) === "avionics"){
+        const path = "/set?flash_link_data_mode=" + next;
+        const result = await sendCommand({http:path, ser:path}, true);
+        if(!result.ok){
+          applySettingsToUI();
+          if(!wasRefusalExplained(result)){
+            showToast("무선 데이터 모드를 바꾸지 못했습니다\n" +
+              noticeReason((result.httpResult && result.httpResult.reason) || result.reason), "error", {key:"flash-link-data-mode"});
+          }
+          return;
+        }
+      }
+      uiSettings.flashLinkDataMode = next;
+      saveSettings();
+      applySettingsToUI();
+      showToast("무선 데이터 모드를 바꿨습니다\n" + t(next === "flight" ? "flashLinkDataModeFlight" : "flashLinkDataModeDaq"), "info", {key:"flash-link-data-mode"});
     }
     function flashLinkRoleConfigKey(config){
       const cfg = config || {};
@@ -1557,6 +1573,7 @@
     }
     async function changeFlashLinkBinding(action, nodeId, serial){
       if(flashLinkDeviceRequestBusy || refuseInSimulation("기기 등록을")) return false;
+      if(refuseCommand("/flash_link/" + action)) return false;
       const path = action === "bind"
         ? ("/flash_link/bind?node=" + nodeId + "&sn=" + encodeURIComponent(serial))
         : ("/flash_link/unbind?node=" + nodeId);
@@ -1573,10 +1590,8 @@
             throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
           }
         }else{
-          const API_BASE = getApiBaseForCommands();
-          const response = await fetch((API_BASE || "") + path, {cache:"no-cache"});
-          const text = await response.text();
-          if(!response.ok) throw new Error(text || ("HTTP " + response.status));
+          const reply = await requestBoardCommandHttp(path, 2400);
+          if(!reply.ok) throw new Error(reply.reason);
         }
         showToast(
           nodeId + "단" + (action === "bind" ? " 기기를 등록했습니다" : " 기기 등록을 지웠습니다"),
@@ -2867,13 +2882,15 @@
     }
 
     // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
+    // Returns the answer of the board, or null when the channel was not sent.
     async function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = getSequenceIgnitionChannel();
-      if(getCommandRefusal("/set?daq_seq_pyro=" + channel)) return;
+      if(getCommandRefusal("/set?daq_seq_pyro=" + channel)) return null;
       const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
-      if(!reply.refused) return;
+      if(!reply.refused) return reply;
       addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
       showToast("보드가 점화 채널 CH" + channel + "을 받아들이지 않았습니다\nDAQ 시퀀스는 보드에 저장돼 있던 채널로 점화합니다. 설정에 표시된 채널을 확인하세요.", "error", {key:"daq-sequence-pyro-channel", duration:6000});
+      return reply;
     }
     function getStatusMapMarkerMeta(){
       const mode = getStatusMapPopupMode();
@@ -2971,19 +2988,18 @@
         (gps ? (gps.lat ?? gps.latitude ?? gps.glat ?? null) : null);
       const lonRaw = data.gps_lon ?? data.gps_lng ?? data.gpsLon ?? data.gpsLng ?? data.gpsLongitude ?? data.nav_lon ?? data.nav_lng ??
         data.lon ?? data.lng ?? data.longitude ?? data.glon ?? (gps ? (gps.lon ?? gps.lng ?? gps.longitude ?? gps.glon ?? null) : null);
-      const latNum = Number(latRaw);
-      const lonNum = Number(lonRaw);
+      const latNum = firstFiniteNumber([latRaw]);
+      const lonNum = firstFiniteNumber([lonRaw]);
       if(!isFinite(latNum) || !isFinite(lonNum)) return null;
       if(Math.abs(latNum) > 90 || Math.abs(lonNum) > 180) return null;
       if(Math.abs(latNum) < 1e-7 && Math.abs(lonNum) < 1e-7) return null;
       if(opt && opt.koreaOnly && !isStatusMapInKorea(latNum, lonNum)) return null;
       const altRaw = data.gps_alt ?? data.gpsAlt ?? data.gpsAltitude ?? data.nav_alt ?? data.alt ?? data.altitude ?? data.galt ??
         (gps ? (gps.alt ?? gps.altitude ?? gps.galt ?? null) : null);
-      const altNum = Number(altRaw);
       return {
         lat: latNum,
         lon: lonNum,
-        alt: isFinite(altNum) ? altNum : NaN
+        alt: firstFiniteNumber([altRaw])
       };
     }
     function extractTelemetryLatLon(data){

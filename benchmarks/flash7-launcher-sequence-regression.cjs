@@ -40,6 +40,39 @@ for(const gapMs of [10,100,500,1000]){
  assert.equal(before.active,true);
  assert.deepEqual(tilt({pitch:0,rate:30,steps:Math.ceil(3834/gapMs)+1,gapMs}).sent,['LAUNCHER STOP'],'stops at the first sample past 115 deg, every '+gapMs+' ms');
 }
+// A held button stops moving the launcher as soon as it is not allowed any more.
+{
+ const sent=[],box=sandbox({launcherUpHold:7,launcherDownHold:null,lockoutLatched:false,allowed:true,canOperateLauncher:()=>box.allowed,sendCommand:command=>sent.push(command.ser)});
+ const step=()=>run(box,sourceFunction('flash7-hardware.js','launcherStep')+sourceFunction('flash7-hardware.js','stopLauncherHold')+"launcherStep('up');");
+ step();box.allowed=false;step();step();
+ assert.deepEqual(sent,['LAUNCHER UP','LAUNCHER STOP'],'one stop, and no more steps');assert.equal(box.launcherUpHold,null);
+}
+// The pyro test fires after three seconds of holding. Leaving the window ends the hold, and only one question is open.
+{
+ const listeners=()=>{const on={};return {on,addEventListener:(type,run)=>(on[type]||=new Set()).add(run),removeEventListener:(type,run)=>on[type]?.delete(run),fire:(type,event={})=>[...(on[type]||[])].forEach(run=>run({preventDefault(){},...event}))};};
+ const button=()=>({...listeners(),style:{setProperty(){}},classList:{add(){},remove(){}},setPointerCapture(){}});
+ const make=()=>{
+  let tick=null;const ok=button(),cancel=listeners(),win=listeners(),doc=listeners();
+  const box=sandbox({Date:{now:()=>box.nowMs},Set,Promise,isFinite,window:win,document:doc,setInterval:run=>{tick=run;return 1;},clearInterval:()=>{tick=null;},
+   missionStageName:()=>'ROCKET',pyroChannelLabel:ch=>'CH'+ch,pendingPyroConfirm:null,
+   el:{pyroControlOverlay:{...listeners(),classList:{contains:()=>false}},pyroControlDialog:{classList:{add(){},remove(){}}},pyroControlClose:listeners(),pyroControlConfirmTitle:{},pyroControlConfirmDesc:{},pyroControlConfirmOk:ok,pyroControlConfirmCancel:cancel}});
+  const code=sourceFunction('flash7-hardware.js','cancelPyroConfirm')+sourceFunction('flash7-bootstrap.js','bindThreeSecondPyroHold')+sourceFunction('flash7-bootstrap.js','askHardwarePyroConfirm');
+  return {box,ok,win,doc,wait:ms=>{box.nowMs+=ms;tick?.();},ask:ch=>run(box,code+'return askHardwarePyroConfirm('+ch+',500,1);'),cancelAll:()=>run(box,code+'cancelPyroConfirm();')};
+ };
+ (async()=>{
+  const held=make(),answer=held.ask(1);held.ok.fire('keydown',{key:'Enter'});held.wait(2000);held.wait(1000);assert.equal(await answer,true,'fires after three seconds');
+  for(const leave of [page=>page.win.fire('blur'),page=>page.doc.fire('visibilitychange'),page=>page.ok.fire('keyup',{key:'Enter'})]){
+   const page=make(),fired=[];page.ask(1).then(ok=>fired.push(ok));page.ok.fire('keydown',{key:'Enter'});page.wait(2000);leave(page);page.wait(2000);await null;await null;
+   assert.deepEqual(fired,[],'an interrupted hold does not fire');page.cancelAll();await null;await null;assert.deepEqual(fired,[false]);
+   assert.equal([...Object.values(page.win.on),...Object.values(page.doc.on),...Object.values(page.ok.on)].reduce((sum,set)=>sum+set.size,0),0,'nothing stays bound');
+  }
+  const two=make(),first=two.ask(1),second=two.ask(2);assert.equal(await first,false,'a new question ends the one before');
+  two.ok.fire('pointerdown',{pointerId:1});two.wait(3000);assert.equal(await second,true);
+ })().catch(error=>{console.error(error);process.exitCode=1;});
+ const clamp={PYRO_TEST_MS_RANGE:{min:10,max:30000},uiSettings:{ignDurationMs:1200},clampToRange:(range,value)=>Math.max(range.min,Math.min(range.max,Math.round(value)))};
+ const c=vm.createContext(clamp);vm.runInContext(sourceFunction('flash7-core.js','firstFiniteNumber')+sourceFunction('flash7-hardware.js','readPyroTestMs'),c);
+ assert.deepEqual([c.readPyroTestMs(''),c.readPyroTestMs(undefined,'',700),c.readPyroTestMs('5'),c.readPyroTestMs('90000')],[1200,700,10,30000],'an empty field is the stored ignition time, not zero');
+}
 const incoming=sourceFunction('flash7-telemetry.js','processIncomingSample');
 assert.match(incoming,/scheduleLiveGyroRender\(gy\);\s*updateLauncherAutoTilt\(\);/,'every received sample checks the launcher angle');
 assert.doesNotMatch(sourceFunction('flash7-core.js','updateLauncherPitchAngle'),/stopLauncher|launcherAutoActive\s*=[^=]/,'showing the angle never controls the launcher');

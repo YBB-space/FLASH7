@@ -101,6 +101,43 @@ step("LANDED", 0, {gx:900, gy:900});
 for(let index = 0; index < 20; index++) step("LANDED", 0, {gx:900, gy:900});
 assert.equal(state().fusionStationaryLocked, false, "a vehicle that is moved is not held");
 
+// An unknown altitude is not the altitude zero.
+context.resetState();
+for(let index = 0; index < 5; index++) step("DESCENT", 120);
+step("DESCENT", null);
+assert.equal(state().fusionBaroAltM, 120);
+
+// The launch point is where the vehicle stands before the flight: here the board was switched on 400 m away.
+{
+  const gps = (northM)=>({gps_lat:36 + northM / 111320, gps_lon:127, gps_fix:1});
+  context.resetState();
+  for(let index = 0; index < 20; index++) step("PRE_FLIGHT", 0, gps(400 + index * 1e-3));
+  for(let index = 0; index < 60; index++) step("PRE_FLIGHT", 0, gps(Math.max(0, 400 - index * 10)));
+  for(let index = 0; index < 40; index++) step("PRE_FLIGHT", 0, gps(index % 2 * 1e-3));
+  near((state().originLat - 36) * 111320, 0, 1, "the launch point follows the vehicle to the pad");
+  for(let index = 0; index < 10; index++) step("POWERED_FLIGHT", index * 3, {az:6, ...gps(index)});
+  near((state().originLat - 36) * 111320, 0, 1, "and stays there in flight");
+  assert.ok(state().fusionGpsRangeEnvelopeM < 20, "distance from the launch point: " + state().fusionGpsRangeEnvelopeM);
+}
+
+// A second flight without a restart of the app begins its own trail.
+{
+  const flight = ()=>{
+    for(let index = 0; index < 30; index++) step("PRE_FLIGHT", 0);
+    for(let index = 1; index < 30; index++) step("POWERED_FLIGHT", index * 2, {az:6});
+    const points = state().points.length;
+    for(let index = 29; index > 0; index--) step("DESCENT", index * 2);
+    for(let index = 0; index < 10; index++) step("LANDED", 0);
+    return points;
+  };
+  context.resetState();
+  const first = flight(), whole = state().points.length;
+  assert.ok(whole > first, "the trail of a landed vehicle stays");
+  const startedAt = clock;
+  assert.equal(flight(), first, "the next flight has as many points as the first");
+  assert.ok(state().points.every((point)=>point.ms > startedAt) && state().points[0].y === 0);
+}
+
 // The launch state of the board starts the flight even without a flight phase.
 assert.equal(context.readGyroFusionPhase({st:3}, null), "POWERED_FLIGHT");
 assert.equal(context.readGyroFusionPhase({st:1}, null), "PRE_FLIGHT");

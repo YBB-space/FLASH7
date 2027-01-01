@@ -53,7 +53,8 @@ const context = {
   GYRO_FUSION_GPS_MIN_ACCURACY_M:0.18,
   GYRO_FUSION_GPS_MAX_ACCURACY_M:35,
   currentLang:"ko",
-  clampLocal:(value, min, max)=>Math.max(min, Math.min(max, value))
+  clampLocal:(value, min, max)=>Math.max(min, Math.min(max, value)),
+  firstFiniteNumber:(values)=>Number(values.find((value)=>value != null && value !== "" && isFinite(Number(value))) ?? NaN)
 };
 vm.createContext(context);
 vm.runInContext(

@@ -185,7 +185,7 @@ const names=parent=>parent.children.map(node=>node.name).join();
    assert.equal(why('/reset',down),set.air?'':'reboot');
    for(const path of ['/storage/spi_flash/status','/storage/spi_flash/list','/storage/spi_flash/remote/list?node=1'])assert.equal(why(path,set),'',path+' holds nothing back');
    for(const path of ['/reset','/reset?node=1','RESET','/identity/reset?confirm=RESET'])assert.equal(why(path,set),'reboot',path);
-   for(const path of ['/set?op_mode=daq&flash_link_role=avionics','/set?flash_link_role=ground&flash_link_node_id=1'])assert.equal(why(path,set),'settings',path+' restarts the board');
+   for(const path of ['/set?op_mode=daq&flash_link_role=avionics','/set?flash_link_role=ground&flash_link_node_id=1','/set?flash_link_data_mode=long_range','/flash_link/bind','/flash_link/unbind'])assert.equal(why(path,set),'settings',path+' restarts the board');
    assert.equal(why('/reset?node=1',{...set,lockoutLatched:true}),'','only a restart frees a locked board');
    assert.equal(why('/reset',{...set,single:false}),'');assert.equal(why('/loadcell_reset',set),'');
    for(const path of ['/abort','/sequence_end','/set?safe=1','/set?safe=1&arm_lock=1&inspection=0','/set?arm_lock=1','/set?stream=1','/set?storage_logging=1','/settings','/buzzer'])assert.equal(why(path,set),'',path+' always goes out');
@@ -224,6 +224,57 @@ const names=parent=>parent.children.map(node=>node.name).join();
   assert.deepEqual([c.lastBatteryPct,c.lastBatteryV,c.lastChipTempC,c.lastPerfLoadPct,c.chipPerfUiLastUpdateMs],[null,null,null,null,0]);
   assert.match(sourceFunction('flash7-shell.js','setSimEnabled'),/if\(wasEnabled\)\{\s*clearSequenceWaiting\(\);[^}]*clearBoardReadings\(\);/);
   assert.match(read('flash7-charts-replay.js'),/activeDataSource = next;[^}]*clearBoardReadings\(\);/);
+ }
+ {
+  // Mission editor: a group stays together, whatever it is dropped on, and a stored waiting time is not lost.
+  const c=vm.createContext({missionBlocksState:null,missionDragItem:null,el:{},rendered:0,renderMissionBlocksEditor:list=>{c.missionBlocksState=list;c.rendered++;},
+   normalizeMissionBlocks:list=>list.map(block=>({...block})),normalizeMissionLevel:level=>Math.max(0,Math.min(6,Math.round(Number(level)||0))),toFiniteNumber:(value,fallback)=>Number.isFinite(Number(value))?Number(value):fallback});
+  vm.runInContext(['moveMissionDroppedBlock','missionSubtreeEndIndex','missionMoveSubtreeToIndex','missionDraggedPaletteKind','missionDraggedIndex'].map(name=>sourceFunction('flash7-mission.js',name)).join(''),c);
+  const blocks=()=>[['when',0],['pyro',1],['servo',1],['alarm',0]].map(([name,level])=>({name,level})),show=list=>list.map(block=>block.name+block.level).join();
+  const drop=(from,target,level,over)=>{c.missionBlocksState=blocks();c.moveMissionDroppedBlock(blocks(),from,target,level,over);return show(c.missionBlocksState);};
+  const same=show(blocks());
+  for(const [target,level,over] of [[0,0,0],[1,1,0],[1,1,1],[2,1,1],[3,1,2]])assert.equal(drop(0,target,level,over),same,'dropped on row '+over+' of its own group');
+  assert.equal(drop(0,4,0,3),'alarm0,when0,pyro1,servo1','moved below another block as a whole');assert.equal(drop(3,1,1,0),'when0,alarm1,pyro1,servo1');
+  assert.equal(drop(1,4,0,null),'when0,servo1,alarm0,pyro0','to the free space below');
+  c.missionDragItem={paletteKind:'act_pyro'};assert.deepEqual([c.missionDraggedPaletteKind(),c.missionDraggedIndex()],['act_pyro',null]);c.missionDragItem={index:0};assert.deepEqual([c.missionDraggedPaletteKind(),c.missionDraggedIndex()],['',0]);
+  const source=read('flash7-mission.js')+read('flash7-bootstrap.js');assert.ok(!/dataTransfer\.getData\(/.test(source),'the browser hides the drag data until the drop');
+  assert.match(sourceFunction('flash7-mission.js','readMissionBlockFromRow'),/delayMs: valueOf\("delayMs"\)/);
+ }
+ {
+  // Settings that the board refused or did not get go back to the value before.
+  const make=(reply,connected=true)=>{const notices=[],c=vm.createContext({uiSettings:{daqSequencePyroChannel:1,a:5,b:7},el:{daqSequencePyroSelect:{value:'2'},inA:{value:''},inB:{value:'9'}},MISSION_BOARD_SETTINGS:[{key:'a',input:'inA',wire:'wa',min:0,max:10,fallback:1},{key:'b',input:'inB',wire:'wb',min:0,max:10,fallback:1}],
+    normalizePyroChannel:(value,fallback)=>Number(value)||fallback,refuseCommand:()=>false,saveSettings(){},applySettingsToUI(){},acknowledgeWelcomeMissionLocalSave:()=>false,isVerifiedBoardTransportConnected:()=>connected,
+    syncDaqSequencePyroChannelToBoard:async()=>reply,sendCommand:async command=>{notices.push(command.http);return reply;},showToast:text=>notices.push(text.split('\n')[0]),addLogLine(){},reportBoardSettingNotSaved:()=>notices.push('not saved'),clampToRange:(range,value)=>Math.max(range.min,Math.min(range.max,value))});
+   vm.runInContext(sourceFunction('flash7-core.js','firstFiniteNumber')+sourceFunction('flash7-bootstrap.js','applyDaqSequencePyroChannel')+sourceFunction('flash7-bootstrap.js','applyMissionTimingSettings'),c);return {c,notices};};
+  for(const [reply,connected,channel,said] of [[{ok:true},true,2,'점화 채널을 바꿨습니다'],[{ok:false,refused:true},true,1,undefined],[{ok:false,refused:false},true,1,'not saved'],[null,false,2,'점화 채널을 바꿨습니다']]){
+   const {c,notices}=make(reply,connected);await c.applyDaqSequencePyroChannel();assert.deepEqual([c.uiSettings.daqSequencePyroChannel,notices[0]],[channel,said]);
+  }
+  for(const [ok,a,b,said] of [[true,5,9,'미션 설정을 보드에 저장했습니다'],[false,5,7,'not saved']]){
+   const {c,notices}=make({ok});await c.applyMissionTimingSettings();assert.deepEqual([c.uiSettings.a,c.uiSettings.b,...notices],[a,b,'/set?wa=5&wb=9',said],'an empty field keeps its value');
+  }
+ }
+ {
+  // Firmware window: a file that the operator picks wins over the bundled one that is still loading.
+  const source=read('flash7-firmware-update.js');let release;const waiting=new Promise(done=>{release=done;});
+  const c=vm.createContext({firmwareUpdateBundledLoadPromise:null,firmwareUpdateBundledLoading:false,firmwareUpdateValidationError:'',firmwareUpdateFile:null,picked:[],FIRMWARE_UPDATE_BUNDLED_MANIFEST:'m',FIRMWARE_UPDATE_BUNDLED_BIN:'b',
+   firmwareBundleUrl:path=>path,updateFirmwareUpdateUi(){},File:class{constructor(parts,name){this.name=name;}},selectFirmwareUpdateFile:async file=>{c.picked.push(file.name);},fetch:async()=>{await waiting;return {ok:true,json:async()=>({file:'bundled.bin'}),blob:async()=>({})};}});
+  vm.runInContext(sourceFunction('flash7-firmware-update.js','loadBundledFirmwareUpdateFile'),c);
+  const loading=c.loadBundledFirmwareUpdateFile();c.firmwareUpdateFile={name:'mine.bin'};release();await loading;assert.deepEqual([...c.picked],[]);assert.equal(c.firmwareUpdateFile.name,'mine.bin');
+  c.firmwareUpdateFile=null;await c.loadBundledFirmwareUpdateFile();assert.deepEqual([...c.picked],['bundled.bin']);
+  // The radio transfer: single lost answers are bridged, a dead link and a transfer without progress end it.
+  const watch=async answers=>{let now=0,aborted=0;const w=vm.createContext({performance:{now:()=>now},setTimeout:run=>{now+=120;run();},FIRMWARE_UPDATE_REMOTE_MAX_MISSED:5,FIRMWARE_UPDATE_REMOTE_IDLE_MS:90000,updateFirmwareProgress(){},Error});
+   vm.runInContext(sourceFunction('flash7-firmware-update.js','watchRemoteFirmwareTransfer'),w);let i=0;
+   const result=await w.watchRemoteFirmwareTransfer(1000,async()=>{const answer=answers(i++);if(!answer)throw new Error('LOST');return answer;},async()=>{aborted++;}).then(()=>'done',error=>error.message);return [result,aborted,now];};
+  assert.equal((await watch(i=>i%5===4||i%5===0?null:{status:i<40?2:4,active:1,written:i*20}))[0],'done');
+  assert.deepEqual((await watch(i=>i<3?{status:2,active:1,written:i}:null)).slice(0,2),['LOST',0]);assert.deepEqual((await watch(()=>({status:5,error:'INVALID_IMAGE'})))[0],'INVALID_IMAGE');
+  const idle=await watch(()=>({status:2,active:1,written:10}));assert.deepEqual(idle.slice(0,2),['TRANSFER_TIMEOUT',1]);assert.ok(idle[2]>=90000 && idle[2]<91000);
+  assert.ok((await watch(i=>({status:i<1500?2:4,active:1,written:i})))[2]>170000,'a slow transfer that advances is not cut off');
+  // A board that answers but takes no more data: the window must not stay busy for ever.
+  const stuck=vm.createContext({Uint8Array,encodeURIComponent,isFinite,performance:{now:()=>0},FIRMWARE_UPDATE_SERIAL_CONFIRM_BYTES:512,FIRMWARE_UPDATE_SERIAL_CHUNK_BYTES:128,FIRMWARE_UPDATE_SERIAL_CONFIRM_RETRIES:3,FIRMWARE_UPDATE_MAX_STALLS:5,groups:0,taken:0,
+   requestSerialCommandAck:async()=>({ok:true}),createSerialAckWaiter:()=>({promise:new Promise(()=>{})}),cancelSerialAckWaiter(){},writeFirmwareSerialChunk:async()=>{},updateFirmwareProgress(){},
+   requestFirmwareSerialStatus:async()=>{stuck.groups++;if(stuck.groups===1)stuck.taken=512;if(stuck.groups>100)throw new Error('endless');return {reply:{kind:'ok'},status:{active:1,written:stuck.taken,total:4096}};}});
+  vm.runInContext(sourceFunction('flash7-firmware-update.js','uploadFirmwareOverSerial'),stuck);
+  await assert.rejects(()=>stuck.uploadFirmwareOverSerial(new ArrayBuffer(4096),'h'),/SERIAL_TRANSFER_TIMEOUT/);assert.equal(stuck.groups,6);
  }
  {
   // Pieces shared by several calculations: first usable number, attitude step, launch direction.

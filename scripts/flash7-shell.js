@@ -893,8 +893,8 @@
 
     function stageTelemetryPhaseLabel(data){
       if(!data) return "NO DATA";
-      const phaseCode = Number(data.flight_phase_code);
-      if(isFinite(phaseCode) && FLIGHT_PHASE_CODE_NAMES[phaseCode]){
+      const phaseCode = firstFiniteNumber([data.flight_phase_code]);
+      if(FLIGHT_PHASE_CODE_NAMES[phaseCode]){
         return String(FLIGHT_PHASE_CODE_NAMES[phaseCode]).replace(/_/g, " ").toUpperCase();
       }
       const st = Number(data.st);
@@ -1234,7 +1234,7 @@
       const ageMs = Math.max(0, Number(sample.stage_age_ms ?? sample.age_ms) || 0);
       state.updatedAt = Date.now() - Math.min(ageMs, 0x7fffffff);
       if(nextRxSeq > 0) state.rxSeq = nextRxSeq;
-      const altitudeM = Number(sample.alt_m);
+      const altitudeM = firstFiniteNumber([sample.alt_m]);
       const speedMps = readQuickTelemetrySpeedMps(sample);
       const gforceG = calcTotalAccelG(Number(sample.ax) || 0, Number(sample.ay) || 0, Number(sample.az) || 0);
       const ascentAccelG = calcAscentAccelG(Number(sample.ax), Number(sample.ay), Number(sample.az));
@@ -1447,9 +1447,9 @@
       const data = getActiveGyroTelemetryData(null);
       if(!state || !data || state.attitudeRevision === state.gyroAppliedRevision) return false;
       const applied = applyFirmwareGyroAttitudeEstimate(
-        Number(data.gr),
-        Number(data.gp),
-        Number(data.gyw),
+        data.gr,
+        data.gp,
+        data.gyw,
         nowMs || Date.now(),
         Number(data.gx),
         Number(data.gy),
@@ -2336,7 +2336,7 @@
           }
         }
       }
-      if(el.loadcellLiveValue && isFinite(Number(lastThrustKgf))){
+      if(el.loadcellLiveValue && lastThrustKgf != null){
         el.loadcellLiveValue.textContent = formatThrustDisplay(lastThrustKgf);
       }
       syncExpandedQuickMetrics();
@@ -3425,6 +3425,7 @@
     async function wifiConnectWaitTick(){
       if(wifiConnectStage !== "waiting") return;
       const ok = await probeWifiBoardReachable();
+      if(wifiConnectStage !== "waiting") return; // the window was closed meanwhile
       if(ok){
         setWifiConnectWizardStage("success");
         showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
@@ -3523,6 +3524,12 @@
       });
       
       updateSerialPill();
+      if(!isVisibleOverlay(el.serialConnectOverlay)){
+        // Closed meanwhile: a stage that stays behind would keep the automatic connection from trying again.
+        serialConnectStage = "idle";
+        syncWelcomeConnectScreen(serialConnected);
+        return;
+      }
       if(serialConnected){
         setSerialConnectWizardStage("success");
         if(welcomeConnectAttempted){

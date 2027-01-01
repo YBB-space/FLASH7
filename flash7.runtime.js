@@ -358,6 +358,7 @@ if (typeof window !== "undefined") {
     const GYRO_FUSION_GPS_MIN_ACCURACY_M = 0.18;
     const GYRO_FUSION_GPS_MAX_ACCURACY_M = 35;
     const GYRO_FUSION_GPS_STALE_MS = 2200;
+    const GYRO_FUSION_PAD_GPS_ALPHA = 0.2; // share of each new fix while the vehicle stands on the pad
     const GYRO_FUSION_BARO_STALE_MS = 1200;
     const GYRO_FUSION_STATIONARY_HOLD_MS = 320;
     const GYRO_FUSION_MAX_SPEED_MPS = 420;
@@ -656,7 +657,6 @@ if (typeof window !== "undefined") {
     }
     let rxHzWindow = 0;
     let sampleRateHzWindow = 0;
-    let gyroLastUiMs = 0;
     let liveGyroRenderRaf = 0;
     let liveGyroLastRateY = 0;
     let offlineGyroPreviewRenderRaf = 0;
@@ -675,6 +675,7 @@ if (typeof window !== "undefined") {
     const gyroRocketMeshPromises = new Map();
     let gyroRocketMeshKey = "";
     let gyroViewportBindingsReady = false;
+    let gyroContextLossBound = false;
     const gyroCameraState = {
       yawDeg: GYRO_CAMERA_DEFAULT.yawDeg,
       pitchDeg: GYRO_CAMERA_DEFAULT.pitchDeg,
@@ -826,9 +827,9 @@ if (typeof window !== "undefined") {
         data.attitude_q ?? data.attitudeQuat ?? null
       );
       if(firmwareQuat) state.attitudeQuat = firmwareQuat.slice();
-      const rollDeg = Number(data.gr ?? data.gyro_roll_deg ?? data.roll_deg);
-      const pitchDeg = Number(data.gp ?? data.gyro_pitch_deg ?? data.pitch_deg);
-      const yawDeg = Number(data.gyw ?? data.gyro_yaw_deg ?? data.yaw_deg);
+      const rollDeg = firstFiniteNumber([data.gr, data.gyro_roll_deg, data.roll_deg]);
+      const pitchDeg = firstFiniteNumber([data.gp, data.gyro_pitch_deg, data.pitch_deg]);
+      const yawDeg = firstFiniteNumber([data.gyw, data.gyro_yaw_deg, data.yaw_deg]);
       if(isFinite(rollDeg) && isFinite(pitchDeg) && isFinite(yawDeg)){
         // Keep the vehicle-preview transform separate from the quaternion used
         // by trajectory physics. Ground/relay telemetry previously rendered
@@ -1211,7 +1212,6 @@ if (typeof window !== "undefined") {
       return quatNormalize(quatMul(gyroUiAttitudeQuat, baseQuat));
     }
     function resetGyroAttitudeState(){
-      gyroLastUiMs = 0;
       gyroAttitudeLastMs = 0;
       gyroAttitudeReady = false;
       gyroYawDeg = 0;
@@ -1471,7 +1471,10 @@ if (typeof window !== "undefined") {
         }
         return null;
       })();
-      gyroRocketMeshPromises.set(profile.key,promise);return promise;
+      gyroRocketMeshPromises.set(profile.key,promise);
+      // A failed load is not kept, so that the next request tries again.
+      promise.catch(()=>null).then(mesh=>{if(!mesh && gyroRocketMeshPromises.get(profile.key)===promise)gyroRocketMeshPromises.delete(profile.key);});
+      return promise;
     }
     function syncGyroRocketMesh(){
       if(!gyroGl) return;
@@ -1793,7 +1796,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       freezeGyroSceneCamera();
       const basis = getGyroCameraBasis();
       const fov = gyroGl ? gyroGl.fov || GYRO_FOV_DEG : GYRO_FOV_DEG;
-      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.height : 240));
+      const pxToWorld = (gyroCameraState.distance * Math.tan((fov * DEG_TO_RAD) * 0.5) * 2) / Math.max(140, (gyroGl ? gyroGl.canvas.clientHeight : 240));
       const sx = -dxPx * pxToWorld;
       const sy = dyPx * pxToWorld;
       gyroCameraState.panX += (basis.right[0] * sx) + (basis.up[0] * sy);
@@ -1882,11 +1885,18 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         requestGyroSceneRender();
       };
       bindGyroSceneControls();
-      const closeExpandedMapFromGyro = (ev)=>{
-        if(ev){
+      // A pointer acts at once. The click that follows it is ignored; one from the keyboard has no pointer and counts.
+      const bindPress = (button, run)=>{
+        if(!button) return;
+        const press = (ev)=>{
           ev.preventDefault();
           ev.stopPropagation();
-        }
+          run();
+        };
+        button.addEventListener("pointerdown", press);
+        button.addEventListener("click", (ev)=>{ if(ev.detail === 0) press(ev); });
+      };
+      const closeExpandedMapFromGyro = ()=>{
         if(!isStatusMapViewportExpanded()) return;
         setStatusMapViewportExpanded(false);
         redraw();
@@ -1901,33 +1911,13 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         redraw();
         return true;
       };
-      if(el.gyro3dExpandBtn){
-        const toggleExpandedFromButton = (ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          if(isGyroViewportExpanded()){
-            setGyroViewportExpanded(false);
-          }else{
-            setGyroViewportExpanded(true);
-          }
-          redraw();
-        };
-        el.gyro3dExpandBtn.addEventListener("pointerdown", toggleExpandedFromButton);
-      }
-      if(el.gyro3dMapCloseBtn){
-        el.gyro3dMapCloseBtn.addEventListener("pointerdown", (ev)=>{
-          closeExpandedMapFromGyro(ev);
-        });
-      }
-      
-      if(el.statusMapReturnGyroBtn){
-        el.statusMapReturnGyroBtn.addEventListener("pointerdown", (ev)=>{
-          ev.preventDefault();
-          ev.stopPropagation();
-          scrollMobilePreviewTo(0);
-        });
-      }
-      
+      bindPress(el.gyro3dExpandBtn, ()=>{
+        setGyroViewportExpanded(!isGyroViewportExpanded());
+        redraw();
+      });
+      bindPress(el.gyro3dMapCloseBtn, closeExpandedMapFromGyro);
+      bindPress(el.statusMapReturnGyroBtn, ()=>scrollMobilePreviewTo(0));
+
       const canControl = ()=>{
         const isGyroDashboard = document.body.classList.contains("camera-gyro-plus-layout") &&
           view.classList.contains("is-camera-gyro-plus-mounted");
@@ -1973,6 +1963,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       document.addEventListener("keydown", (ev)=>{
         if(!isGyroViewportExpanded()) return;
+        if(ev.metaKey || ev.ctrlKey || ev.altKey) return; // browser shortcuts such as page zoom
         if(ev.key === "Escape"){
           if(alarmHistoryIsOpen() || controlCenterIsOpen()) return;
           setGyroViewportExpanded(false);
@@ -2146,6 +2137,21 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       gyroViewportBindingsReady = true;
     }
 
+    // The browser may take the 3D context away, for example from a phone page in the background. Without these handlers
+    // the 3D view would stay empty until the page is loaded again.
+    function bindGyroContextLoss(canvas){
+      canvas.addEventListener("webglcontextlost", (ev)=>{
+        ev.preventDefault(); // asks for the context to be given back
+        gyroGl = null;
+        gyroTerrainState.requestToken++;
+        gyroTerrainState.status = "idle"; // its shapes and pictures were on the graphics card
+      });
+      canvas.addEventListener("webglcontextrestored", ()=>{
+        initGyroGl();
+        requestGyroSceneRender();
+      });
+    }
+
     function initGyroGl(){
       if(!el.gyroGl) return;
       let gl = null;
@@ -2298,7 +2304,11 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       };
       const launchPadOwner=gyroGl;
       window.Flash7.appScope?.add(()=>disposeGyroLaunchPadBuffers(gl,launchPadOwner.launchPad));
-      resetGyroCameraPose(true);
+      if(!gyroContextLossBound){
+        gyroContextLossBound = true;
+        bindGyroContextLoss(el.gyroGl);
+        resetGyroCameraPose(true);
+      }
       bindGyroViewportInteractions();
       resizeGyroGl();
       renderGyroGl(0,0,0);
@@ -2644,8 +2654,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
 
     function readGyroFusionHorizontalVelocity(data){
       if(!data || typeof data !== "object") return null;
-      const east = Number(data.velocity_e_mps ?? data.velocityEastMps ?? data.vel_e_mps ?? data.velEastMps);
-      const north = Number(data.velocity_n_mps ?? data.velocityNorthMps ?? data.vel_n_mps ?? data.velNorthMps);
+      const east = firstFiniteNumber([data.velocity_e_mps, data.velocityEastMps, data.vel_e_mps, data.velEastMps]);
+      const north = firstFiniteNumber([data.velocity_n_mps, data.velocityNorthMps, data.vel_n_mps, data.velNorthMps]);
       if(!isFinite(east) || !isFinite(north)) return null;
       const speed = Math.hypot(east, north);
       if(!isFinite(speed) || speed > GYRO_FUSION_MAX_SPEED_MPS) return null;
@@ -2731,6 +2741,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     function updateGyroFusionGps(geo, data, nowMs, allowPositionCorrection, phase){
       if(!geo) return false;
       const now = nowMs || Date.now();
+      const onPad = phase === FLIGHT_PHASES.PRE_FLIGHT;
       if(gyroPathState.originLat == null || gyroPathState.originLon == null){
         gyroPathState.originLat = geo.lat;
         gyroPathState.originLon = geo.lon;
@@ -2738,6 +2749,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         gyroPathState.gpsOffsetX = gyroPathState.fusionPosX;
         gyroPathState.gpsOffsetY = 0;
         gyroPathState.gpsOffsetZ = gyroPathState.fusionPosZ;
+      }else if(onPad && (geo.lat !== gyroPathState.fusionGpsLastLat || geo.lon !== gyroPathState.fusionGpsLastLon)){
+        // The launch point is where the vehicle stands before the flight, not where the board was switched on.
+        gyroPathState.originLat += (geo.lat - gyroPathState.originLat) * GYRO_FUSION_PAD_GPS_ALPHA;
+        gyroPathState.originLon += (geo.lon - gyroPathState.originLon) * GYRO_FUSION_PAD_GPS_ALPHA;
       }
       const latAvg = ((geo.lat + gyroPathState.originLat) * 0.5) * DEG_TO_RAD;
       const gpsX = ((geo.lon - gyroPathState.originLon) *
@@ -2779,7 +2794,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         (isFinite(dtSec) ? Math.min(2, dtSec) : 0) * Math.max(12, velocityMps * 0.55)
       );
       const hasPreviousFix = lastMs > 0 && isFinite(gyroPathState.fusionGpsLastX);
-      if(hasPreviousFix && innovationM > gateM){
+      if(!onPad && hasPreviousFix && innovationM > gateM){
         gyroPathState.fusionGpsRejectCount++;
         return false;
       }
@@ -2793,7 +2808,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       gyroPathState.fusionGpsValidMs = Date.now();
       gyroPathState.fusionGpsAccuracyM = accuracyM;
       gyroPathState.fusionGpsRejectCount = 0;
-      if(phase !== FLIGHT_PHASES.PRE_FLIGHT){
+      if(!onPad){
         const rangeFromLaunchM = Math.hypot(
           gpsX - gyroPathState.fusionLaunchAnchorX,
           gpsZ - gyroPathState.fusionLaunchAnchorZ
@@ -3029,11 +3044,11 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     }
     // The altitude chart's value first, then the barometer, then the GPS altitude.
     function feedGyroFusionAltitude(data, geo, canonicalSample, now, phase){
-      const chartAltitudeM = Number(canonicalSample && canonicalSample.altitudeM);
+      const chartAltitudeM = firstFiniteNumber([canonicalSample && canonicalSample.altitudeM]);
       const hasChartAltitude = isFinite(chartAltitudeM);
       let altitudeM = hasChartAltitude ? chartAltitudeM : readGyroFusionBaroAltitude(data);
       if(!isFinite(altitudeM) && geo && isFinite(geo.alt)) altitudeM = geo.alt;
-      const chartVerticalSpeedMps = Number(canonicalSample && canonicalSample.verticalSpeedMps);
+      const chartVerticalSpeedMps = firstFiniteNumber([canonicalSample && canonicalSample.verticalSpeedMps]);
       return updateGyroFusionBaro(
         altitudeM,
         isFinite(chartVerticalSpeedMps) ? chartVerticalSpeedMps : readTelemetryVerticalSpeedMps(data),
@@ -3140,6 +3155,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       gyroPathState.fusionLocalVelX = 0;
       gyroPathState.fusionLocalVelZ = 0;
       gyroPathState.fusionFlightTracking = true;
+      // The trail begins at the pad again; the one of an earlier flight ends here.
+      gyroPathState.points = [];
+      gyroPathState.filteredX = null;
     }
     function holdGyroFusionOnPad(){
       gyroPathState.fusionFlightTracking = false;
@@ -3412,9 +3430,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       attitudeQuatRaw,
       options
     ){
-      const rollDeg = isFinite(rollRaw) ? Number(rollRaw) : NaN;
-      const pitchDeg = isFinite(pitchRaw) ? Number(pitchRaw) : NaN;
-      const yawDeg = isFinite(yawRaw) ? Number(yawRaw) : NaN;
+      const [rollDeg, pitchDeg, yawDeg] = [rollRaw, pitchRaw, yawRaw].map((value)=>firstFiniteNumber([value]));
       if(!isFinite(rollDeg) || !isFinite(pitchDeg) || !isFinite(yawDeg)) return false;
       const now = nowMs || Date.now();
       // New firmware publishes the already calibrated attitude quaternion.
@@ -3517,13 +3533,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const baseResult = {
         current: {x:0, y:initialBase, z:0},
         bounds:{minX:0, maxX:0, minY:initialBase, maxY:initialBase, minZ:0, maxZ:0},
-        trailPos: [],
-        trailCol: [],
-        trailGlowCol: [],
-        trailAuraCol: [],
-        trailHotCol: [],
         trailWorldPoints: [],
-        trailVertexCount: 0,
         lookTarget: {x:0, y:initialBase, z:0},
         cameraDistance: GYRO_CAMERA_DEFAULT.distance
       };
@@ -3625,14 +3635,6 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         });
       }
 
-      const trailPos = [];
-      const trailCol = [];
-      const trailGlowCol = [];
-      const trailAuraCol = [];
-      const trailHotCol = [];
-      const trailR = 0.98;
-      const trailG = 0.24;
-      const trailB = 0.2;
       let minWX = Infinity, minWY = Infinity, minWZ = Infinity;
       let maxWX = -Infinity, maxWY = -Infinity, maxWZ = -Infinity;
 
@@ -3648,11 +3650,6 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         const wy = baseY + (m.y / scaleY);
         const wz = m.z / scaleXZ;
         smoothPath.push({x: wx, y: wy, z: wz, ms:m.ms});
-        trailPos.push(wx, wy, wz);
-        trailCol.push(trailR, trailG, trailB, 0.98);
-        trailGlowCol.push(trailR, trailG, trailB, 0.92);
-        trailAuraCol.push(trailR, trailG, trailB, 0.86);
-        trailHotCol.push(trailR, trailG, trailB, 0.84);
         if(wx < minWX) minWX = wx;
         if(wy < minWY) minWY = wy;
         if(wz < minWZ) minWZ = wz;
@@ -3697,13 +3694,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       return {
         current: currentWorld,
         bounds:{minX:minWX, maxX:maxWX, minY:minWY, maxY:maxWY, minZ:minWZ, maxZ:maxWZ},
-        trailPos,
-        trailCol,
-        trailGlowCol,
-        trailAuraCol,
-        trailHotCol,
         trailWorldPoints: smoothPath,
-        trailVertexCount: Math.floor(trailPos.length / 3),
         lookTarget,
         cameraDistance
       };
@@ -4491,23 +4482,16 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     function scheduleLiveGyroRender(gyroRateY){
       const rateY = Number(gyroRateY);
       if(isFinite(rateY)) liveGyroLastRateY = rateY;
-      if(!gyroGl) return;
       if(liveGyroRenderRaf) return;
       const draw=time=>{
         liveGyroRenderRaf = 0;
-        if(!gyroGl||document.hidden) return;
-        const nowUi = Date.now();
-        const displayPitchDeg = getGyroDisplayPitchDeg();
+        if(document.hidden) return;
         if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        updateLauncherPitchAngle(displayPitchDeg);
-        if(gyroLastUiMs === 0 || (nowUi - gyroLastUiMs) >= 80){
-
-          gyroLastUiMs = nowUi;
-        }
-        if(getGyroPreviewMode()==="3d"&&Date.now()<gyroSceneMotionUntil)liveGyroRenderRaf=requestAnimationFrame(draw);
+        updateLauncherPitchAngle(getGyroDisplayPitchDeg());
+        if(gyroGl&&getGyroPreviewMode()==="3d"&&Date.now()<gyroSceneMotionUntil)liveGyroRenderRaf=requestAnimationFrame(draw);
       };
       liveGyroRenderRaf=requestAnimationFrame(draw);
     }
@@ -6078,8 +6062,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
 
     function stageTelemetryPhaseLabel(data){
       if(!data) return "NO DATA";
-      const phaseCode = Number(data.flight_phase_code);
-      if(isFinite(phaseCode) && FLIGHT_PHASE_CODE_NAMES[phaseCode]){
+      const phaseCode = firstFiniteNumber([data.flight_phase_code]);
+      if(FLIGHT_PHASE_CODE_NAMES[phaseCode]){
         return String(FLIGHT_PHASE_CODE_NAMES[phaseCode]).replace(/_/g, " ").toUpperCase();
       }
       const st = Number(data.st);
@@ -6419,7 +6403,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const ageMs = Math.max(0, Number(sample.stage_age_ms ?? sample.age_ms) || 0);
       state.updatedAt = Date.now() - Math.min(ageMs, 0x7fffffff);
       if(nextRxSeq > 0) state.rxSeq = nextRxSeq;
-      const altitudeM = Number(sample.alt_m);
+      const altitudeM = firstFiniteNumber([sample.alt_m]);
       const speedMps = readQuickTelemetrySpeedMps(sample);
       const gforceG = calcTotalAccelG(Number(sample.ax) || 0, Number(sample.ay) || 0, Number(sample.az) || 0);
       const ascentAccelG = calcAscentAccelG(Number(sample.ax), Number(sample.ay), Number(sample.az));
@@ -6632,9 +6616,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const data = getActiveGyroTelemetryData(null);
       if(!state || !data || state.attitudeRevision === state.gyroAppliedRevision) return false;
       const applied = applyFirmwareGyroAttitudeEstimate(
-        Number(data.gr),
-        Number(data.gp),
-        Number(data.gyw),
+        data.gr,
+        data.gp,
+        data.gyw,
         nowMs || Date.now(),
         Number(data.gx),
         Number(data.gy),
@@ -7521,7 +7505,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           }
         }
       }
-      if(el.loadcellLiveValue && isFinite(Number(lastThrustKgf))){
+      if(el.loadcellLiveValue && lastThrustKgf != null){
         el.loadcellLiveValue.textContent = formatThrustDisplay(lastThrustKgf);
       }
       syncExpandedQuickMetrics();
@@ -8610,6 +8594,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     async function wifiConnectWaitTick(){
       if(wifiConnectStage !== "waiting") return;
       const ok = await probeWifiBoardReachable();
+      if(wifiConnectStage !== "waiting") return; // the window was closed meanwhile
       if(ok){
         setWifiConnectWizardStage("success");
         showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
@@ -8708,6 +8693,12 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       });
       
       updateSerialPill();
+      if(!isVisibleOverlay(el.serialConnectOverlay)){
+        // Closed meanwhile: a stage that stays behind would keep the automatic connection from trying again.
+        serialConnectStage = "idle";
+        syncWelcomeConnectScreen(serialConnected);
+        return;
+      }
       if(serialConnected){
         setSerialConnectWizardStage("success");
         if(welcomeConnectAttempted){
@@ -11045,12 +11036,28 @@ function updateDaqMockUi(force){
       }
       void applyOperationModeChange(next);
     }
-    function syncFlashLinkDataModeToBoard(logIt){
-      const role = normalizeFlashLinkRole(uiSettings && uiSettings.flashLinkRole);
-      if(role !== "avionics") return;
-      const dataMode = normalizeDataModeValue(uiSettings && uiSettings.flashLinkDataMode, "flight");
-      const path = "/set?flash_link_data_mode=" + dataMode;
-      sendCommand({http:path, ser:path}, !!logIt);
+    async function changeFlashLinkDataMode(mode){
+      if(!uiSettings) return;
+      const before = normalizeDataModeValue(uiSettings.flashLinkDataMode, "flight");
+      const next = normalizeDataModeValue(mode, before);
+      if(before === next) return;
+      // Only the avionics board keeps this setting.
+      if(normalizeFlashLinkRole(uiSettings.flashLinkRole) === "avionics"){
+        const path = "/set?flash_link_data_mode=" + next;
+        const result = await sendCommand({http:path, ser:path}, true);
+        if(!result.ok){
+          applySettingsToUI();
+          if(!wasRefusalExplained(result)){
+            showToast("무선 데이터 모드를 바꾸지 못했습니다\n" +
+              noticeReason((result.httpResult && result.httpResult.reason) || result.reason), "error", {key:"flash-link-data-mode"});
+          }
+          return;
+        }
+      }
+      uiSettings.flashLinkDataMode = next;
+      saveSettings();
+      applySettingsToUI();
+      showToast("무선 데이터 모드를 바꿨습니다\n" + t(next === "flight" ? "flashLinkDataModeFlight" : "flashLinkDataModeDaq"), "info", {key:"flash-link-data-mode"});
     }
     function flashLinkRoleConfigKey(config){
       const cfg = config || {};
@@ -11605,6 +11612,7 @@ function updateDaqMockUi(force){
     }
     async function changeFlashLinkBinding(action, nodeId, serial){
       if(flashLinkDeviceRequestBusy || refuseInSimulation("기기 등록을")) return false;
+      if(refuseCommand("/flash_link/" + action)) return false;
       const path = action === "bind"
         ? ("/flash_link/bind?node=" + nodeId + "&sn=" + encodeURIComponent(serial))
         : ("/flash_link/unbind?node=" + nodeId);
@@ -11621,10 +11629,8 @@ function updateDaqMockUi(force){
             throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
           }
         }else{
-          const API_BASE = getApiBaseForCommands();
-          const response = await fetch((API_BASE || "") + path, {cache:"no-cache"});
-          const text = await response.text();
-          if(!response.ok) throw new Error(text || ("HTTP " + response.status));
+          const reply = await requestBoardCommandHttp(path, 2400);
+          if(!reply.ok) throw new Error(reply.reason);
         }
         showToast(
           nodeId + "단" + (action === "bind" ? " 기기를 등록했습니다" : " 기기 등록을 지웠습니다"),
@@ -12915,13 +12921,15 @@ function updateDaqMockUi(force){
     }
 
     // A board that does not know the chosen channel refuses it and keeps igniting on the one it has stored.
+    // Returns the answer of the board, or null when the channel was not sent.
     async function syncDaqSequencePyroChannelToBoard(logIt){
       const channel = getSequenceIgnitionChannel();
-      if(getCommandRefusal("/set?daq_seq_pyro=" + channel)) return;
+      if(getCommandRefusal("/set?daq_seq_pyro=" + channel)) return null;
       const reply = await sendPyroCommand("/set?daq_seq_pyro=" + channel, !!logIt);
-      if(!reply.refused) return;
+      if(!reply.refused) return reply;
       addLogLine("DAQ sequence pyro CH" + channel + " refused :: " + reply.reason, "ERR");
       showToast("보드가 점화 채널 CH" + channel + "을 받아들이지 않았습니다\nDAQ 시퀀스는 보드에 저장돼 있던 채널로 점화합니다. 설정에 표시된 채널을 확인하세요.", "error", {key:"daq-sequence-pyro-channel", duration:6000});
+      return reply;
     }
     function getStatusMapMarkerMeta(){
       const mode = getStatusMapPopupMode();
@@ -13019,19 +13027,18 @@ function updateDaqMockUi(force){
         (gps ? (gps.lat ?? gps.latitude ?? gps.glat ?? null) : null);
       const lonRaw = data.gps_lon ?? data.gps_lng ?? data.gpsLon ?? data.gpsLng ?? data.gpsLongitude ?? data.nav_lon ?? data.nav_lng ??
         data.lon ?? data.lng ?? data.longitude ?? data.glon ?? (gps ? (gps.lon ?? gps.lng ?? gps.longitude ?? gps.glon ?? null) : null);
-      const latNum = Number(latRaw);
-      const lonNum = Number(lonRaw);
+      const latNum = firstFiniteNumber([latRaw]);
+      const lonNum = firstFiniteNumber([lonRaw]);
       if(!isFinite(latNum) || !isFinite(lonNum)) return null;
       if(Math.abs(latNum) > 90 || Math.abs(lonNum) > 180) return null;
       if(Math.abs(latNum) < 1e-7 && Math.abs(lonNum) < 1e-7) return null;
       if(opt && opt.koreaOnly && !isStatusMapInKorea(latNum, lonNum)) return null;
       const altRaw = data.gps_alt ?? data.gpsAlt ?? data.gpsAltitude ?? data.nav_alt ?? data.alt ?? data.altitude ?? data.galt ??
         (gps ? (gps.alt ?? gps.altitude ?? gps.galt ?? null) : null);
-      const altNum = Number(altRaw);
       return {
         lat: latNum,
         lon: lonNum,
-        alt: isFinite(altNum) ? altNum : NaN
+        alt: firstFiniteNumber([altRaw])
       };
     }
     function extractTelemetryLatLon(data){
@@ -21166,7 +21173,7 @@ function initMissionOperations(appScope) {
       phase = String(
         data.flight_phase ||
           { 0: 'PRE_FLIGHT', 1: 'POWERED_FLIGHT', 2: 'COASTING', 3: 'DESCENT', 4: 'LANDED' }[
-            Number(data.flightPhaseCode ?? data.flight_phase_code)
+            Number(data.flightPhaseCode ?? data.flight_phase_code ?? NaN)
           ] ||
           {
             powered: 'POWERED_FLIGHT',
@@ -25270,9 +25277,9 @@ function bindPlatformLayoutEvents(scope){
 
     function findReplayLaunchTimeMs(){
       if(!replayState.samples.length) return NaN;
-      let firstPositiveMissionTime = null;
-      let lastNegativeMissionTime = null;
-      let firstPoweredFlightTime = null;
+      let firstPositiveMissionTime = NaN;
+      let lastNegativeMissionTime = NaN;
+      let firstPoweredFlightTime = NaN;
 
       for(let i = 0; i < replayState.samples.length; i++){
         const frame = replayState.samples[i];
@@ -25289,7 +25296,7 @@ function bindPlatformLayoutEvents(scope){
             ? frameTs - td
             : frameTs;
         }
-        if(firstPositiveMissionTime == null && isFinite(td) && td > 0){
+        if(!isFinite(firstPositiveMissionTime) && isFinite(td) && td > 0){
           firstPositiveMissionTime = frameTs - td;
         }
         if(isFinite(td) && td < 0){
@@ -25298,7 +25305,7 @@ function bindPlatformLayoutEvents(scope){
 
         const phaseCode = Number(sample.flight_phase_code);
         const phaseName = String(sample.flight_phase || "").toUpperCase();
-        if(firstPoweredFlightTime == null &&
+        if(!isFinite(firstPoweredFlightTime) &&
            (phaseCode === 1 || phaseName === "POWERED_FLIGHT")){
           firstPoweredFlightTime = isFinite(td) && td >= 0
             ? frameTs - td
@@ -27416,25 +27423,28 @@ function bindPlatformLayoutEvents(scope){
       };
     }
 
+    const REPLAY_FLIGHT_ALTITUDE_M = 10; // a motor on the test stand never gets there
     function inferReplayDataMode(samples){
+      const given = (value)=>value == null || value === "" ? NaN : Number(value);
       const frames = Array.isArray(samples) ? samples : [];
       let flightScore = 0;
       let daqScore = 0;
       for(const frame of frames){
         const sample = frame && frame.sample;
         if(!sample) continue;
-        const storedMode = Number(sample.m);
+        const storedMode = given(sample.m);
         if(storedMode === 1) flightScore += 100;
         else if(storedMode === 0) daqScore += 100;
 
-        const phaseCode = Number(sample.flight_phase_code);
+        const phaseCode = given(sample.flight_phase_code);
         const phaseName = String(sample.flight_phase || "").trim().toUpperCase();
         if((isFinite(phaseCode) && phaseCode >= 0 && phaseCode <= 4) ||
            FLIGHT_PHASE_CODE_NAMES.indexOf(phaseName) >= 0){
           flightScore += 8;
         }
         if(String(sample.data_origin || "").trim().toLowerCase() === "avionics") flightScore += 8;
-        if(isFinite(Number(sample.gps_lat)) && isFinite(Number(sample.gps_lon))) flightScore += 2;
+        if(Math.abs(given(sample.alt_m)) >= REPLAY_FLIGHT_ALTITUDE_M) flightScore += 8;
+        if(isFinite(given(sample.gps_lat)) && isFinite(given(sample.gps_lon))) flightScore += 2;
         if(isFinite(Number(sample.hx_hz)) && Number(sample.hx_hz) > 0) daqScore += 2;
         if(isFinite(Number(sample.t)) && Math.abs(Number(sample.t)) > 0.01) daqScore += 1;
       }
@@ -29680,6 +29690,11 @@ function bindPlatformLayoutEvents(scope){
     let firmwareUpdateBundledLoadPromise = null;
     let firmwareUpdateBundledLoading = false;
     let firmwareUpdateFileSource = "none";
+    let firmwareUpdateConfirmedTransport = "";
+    // The radio transfer runs on the boards; the app only watches it. Single lost answers do not end it.
+    const FIRMWARE_UPDATE_REMOTE_MAX_MISSED = 5;
+    const FIRMWARE_UPDATE_REMOTE_IDLE_MS = 90000;
+    const FIRMWARE_UPDATE_MAX_STALLS = 5;
 
     function isFirmwareUpdateOpen(){
       return !!(
@@ -29732,7 +29747,7 @@ function bindPlatformLayoutEvents(scope){
       if(next !== "local" && !firmwareUpdateGroundRole()) return;
       if(next === "stage2" && !flashLinkUiStage2Mode) return;
       firmwareUpdateTarget = next;
-      firmwareUpdateValidationError = "";
+      if(firmwareUpdateBuffer) firmwareUpdateValidationError = ""; // a file that was rejected stays rejected
       setFirmwareUpdateBlockedVisible(false);
       updateFirmwareUpdateUi();
     }
@@ -29986,6 +30001,7 @@ function bindPlatformLayoutEvents(scope){
           ? firmwareUpdateFile.name + " · " + formatFirmwareBytes(firmwareUpdateFile.size)
           : "--";
       }
+      firmwareUpdateConfirmedTransport = firmwareUpdateTransportLabel();
       setFirmwareUpdateConfirmVisible(true);
     }
 
@@ -30036,6 +30052,7 @@ function bindPlatformLayoutEvents(scope){
           }
           const manifest = await responses[0].json();
           const blob = await responses[1].blob();
+          if(firmwareUpdateFile) return true; // the operator has chosen a file in the meantime
           const name = String(manifest.file || "firmware.bin");
           const file = new File([blob], name, {type:"application/octet-stream"});
           await selectFirmwareUpdateFile(file, {
@@ -30044,6 +30061,7 @@ function bindPlatformLayoutEvents(scope){
           });
           return true;
         }catch(error){
+          if(firmwareUpdateFile) return false;
           firmwareUpdateValidationError = error && error.message
             ? String(error.message)
             : "프로젝트 기본 펌웨어를 불러오지 못했습니다.";
@@ -30243,6 +30261,7 @@ function bindPlatformLayoutEvents(scope){
       }
 
       let offset = 0;
+      let stalls = 0;
       while(offset < bytes.length){
         const confirmStart = offset;
         const confirmEnd = Math.min(
@@ -30306,6 +30325,9 @@ function bindPlatformLayoutEvents(scope){
               // Resume at the authoritative device offset when a retryable
               // frame error left this group only partially written.
               offset = written;
+              // A board that accepts nothing any more must not keep the window busy for ever.
+              stalls = written > confirmStart ? 0 : stalls + 1;
+              if(stalls >= FIRMWARE_UPDATE_MAX_STALLS) throw new Error("SERIAL_TRANSFER_TIMEOUT");
               updateFirmwareProgress(
                 offset,
                 bytes.length,
@@ -30313,7 +30335,10 @@ function bindPlatformLayoutEvents(scope){
               break;
             }
           }
-          if(confirmed) continue;
+          if(confirmed){
+            stalls = 0;
+            continue;
+          }
           if(offset < confirmEnd) continue;
           throw new Error("SERIAL_TRANSFER_TIMEOUT");
         }finally{
@@ -30428,6 +30453,39 @@ function bindPlatformLayoutEvents(scope){
       });
     }
 
+    async function watchRemoteFirmwareTransfer(byteLength, readStatus, abort){
+      let missed = 0;
+      let writtenBefore = -1;
+      let lastProgressAt = performance.now();
+      while(performance.now() - lastProgressAt < FIRMWARE_UPDATE_REMOTE_IDLE_MS){
+        await new Promise((resolve)=>setTimeout(resolve, 120));
+        let status = null;
+        try{
+          status = await readStatus();
+          missed = 0;
+        }catch(error){
+          missed += 1;
+          if(missed >= FIRMWARE_UPDATE_REMOTE_MAX_MISSED) throw error;
+          continue;
+        }
+        const written = Math.max(0, Number(status.written) || 0);
+        const total = Math.max(1, Number(status.total) || byteLength);
+        if(written !== writtenBefore){
+          writtenBefore = written;
+          lastProgressAt = performance.now();
+        }
+        const state = Number(status.status);
+        updateFirmwareProgress(written, total, state === 3 ? "대상 보드에서 이미지 검증 중" : "A.I LINK로 펌웨어 전송 중");
+        if(state === 4){
+          updateFirmwareProgress(total, total, "대상 보드 업데이트 완료");
+          return status;
+        }
+        if(state === 5) throw new Error(String(status.error || "VERIFY_FAILED"));
+      }
+      try{ await abort(); }catch(_error){}
+      throw new Error("TRANSFER_TIMEOUT");
+    }
+
     async function uploadFirmwareOverAiLink(buffer, hash){
       const node = firmwareUpdateRemoteNode();
       if(node <= 0) throw new Error("BAD_TARGET");
@@ -30448,41 +30506,16 @@ function bindPlatformLayoutEvents(scope){
       firmwareUpdateSmoothedBytesPerSec = 0;
       updateFirmwareProgress(0, buffer.byteLength, "A.I LINK 전송 시작");
 
-      const startedAt = performance.now();
-      const deadlineMs = 90000;
-      while(performance.now() - startedAt < deadlineMs){
-        await new Promise((resolve)=>setTimeout(resolve, 120));
-        const status = await requestAiLinkFirmwareJson(
-          "/firmware/remote/status?node=" + encodeURIComponent(node),
-          4000);
-        const written = Math.max(0, Number(status.written) || 0);
-        const total = Math.max(1, Number(status.total) || buffer.byteLength);
-        updateFirmwareProgress(
-          written,
-          total,
-          Number(status.status) === 3
-            ? "대상 보드에서 이미지 검증 중"
-            : "A.I LINK로 펌웨어 전송 중");
-        if(Number(status.status) === 4){
-          updateFirmwareProgress(total, total, "대상 보드 업데이트 완료");
+      return watchRemoteFirmwareTransfer(
+        buffer.byteLength,
+        async ()=>{
+          const status = await requestAiLinkFirmwareJson("/firmware/remote/status?node=" + encodeURIComponent(node), 4000);
+          if(Number(status.active) !== 1 && ![1, 2, 3, 4, 5].includes(Number(status.status))){
+            throw new Error(String(status.error || "UPDATE_NOT_ACTIVE"));
+          }
           return status;
-        }
-        if(Number(status.status) === 5){
-          throw new Error(String(status.error || "VERIFY_FAILED"));
-        }
-        if(
-          Number(status.active) !== 1 &&
-          Number(status.status) !== 1 &&
-          Number(status.status) !== 2 &&
-          Number(status.status) !== 3
-        ){
-          throw new Error(String(status.error || "UPDATE_NOT_ACTIVE"));
-        }
-      }
-      try{
-        await requestAiLinkFirmwareJson("/firmware/remote/abort", 1500);
-      }catch(_error){}
-      throw new Error("TRANSFER_TIMEOUT");
+        },
+        ()=>requestAiLinkFirmwareJson("/firmware/remote/abort", 1500));
     }
 
     async function requestAiLinkFirmwareSerialStatus(node){
@@ -30524,7 +30557,9 @@ function bindPlatformLayoutEvents(scope){
       }
 
       let offset = 0;
+      let stalls = 0;
       while(offset < bytes.length){
+        const confirmStart = offset;
         const confirmEnd = Math.min(
           bytes.length,
           offset + FIRMWARE_UPDATE_REMOTE_SERIAL_CONFIRM_BYTES);
@@ -30546,9 +30581,9 @@ function bindPlatformLayoutEvents(scope){
         if(Number(status.staging) !== 1 || confirmed > bytes.length){
           throw new Error(String(status.error || "SERIAL_TRANSFER_TIMEOUT"));
         }
-        if(confirmed !== offset){
-          offset = confirmed;
-        }
+        offset = confirmed;
+        stalls = confirmed > confirmStart ? 0 : stalls + 1;
+        if(stalls >= FIRMWARE_UPDATE_MAX_STALLS) throw new Error("SERIAL_TRANSFER_TIMEOUT");
         updateFirmwareProgress(
           Math.round(offset * 0.01),
           bytes.length,
@@ -30568,45 +30603,31 @@ function bindPlatformLayoutEvents(scope){
       firmwareUpdateSmoothedBytesPerSec = 0;
       updateFirmwareProgress(0, bytes.length, "A.I LINK 전송 시작");
 
-      const startedAt = performance.now();
-      while(performance.now() - startedAt < 90000){
-        await new Promise((resolve)=>setTimeout(resolve, 120));
-        const status = await requestAiLinkFirmwareSerialStatus(node);
-        const written = Math.max(0, Number(status.written) || 0);
-        const total = Math.max(1, Number(status.total) || bytes.length);
-        updateFirmwareProgress(
-          written,
-          total,
-          Number(status.status) === 3
-            ? "대상 보드에서 이미지 검증 중"
-            : "A.I LINK로 펌웨어 전송 중");
-        if(Number(status.status) === 4){
-          updateFirmwareProgress(total, total, "대상 보드 업데이트 완료");
-          return status;
-        }
-        if(Number(status.status) === 5){
-          throw new Error(String(status.error || "VERIFY_FAILED"));
-        }
-      }
-      try{
-        await requestSerialCommandAck(
+      return watchRemoteFirmwareTransfer(
+        bytes.length,
+        ()=>requestAiLinkFirmwareSerialStatus(node),
+        ()=>requestSerialCommandAck(
           "/firmware/remote/abort?node=" + encodeURIComponent(node),
           (event)=>String(event.message || "").toUpperCase()
             .indexOf("FIRMWARE_REMOTE_ABORT") === 0,
-          {timeoutMs:1500, writeTimeoutMs:1000, firmwareUpdate:true});
-      }catch(_error){}
-      throw new Error("TRANSFER_TIMEOUT");
+          {timeoutMs:1500, writeTimeoutMs:1000, firmwareUpdate:true}));
     }
 
     async function startFirmwareUpdate(){
+      if(firmwareUpdateUiBusy) return;
+      if(firmwareUpdateBuffer) firmwareUpdateValidationError = ""; // from an attempt before
       updateFirmwareUpdateUi();
       if(
-        firmwareUpdateUiBusy ||
         !firmwareUpdateBuffer ||
         !firmwareUpdateSha256 ||
         !el.firmwareUpdateStart ||
-        el.firmwareUpdateStart.disabled
-      ) return;
+        el.firmwareUpdateStart.disabled ||
+        firmwareUpdateTransportLabel() !== firmwareUpdateConfirmedTransport
+      ){
+        // Something changed since the question, for example another board: back to the first page, which shows the reason.
+        setFirmwareUpdateConfirmVisible(false);
+        return;
+      }
 
       const transport = firmwareUpdateTransportKind();
       const buffer = firmwareUpdateBuffer;
@@ -36831,6 +36852,8 @@ function bindPlatformLayoutEvents(scope){
     let missionCanvasPanState = null;
     let missionDragAutoScrollRaf = 0;
     let missionDragAutoScrollStep = 0;
+    // What is being dragged: {paletteKind} or {index}. The browser shows the drag data only at the drop.
+    let missionDragItem = null;
 
     function insertMissionPaletteBlock(current, paletteKind, targetIndex, level){
       const inserted = missionBlockTemplate(paletteKind);
@@ -36840,7 +36863,9 @@ function bindPlatformLayoutEvents(scope){
       renderMissionBlocksEditor(current);
     }
 
-    function moveMissionDroppedBlock(current, fromIndex, targetIndex, level){
+    // overIndex is the row under the pointer, or null. A block that is dropped on itself or inside its own group stays.
+    function moveMissionDroppedBlock(current, fromIndex, targetIndex, level, overIndex){
+      if(overIndex != null && overIndex >= fromIndex && overIndex <= missionSubtreeEndIndex(current, fromIndex)) return;
       const moved = missionMoveSubtreeToIndex(current, fromIndex, targetIndex, {
         baseLevel:level,
         resetUi:true
@@ -36849,23 +36874,22 @@ function bindPlatformLayoutEvents(scope){
       renderMissionBlocksEditor(missionBlocksState);
     }
 
-    function applyMissionBranchDrop(current, event, branchTarget){
+    function applyMissionBranchDrop(current, branchTarget){
       const targetIndex = missionBranchInsertIndexFromTarget(branchTarget, current.length);
       const parentIndex = parseInt(String(branchTarget.getAttribute("data-cond-index") || ""), 10);
       const level = normalizeMissionLevel(missionRowLevelFromIndex(parentIndex) + 1);
-      const paletteKind = missionPaletteKindFromTransfer(event);
+      const paletteKind = missionDraggedPaletteKind();
       if(paletteKind){
         insertMissionPaletteBlock(current, paletteKind, targetIndex, level);
         return;
       }
-      const fromIndex = missionDragIndexFromTransfer(event);
+      const fromIndex = missionDraggedIndex();
       if(fromIndex == null || fromIndex < 0 || fromIndex >= current.length) return;
-      if(missionIndexInSubtree(current, fromIndex, parentIndex)) return;
-      moveMissionDroppedBlock(current, fromIndex, targetIndex, level);
+      moveMissionDroppedBlock(current, fromIndex, targetIndex, level, parentIndex);
     }
 
     function applyMissionLinearDrop(current, event){
-      const paletteKind = missionPaletteKindFromTransfer(event);
+      const paletteKind = missionDraggedPaletteKind();
       if(paletteKind){
         const place = missionLinearDropPlacement(current, event);
         const targetIndex = place ? Math.max(0, Math.min(current.length, place.targetIdx)) : current.length;
@@ -36873,11 +36897,11 @@ function bindPlatformLayoutEvents(scope){
           place ? normalizeMissionLevel(place.insertLevel) : undefined);
         return;
       }
-      const fromIndex = missionDragIndexFromTransfer(event);
+      const fromIndex = missionDraggedIndex();
       if(fromIndex == null || fromIndex < 0 || fromIndex >= current.length) return;
       const place = missionLinearDropPlacement(current, event);
       moveMissionDroppedBlock(current, fromIndex, place ? place.targetIdx : current.length,
-        place ? place.insertLevel : undefined);
+        place ? place.insertLevel : undefined, place ? place.overIdx : null);
     }
 
 /* FLASH7 settings and mission authoring/runtime controls. */
@@ -38019,6 +38043,8 @@ function bindPlatformLayoutEvents(scope){
       const triggerCmp = normalizeMissionComparator(block.when.cmp, triggerType);
       const delayMs = Math.max(0, Math.round(toFiniteNumber(block.delayMs, 0)));
       const delaySec = formatMissionDelaySec(delayMs);
+      // A mission that was stored without its editor blocks has the waiting time in the action itself.
+      const ownDelayMs = actionType === "wait" ? 0 : delayMs;
       const enabledValue = block.enabled !== false ? "1" : "0";
       const onceValue = block.once !== false ? "1" : "0";
       const uiX = normalizeMissionUiCoord(block.uiX);
@@ -38088,6 +38114,7 @@ function bindPlatformLayoutEvents(scope){
               "<span class=\"scratch-badge scratch-badge--delay\">초</span>" +
             "</span>" +
             "<span class=\"scratch-inline\" data-role=\"actionHeadWrap\">" +
+              (ownDelayMs > 0 ? "<span class=\"scratch-badge\" data-role=\"actionDelay\">" + (ownDelayMs / 1000) + "초 뒤</span>" : "") +
               "<span class=\"scratch-text\">실행</span>" +
             "</span>" +
             "<span class=\"scratch-inline\" data-role=\"actionTypeWrap\">" +
@@ -38138,7 +38165,7 @@ function bindPlatformLayoutEvents(scope){
       html +=
         "<input type=\"hidden\" data-role=\"enabled\" value=\"" + enabledValue + "\">" +
         "<input type=\"hidden\" data-role=\"once\" value=\"" + onceValue + "\">" +
-        "<input type=\"hidden\" data-role=\"delayMs\" value=\"" + delayMs + "\">" +
+        "<input type=\"hidden\" data-role=\"delayMs\" value=\"" + ownDelayMs + "\">" +
         "<input type=\"hidden\" data-role=\"loopGapMs\" value=\"" + Math.max(0, Math.round(toFiniteNumber(loopInfo.gapMs, 1000))) + "\">";
       html += "</div>";
       return html;
@@ -38208,7 +38235,7 @@ function bindPlatformLayoutEvents(scope){
         rowType,
         enabled: readMissionRowFlag(missionRowField(row, "enabled")),
         once: triggerType === "boot" || readMissionRowFlag(missionRowField(row, "once")),
-        delayMs: 0
+        delayMs: valueOf("delayMs")
       };
       if(rowType === "loop"){
         block.then = {type:"wait"};
@@ -38229,8 +38256,7 @@ function bindPlatformLayoutEvents(scope){
       };
       block.then = readMissionActionFromRow(valueOf, triggerVarName);
       if(block.then.type === "wait"){
-        const delaySec = toFiniteNumber(valueOf("delaySec"), NaN);
-        block.delayMs = Number.isFinite(delaySec) ? delaySec * 1000 : valueOf("delayMs");
+        block.delayMs = toFiniteNumber(valueOf("delaySec"), 0) * 1000;
       }
       return normalizeMissionBlock(block);
     }
@@ -38250,17 +38276,11 @@ function bindPlatformLayoutEvents(scope){
         k === "act_buzzer" || k === "act_find_buzzer" || k === "act_notone" ||
         k === "loop_forever" || k === "loop_count";
     }
-    function missionPaletteKindFromTransfer(ev){
-      const raw = ev && ev.dataTransfer ? String(ev.dataTransfer.getData("text/x-mission-palette-kind") || "") : "";
-      if(isMissionPaletteKind(raw)) return raw;
-      return "";
+    function missionDraggedPaletteKind(){
+      return (missionDragItem && missionDragItem.paletteKind) || "";
     }
-    function missionDragIndexFromTransfer(ev){
-      const raw = ev && ev.dataTransfer
-        ? String(ev.dataTransfer.getData("text/x-mission-block-index") || ev.dataTransfer.getData("text/plain") || "")
-        : "";
-      const n = parseInt(raw, 10);
-      return Number.isFinite(n) ? n : null;
+    function missionDraggedIndex(){
+      return missionDragItem && missionDragItem.index != null ? missionDragItem.index : null;
     }
     function missionPaletteKindIsAction(kind){
       const k = String(kind || "");
@@ -38296,12 +38316,12 @@ function bindPlatformLayoutEvents(scope){
       if(idx >= current.length) return 0;
       return normalizeMissionLevel(current[idx].level);
     }
-    function missionCanSnapToBranchFromEvent(ev){
-      const paletteKind = missionPaletteKindFromTransfer(ev);
+    function missionCanSnapDragToBranch(){
+      const paletteKind = missionDraggedPaletteKind();
       if(paletteKind){
         return missionPaletteKindIsAction(paletteKind) || missionPaletteKindIsCondition(paletteKind) || missionPaletteKindIsLoop(paletteKind);
       }
-      const dragIdx = missionDragIndexFromTransfer(ev);
+      const dragIdx = missionDraggedIndex();
       const rowType = missionDragRowTypeFromIndex(dragIdx);
       return rowType === "action" || rowType === "condition" || rowType === "loop";
     }
@@ -38372,11 +38392,6 @@ function bindPlatformLayoutEvents(scope){
       const nearLv = normalizeMissionLevel(nearby.getAttribute("data-level"));
       return (nearLv >= directLv) ? nearby : direct;
     }
-    function missionBranchIsSelfTarget(branchEl, rowIndex){
-      if(!branchEl || !Number.isFinite(rowIndex)) return false;
-      const condIdx = parseInt(String(branchEl.getAttribute("data-cond-index") || ""), 10);
-      return Number.isFinite(condIdx) && condIdx === rowIndex;
-    }
     function missionSetBranchDropActive(branchEl){
       clearMissionBranchDropActive();
       if(branchEl) branchEl.classList.add("drop-active");
@@ -38403,11 +38418,6 @@ function bindPlatformLayoutEvents(scope){
         end = i;
       }
       return end;
-    }
-    function missionIndexInSubtree(blocks, rootIdx, probeIdx){
-      if(!Number.isFinite(rootIdx) || !Number.isFinite(probeIdx)) return false;
-      const end = missionSubtreeEndIndex(blocks, rootIdx);
-      return probeIdx > rootIdx && probeIdx <= end;
     }
     function missionLinearDropPlacement(current, ev){
       if(!el.missionBlockList) return null;
@@ -38452,7 +38462,7 @@ function bindPlatformLayoutEvents(scope){
         targetIdx = idx + 1;
         insertLevel = normalizeMissionLevel(targetRow.level + 1);
       }
-      return {targetIdx, insertLevel};
+      return {targetIdx, insertLevel, overIdx:idx};
     }
     function missionMoveSubtreeToIndex(blocks, fromIdx, targetIdx, opts){
       const list = normalizeMissionBlocks(blocks);
@@ -38524,18 +38534,20 @@ function bindPlatformLayoutEvents(scope){
 
       const findAttachBranch = (excludeBranch, px, py)=>{
         if(!el.missionBlockList) return null;
+        const moveTarget = missionMoveTargetForRow(row);
         let branch = missionNearestBranchFromPoint(px, py);
+        // The branches of a condition or loop move along with it. Attaching to one of them would take the group apart.
+        if(branch && moveTarget && moveTarget.contains(branch)) return null;
         if(branch && excludeBranch && branch === excludeBranch){
           branch = null;
         }
         if(branch) return branch;
-        const moveTarget = missionMoveTargetForRow(row);
         if(!moveTarget || !moveTarget.getBoundingClientRect) return null;
         const t = moveTarget.getBoundingClientRect();
         const cx = t.left + (t.width * 0.5);
         const cy = t.top + (t.height * 0.5);
         branch = missionNearestBranchFromPoint(cx, cy);
-        if(branch && excludeBranch && branch === excludeBranch) return null;
+        if(branch && (branch === excludeBranch || moveTarget.contains(branch))) return null;
         return branch;
       };
 
@@ -38561,9 +38573,10 @@ function bindPlatformLayoutEvents(scope){
       };
       const resolveAttachBranchPreview = (px, py)=>{
         const candidate = findAttachBranch(null, px, py);
-        if(!candidate) return null;
-        const rowIndex = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-        if(missionBranchIsSelfTarget(candidate, rowIndex)) return null;
+        if(!candidate){
+          clearMissionBranchDropActive();
+          return null;
+        }
         missionSetBranchDropActive(candidate);
         return candidate;
       };
@@ -38575,28 +38588,17 @@ function bindPlatformLayoutEvents(scope){
         const currentBranch = row.closest ? row.closest(".mission-if-branch") : null;
         const attachBranch = resolveAttachBranchPreview(state.lastClientX, state.lastClientY);
         const rowIndex = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-        const sameBranch = !!(attachBranch && currentBranch && attachBranch === currentBranch);
-        const canAttach = !!(attachBranch && !sameBranch && !missionBranchIsSelfTarget(attachBranch, rowIndex));
+        const canAttach = !!attachBranch && attachBranch !== currentBranch;
         const curX = normalizeMissionUiCoord(row.getAttribute("data-ui-x"));
         const curY = normalizeMissionUiCoord(row.getAttribute("data-ui-y"));
         const movedDist = Math.hypot(curX - toFiniteNumber(state.uiX, 0), curY - toFiniteNumber(state.uiY, 0));
         const startedNested = normalizeMissionLevel(state.levelBefore) > 0;
         const otherBranch = findAttachBranch(currentBranch, state.lastClientX, state.lastClientY);
-        const shouldForceDetach = startedNested && !otherBranch && movedDist >= 24;
-        if(canAttach){
-          const parentCondIdx = parseInt(String(attachBranch.getAttribute("data-cond-index") || ""), 10);
-          const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-          row.setAttribute("data-level", String(nestedLevel));
+        const detached = !canAttach && startedNested &&
+          ((!otherBranch && movedDist >= 24) || shouldDetachFromBranch());
+        if(startedNested && !detached){
           row.setAttribute("data-ui-x", "0");
           row.setAttribute("data-ui-y", "0");
-        }else{
-          const detached = shouldForceDetach || shouldDetachFromBranch();
-          if(detached){
-            row.setAttribute("data-level", "0");
-          }else if(startedNested){
-            row.setAttribute("data-ui-x", "0");
-            row.setAttribute("data-ui-y", "0");
-          }
         }
         row._freeMoveState = null;
         row.classList.remove("is-free-moving");
@@ -38604,62 +38606,24 @@ function bindPlatformLayoutEvents(scope){
           try{ row.releasePointerCapture(ev.pointerId); }catch(_err){}
         }
         clearMissionBranchDropActive();
-        missionBlocksState = buildMissionBlocksFromUi();
-        {
-          // If a condition/loop parent changes nesting level via free-move,
-          // keep its subtree relative depth so child blocks do not spill out.
-          const fromIdx = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-          const rowTypeNow = normalizeMissionRowType(row.getAttribute("data-row-type"));
-          const beforeLevel = normalizeMissionLevel(state && state.levelBefore != null ? state.levelBefore : 0);
-          const afterLevel = normalizeMissionLevel(row.getAttribute("data-level"));
-          if(
-            Number.isFinite(fromIdx) &&
-            fromIdx >= 0 &&
-            fromIdx < missionBlocksState.length &&
-            (rowTypeNow === "condition" || rowTypeNow === "loop") &&
-            beforeLevel !== afterLevel
-          ){
-            let end = fromIdx;
-            for(let i = fromIdx + 1; i < missionBlocksState.length; i++){
-              const lv = normalizeMissionLevel((missionBlocksState[i] || {}).level);
-              if(lv <= beforeLevel) break;
-              end = i;
-            }
-            const delta = afterLevel - beforeLevel;
-            if(delta !== 0 && end > fromIdx){
-              for(let i = fromIdx + 1; i <= end; i++){
-                missionBlocksState[i].level = normalizeMissionLevel(
-                  normalizeMissionLevel((missionBlocksState[i] || {}).level) + delta
-                );
-              }
-            }
-          }
-        }
-
+        // The list still has the levels from before the move, so that a condition takes its whole group along.
+        const current = buildMissionBlocksFromUi();
+        missionBlocksState = current;
+        if(!Number.isFinite(rowIndex) || rowIndex < 0 || rowIndex >= current.length) return;
         if(canAttach){
-          const fromIdx = parseInt(String(row.getAttribute("data-block-index") || ""), 10);
-          const current = normalizeMissionBlocks(missionBlocksState);
-          if(Number.isFinite(fromIdx) && fromIdx >= 0 && fromIdx < current.length){
-            const parentCondIdx = parseInt(String(attachBranch.getAttribute("data-cond-index") || ""), 10);
-            if(missionIndexInSubtree(current, fromIdx, parentCondIdx)){
-              renderMissionBlocksEditor(missionBlocksState);
-              return;
-            }
-            const nestedLevel = normalizeMissionLevel(missionRowLevelFromIndex(parentCondIdx) + 1);
-            const targetIdx = missionBranchInsertIndexFromTarget(attachBranch, current.length);
-            const moved = missionMoveSubtreeToIndex(current, fromIdx, targetIdx, {baseLevel:nestedLevel, resetUi:true});
-            missionBlocksState = moved.list;
-          }
-          renderMissionBlocksEditor(missionBlocksState);
-          return;
+          const parentIndex = parseInt(String(attachBranch.getAttribute("data-cond-index") || ""), 10);
+          missionBlocksState = missionMoveSubtreeToIndex(current, rowIndex,
+            missionBranchInsertIndexFromTarget(attachBranch, current.length),
+            {baseLevel:normalizeMissionLevel(missionRowLevelFromIndex(parentIndex) + 1), resetUi:true}).list;
+        }else if(detached){
+          // Out of the whole group: left between its blocks, it would cut the ones after it off from their condition.
+          let groupStart = rowIndex;
+          while(groupStart > 0 && normalizeMissionLevel(current[groupStart].level) > 0) groupStart--;
+          const groupEnd = missionSubtreeEndIndex(current, groupStart);
+          missionBlocksState = missionMoveSubtreeToIndex(current, rowIndex, groupEnd + 1,
+            {baseLevel:0, resetUi:missionSubtreeEndIndex(current, rowIndex) !== groupEnd}).list;
         }
-
-        const detached = normalizeMissionLevel(row.getAttribute("data-level")) === 0 &&
-          normalizeMissionLevel(state && state.levelBefore != null ? state.levelBefore : 0) > 0;
-        const nestedSnap = !detached && !canAttach && startedNested;
-        if(detached || nestedSnap){
-          renderMissionBlocksEditor(missionBlocksState);
-        }
+        if(canAttach || startedNested) renderMissionBlocksEditor(missionBlocksState);
       };
 
       row.addEventListener("pointerdown",(ev)=>{
@@ -38843,12 +38807,10 @@ function bindPlatformLayoutEvents(scope){
       const list = el.missionBlockList;
       el.missionBlockList.addEventListener("dragover",(ev)=>{
         if(!isMissionEditableNow()) return;
-        const paletteKind = missionPaletteKindFromTransfer(ev);
-        const idx = missionDragIndexFromTransfer(ev);
-        if(!paletteKind && idx == null) return;
+        if(!missionDragItem) return;
         missionUpdateDragAutoScroll(ev.clientY);
         const rowTarget = ev.target && ev.target.closest ? ev.target.closest(".mission-block-row") : null;
-        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev) && !rowTarget);
+        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch() && !rowTarget);
         missionSetBranchDropActive(branchTarget);
         if(rowTarget && !branchTarget) return;
         ev.preventDefault();
@@ -38863,17 +38825,17 @@ function bindPlatformLayoutEvents(scope){
         el.missionBlockCanvas.classList.remove("drop-active");
       });
       el.missionBlockList.addEventListener("drop",(ev)=>{
-        if(!isMissionEditableNow()) return;
+        if(!isMissionEditableNow() || !missionDragItem) return;
         stopMissionDragAutoScroll();
         const rowTarget = ev.target && ev.target.closest ? ev.target.closest(".mission-block-row") : null;
-        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev) && !rowTarget);
+        const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch() && !rowTarget);
         if(branchTarget){
           ev.preventDefault();
           ev.stopPropagation();
           clearMissionBranchDropActive();
           if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
           const current = buildMissionBlocksFromUi();
-          applyMissionBranchDrop(current, ev, branchTarget);
+          applyMissionBranchDrop(current, branchTarget);
           return;
         }
         if(rowTarget) return;
@@ -38970,14 +38932,14 @@ function bindPlatformLayoutEvents(scope){
         clearMissionBranchDropActive();
         if(el.missionBlockList) el.missionBlockList.classList.add("is-dragging");
         row.classList.add("is-dragging");
+        missionDragItem = {index:idx};
         if(ev.dataTransfer){
           ev.dataTransfer.effectAllowed = "move";
-          ev.dataTransfer.setData("text/x-mission-block-index", String(idx));
-          ev.dataTransfer.setData("text/plain", String(idx));
+          ev.dataTransfer.setData("text/plain", String(idx)); // Firefox needs some data to start a drag
         }
       });
       row.addEventListener("dragover",(ev)=>{
-        if(!isMissionEditableNow()) return;
+        if(!isMissionEditableNow() || !missionDragItem) return;
         missionUpdateDragAutoScroll(ev.clientY);
         // While hovering a row, prioritize row reorder semantics over nearby-branch snap.
         const branchTarget = missionResolveBranchDropTarget(ev, false);
@@ -38999,6 +38961,7 @@ function bindPlatformLayoutEvents(scope){
         clearMissionBranchDropActive();
       });
       row.addEventListener("dragend",()=>{
+        missionDragItem = null;
         stopMissionDragAutoScroll();
         row.classList.remove("is-dragging", "drop-before", "drop-after", "drop-inside");
         if(el.missionBlockList){
@@ -39010,7 +38973,7 @@ function bindPlatformLayoutEvents(scope){
         if(el.missionBlockCanvas) el.missionBlockCanvas.classList.remove("drop-active");
       });
       row.addEventListener("drop",(ev)=>{
-        if(!isMissionEditableNow()) return;
+        if(!isMissionEditableNow() || !missionDragItem) return;
         stopMissionDragAutoScroll();
         ev.preventDefault();
         ev.stopPropagation();
@@ -39020,7 +38983,7 @@ function bindPlatformLayoutEvents(scope){
           missionSetBranchDropActive(null);
           clearMissionRowDropMarks(row);
           const current = buildMissionBlocksFromUi();
-          applyMissionBranchDrop(current, ev, branchTarget);
+          applyMissionBranchDrop(current, branchTarget);
           return;
         }
         clearMissionBranchDropActive();
@@ -39034,15 +38997,15 @@ function bindPlatformLayoutEvents(scope){
           targetIdx = idx + 1;
           insertLevel = normalizeMissionLevel(targetRow.level + 1);
         }
-        const paletteKind = missionPaletteKindFromTransfer(ev);
+        const paletteKind = missionDraggedPaletteKind();
         if(paletteKind){
           targetIdx = Math.max(0, Math.min(current.length, targetIdx));
           insertMissionPaletteBlock(current, paletteKind, targetIdx, insertLevel);
           return;
         }
-        const fromIdx = missionDragIndexFromTransfer(ev);
+        const fromIdx = missionDraggedIndex();
         if(fromIdx == null || fromIdx < 0 || fromIdx >= current.length) return;
-        moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel);
+        moveMissionDroppedBlock(current, fromIdx, targetIdx, insertLevel, idx);
       });
     }
     function bindMissionRowControls(row, idx){
@@ -39518,6 +39481,7 @@ function bindPlatformLayoutEvents(scope){
       }
       if(!isMissionEditableNow()){
         showToast("지금은 미션을 수정할 수 없습니다\n시퀀스를 시작하기 전에만 수정할 수 있습니다.", "notice", {key:"mission-edit-lock"});
+        if(el.missionImportInput) el.missionImportInput.value = ""; // or the same file could not be chosen again
         return;
       }
       const reader = new FileReader();
@@ -40208,7 +40172,7 @@ function bindPlatformLayoutEvents(scope){
       resetLoadcellStabilityTracking();
       setLoadcellWorkflowStage(LOADCELL_MODAL_STAGE_STABILIZE);
       const seedValue = loadcellTelemetryHasRaw ? lastLoadcellRaw : lastThrustKgf;
-      if(isFinite(Number(seedValue))){
+      if(seedValue != null && isFinite(Number(seedValue))){
         requestAnimationFrame(()=>updateLoadcellStabilityState(Number(seedValue)));
       }
     }
@@ -40307,7 +40271,7 @@ function bindPlatformLayoutEvents(scope){
       startLoadcellStabilizationStep();
       requestAnimationFrame(()=>{
         refreshLoadcellInputPreview();
-        if(isFinite(Number(initialDisplayValue))){
+        if(initialDisplayValue != null && isFinite(Number(initialDisplayValue))){
           updateLoadcellStabilityState(Number(initialDisplayValue));
         }
       });
@@ -40380,6 +40344,7 @@ function bindPlatformLayoutEvents(scope){
         return {ok:res.ok, reason:text || ("HTTP " + res.status)};
       }catch(e){ return {ok:false, reason:e && e.message ? e.message : "NETWORK_ERROR"}; }
     }
+    const WEATHER_TIMEOUT_MS = 8000;
     async function runIntelligentCalibration(){
       if(refuseCommand("/baro_reference")) return;
       const status = el.intelligentCalibrationStatus;
@@ -40396,9 +40361,11 @@ function bindPlatformLayoutEvents(scope){
           if(status) status.textContent = "현재 좌표의 해면기압을 조회하는 중…";
           try{
             const weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(lat.toFixed(6)) + "&longitude=" + encodeURIComponent(lon.toFixed(6)) + "&current=pressure_msl&timezone=auto";
-            const weatherRes = await fetch(weatherUrl, {cache:"no-store"});
-            if(!weatherRes.ok) throw new Error("기상 데이터 HTTP " + weatherRes.status);
-            const weather = await weatherRes.json();
+            const weather = await withRequestTimeout(WEATHER_TIMEOUT_MS, async (limit)=>{
+              const weatherRes = await fetch(weatherUrl, Object.assign({cache:"no-store"}, limit));
+              if(!weatherRes.ok) throw new Error("기상 데이터 HTTP " + weatherRes.status);
+              return await weatherRes.json();
+            });
             hpa = Number(weather && weather.current && weather.current.pressure_msl);
             if(!isFinite(hpa) || hpa < 850 || hpa > 1100) throw new Error("유효한 해면기압을 받지 못했습니다.");
             if(status) status.textContent = "기준기압 " + hpa.toFixed(1) + " hPa 저장 및 자이로 영점 보정 중…";
@@ -40643,6 +40610,15 @@ function bindPlatformLayoutEvents(scope){
       updateNavActionState();
     }
     let pyroControlSelectedChannel = 1;
+    // Answers the open "really fire?" question with no. Only one may be open: two would fire with a single hold.
+    let pendingPyroConfirm = null;
+    function cancelPyroConfirm(){
+      if(pendingPyroConfirm) pendingPyroConfirm();
+    }
+    // The first duration that is filled in, else the stored ignition time. An empty field is not zero.
+    function readPyroTestMs(...fields){
+      return clampToRange(PYRO_TEST_MS_RANGE, firstFiniteNumber([...fields, uiSettings && uiSettings.ignDurationMs, 1000]));
+    }
     function syncPyroControlChannelUi(channel){
       pyroControlSelectedChannel = normalizePyroChannel(channel, pyroControlSelectedChannel || 1);
       markActiveButtons(document.querySelectorAll("[data-pyro-modal-channel]"), (button)=>
@@ -40655,11 +40631,7 @@ function bindPlatformLayoutEvents(scope){
     function syncPyroControlDurationFromHardware(){
       if(!el.pyroControlDurationInput) return;
       const raw = el.hardwarePyroDurationInput ? el.hardwarePyroDurationInput.value : el.pyroControlDurationInput.value;
-      let durMs = Math.round(toFiniteNumber(raw, NaN));
-      if(!isFinite(durMs)){
-        durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-      }
-      durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+      const durMs = readPyroTestMs(raw);
       el.pyroControlDurationInput.value = String(durMs);
       if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
     }
@@ -40668,13 +40640,13 @@ function bindPlatformLayoutEvents(scope){
       if(isMobileLayout() && el.mobileControlsPanel){
         hideMobileControlsPanel();
       }
-      if(el.pyroControlDialog) el.pyroControlDialog.classList.remove("is-confirming");
+      cancelPyroConfirm();
       syncPyroControlDurationFromHardware();
       syncPyroControlChannelUi(pyroControlSelectedChannel);
       setOverlayVisible(el.pyroControlOverlay, true);
     }
     function hidePyroControl(){
-      if(el.pyroControlDialog) el.pyroControlDialog.classList.remove("is-confirming");
+      cancelPyroConfirm();
       setOverlayVisible(el.pyroControlOverlay, false);
       updateNavActionState();
     }
@@ -40734,6 +40706,8 @@ function bindPlatformLayoutEvents(scope){
     const LAUNCHER_AUTO_STOP_DEG = 115;
     const LAUNCHER_AUTO_DATA_TIMEOUT_MS = 1500; // Wi-Fi polling delivers about two samples per second
     function launcherStep(dir){
+      // A lockout or the safety mode may begin while the button is held.
+      if(lockoutLatched || !canOperateLauncher()) return stopLauncherHold(dir);
       sendCommand({http:"/launcher?dir="+dir, ser:"LAUNCHER "+dir.toUpperCase()}, false);
     }
     function startLauncherHold(dir){
@@ -41804,17 +41778,17 @@ function bindPlatformLayoutEvents(scope){
         const row = sourceRows[index] || {};
         const altitudeM = Number(altitudes[index]);
         if(!isFinite(altitudeM)) continue;
-        const lat = Number(row.gps_lat);
-        const lon = Number(row.gps_lon);
-        const gpsFix = Number(row.gps_fix);
-        const gpsFixValid = !isFinite(gpsFix) || gpsFix !== 0;
-        const validGps = gpsFixValid && isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+        const lat = firstFiniteNumber([row.gps_lat]);
+        const lon = firstFiniteNumber([row.gps_lon]);
+        // Zero for both means "no position yet".
+        const validGps = firstFiniteNumber([row.gps_fix]) !== 0 && isFinite(lat) && isFinite(lon) &&
+          Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (Math.abs(lat) > 1e-7 || Math.abs(lon) > 1e-7);
         const rowTimeMs = Date.parse(row.time);
         if(!isFinite(startTimeMs) && isFinite(rowTimeMs)) startTimeMs = rowTimeMs;
         const elapsedSec = row.elapsed != null && isFinite(Number(row.elapsed))
           ? Number(row.elapsed) / 1000
           : (isFinite(rowTimeMs) && isFinite(startTimeMs) ? (rowTimeMs - startTimeMs) / 1000 : index * 0.01);
-        const gpsAgeMs = Number(row.gps_age_ms);
+        const gpsAgeMs = firstFiniteNumber([row.gps_age_ms]);
         const gpsMeasurementElapsedSec = validGps && isFinite(gpsAgeMs) && gpsAgeMs >= 0 && gpsAgeMs <= 5000
           ? elapsedSec - (gpsAgeMs / 1000)
           : elapsedSec;
@@ -41825,7 +41799,7 @@ function bindPlatformLayoutEvents(scope){
           altitudeM,
           lat:validGps ? lat : NaN,
           lon:validGps ? lon : NaN,
-          gpsAgeMs:isFinite(gpsAgeMs) ? gpsAgeMs : NaN,
+          gpsAgeMs,
           gpsMeasurementElapsedSec,
           gpsAccuracyM:Number(
             row.gps_accuracy_m ?? row.gpsAccuracyM ??
@@ -42422,7 +42396,7 @@ function bindPlatformLayoutEvents(scope){
           if(imuAssistEndElapsedSec != null) positionMode = "IMU_GPS_FUSION";
         }
       }
-      if(rawPoints.length > 1 && integrateReportSensorTrajectory(rawPoints, verticalSpeeds, apogee)){
+      if(positionMode !== "IMU_GPS_FUSION" && rawPoints.length > 1 && integrateReportSensorTrajectory(rawPoints, verticalSpeeds, apogee)){
         positionMode = "IMU_LOCAL";
         imuAssistEndElapsedSec = null;
       }
@@ -44013,10 +43987,12 @@ function bindPlatformLayoutEvents(scope){
       if(/^\/pyro_test\b/.test(path)) return "pyro";
       // The bundled firmware opens the recovery bays with servos: moving one would be an ejection by hand.
       if(/^\/servo\?/.test(path)) return "servo";
-      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_role|mission_\w+)=/.test(path)) return "settings";
+      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_(role|data_mode)|mission_\w+)=/.test(path)) return "settings";
       // A new zero or pressure reference changes the altitude that decides about the ejections.
       if(/^\/(gyro_zero|baro_reference)\b/.test(path)) return "settings";
       if(/^\/mission_profile\b/.test(path)) return "settings";
+      // Registering another board would cut off the telemetry of the vehicle.
+      if(/^\/flash_link\/(bind|unbind)\b/.test(path)) return "settings";
       if(/^\/storage\/spi_flash\/init\b/.test(path)) return "storage";
       // Reading a record holds back the live data. After the landing the sequence may still be open.
       if(/^\/storage\/spi_flash\/read\b/.test(path)) return hasRocketLeftPad() && flightRecord.landed ? "" : "download";
@@ -44381,6 +44357,8 @@ function bindPlatformLayoutEvents(scope){
       replayRecentFileSelections = replayRecentFileSelections.slice(0, 8);
     }
     function clearLoadedReplay(){
+      pauseReplayPlayback({silent:true});
+      setActiveDataSource(DATA_SOURCE_LIVE);
       replayState.samples = [];
       replayState.fileName = "";
       replayState.sourceFiles = [];
@@ -44399,6 +44377,7 @@ function bindPlatformLayoutEvents(scope){
       return false;
     }
 
+    let replayLoadSerial = 0;
     async function loadReplayFiles(fileOrFiles){
       const files = Array.from(
         fileOrFiles && typeof fileOrFiles.length === "number" &&
@@ -44417,8 +44396,10 @@ function bindPlatformLayoutEvents(scope){
       cancelReplaySeekProcessing();
 
       if(el.replayFileBtn) el.replayFileBtn.classList.remove("is-dragover");
+      const serial = ++replayLoadSerial;
       try{
         const parsedEntries = await Promise.all(files.map(parseReplayEntry));
+        if(serial !== replayLoadSerial) return; // another file was picked meanwhile
         const selection = buildSynchronizedReplaySelection(parsedEntries);
         const samples = selection.samples;
         const replayDataMode = inferReplayDataMode(samples) || "flight";
@@ -44454,6 +44435,7 @@ function bindPlatformLayoutEvents(scope){
           {key:"replay-load"}
         );
       }catch(err){
+        if(serial !== replayLoadSerial) return;
         const reason = (err && err.message) ? err.message : String(err || "unknown");
         clearLoadedReplay();
         renderReplayAlarmEvents();
@@ -44487,7 +44469,6 @@ function bindPlatformLayoutEvents(scope){
     }
     function clearReplaySelectionForModeChange(){
       if(!Array.isArray(replayState.samples) || !replayState.samples.length) return;
-      pauseReplayPlayback({silent:true});
       clearLoadedReplay();
     }
     function openReplayFileSelection(){
@@ -47383,9 +47364,9 @@ function bindPlatformLayoutEvents(scope){
               ev.preventDefault();
               return;
             }
+            missionDragItem = {paletteKind:kind};
             if(ev.dataTransfer){
               ev.dataTransfer.effectAllowed = "copyMove";
-              ev.dataTransfer.setData("text/x-mission-palette-kind", kind);
               ev.dataTransfer.setData("text/plain", "palette:" + kind);
               if(ev.dataTransfer.setDragImage){
                 const ghost = btn.cloneNode(true);
@@ -47405,6 +47386,7 @@ function bindPlatformLayoutEvents(scope){
             if(el.missionBlockCanvas) el.missionBlockCanvas.classList.add("drop-active");
           });
           btn.addEventListener("dragend",()=>{
+            missionDragItem = null;
             clearMissionBranchDropActive();
             stopMissionDragAutoScroll();
             if(el.missionBlockList) el.missionBlockList.classList.remove("is-dragging");
@@ -47418,12 +47400,9 @@ function bindPlatformLayoutEvents(scope){
       }
       if(el.missionBlockCanvas){
         el.missionBlockCanvas.addEventListener("dragover",(ev)=>{
-          if(!isMissionEditableNow()) return;
-          const paletteKind = missionPaletteKindFromTransfer(ev);
-          const idx = missionDragIndexFromTransfer(ev);
-          if(!paletteKind && idx == null) return;
+          if(!isMissionEditableNow() || !missionDragItem) return;
           missionUpdateDragAutoScroll(ev.clientY);
-          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev));
+          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch());
           missionSetBranchDropActive(branchTarget);
           ev.preventDefault();
           el.missionBlockCanvas.classList.add("drop-active");
@@ -47436,17 +47415,17 @@ function bindPlatformLayoutEvents(scope){
           el.missionBlockCanvas.classList.remove("drop-active");
         });
         el.missionBlockCanvas.addEventListener("drop",(ev)=>{
-          if(!isMissionEditableNow()) return;
+          if(!isMissionEditableNow() || !missionDragItem) return;
           stopMissionDragAutoScroll();
           const rowTarget = ev.target && ev.target.closest ? ev.target.closest(".mission-block-row") : null;
           if(rowTarget) return;
-          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapToBranchFromEvent(ev));
+          const branchTarget = missionResolveBranchDropTarget(ev, missionCanSnapDragToBranch());
           ev.preventDefault();
           clearMissionBranchDropActive();
           el.missionBlockCanvas.classList.remove("drop-active");
           const current = buildMissionBlocksFromUi();
           if(branchTarget){
-            applyMissionBranchDrop(current, ev, branchTarget);
+            applyMissionBranchDrop(current, branchTarget);
             return;
           }
           applyMissionLinearDrop(current, ev);
@@ -47914,12 +47893,16 @@ function bindPlatformLayoutEvents(scope){
       const onKeyUp = (ev)=>{
         if(ev.key === "Enter" || ev.key === " ") stop(ev);
       };
+      // In another window or tab the release never arrives here, and the hold would run to its end by itself.
+      const onLeave = ()=>{ if(!completed) cancel(); };
       button.addEventListener("pointerdown", start);
       button.addEventListener("pointerup", stop);
       button.addEventListener("pointercancel", stop);
       button.addEventListener("lostpointercapture", stop);
       button.addEventListener("keydown", onKeyDown);
       button.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", onLeave);
+      document.addEventListener("visibilitychange", onLeave);
       return ()=>{
         cancel();
         button.removeEventListener("pointerdown", start);
@@ -47928,11 +47911,14 @@ function bindPlatformLayoutEvents(scope){
         button.removeEventListener("lostpointercapture", stop);
         button.removeEventListener("keydown", onKeyDown);
         button.removeEventListener("keyup", onKeyUp);
+        window.removeEventListener("blur", onLeave);
+        document.removeEventListener("visibilitychange", onLeave);
         setProgress(0);
       };
     }
 
     function askHardwarePyroConfirm(ch, durMs, targetStage){
+      cancelPyroConfirm();
       const pyroInlineOpen = !!(
         el.pyroControlOverlay &&
         !el.pyroControlOverlay.classList.contains("hidden") &&
@@ -47953,6 +47939,7 @@ function bindPlatformLayoutEvents(scope){
           const finish = (ok)=>{
             if(settled) return;
             settled = true;
+            pendingPyroConfirm = null;
             disposeHold();
             el.pyroControlConfirmCancel.removeEventListener("click", onCancel);
             el.pyroControlClose.removeEventListener("click", onCancel);
@@ -47963,6 +47950,7 @@ function bindPlatformLayoutEvents(scope){
           const onOk = ()=>finish(true);
           const onCancel = ()=>finish(false);
           const onOverlay = (ev)=>{ if(ev.target === el.pyroControlOverlay) finish(false); };
+          pendingPyroConfirm = onCancel;
           disposeHold = bindThreeSecondPyroHold(el.pyroControlConfirmOk, onOk);
           el.pyroControlConfirmCancel.addEventListener("click", onCancel);
           el.pyroControlClose.addEventListener("click", onCancel);
@@ -48008,6 +47996,7 @@ function bindPlatformLayoutEvents(scope){
         const finish = (ok)=>{
           if(settled) return;
           settled = true;
+          pendingPyroConfirm = null;
           disposeHold();
           cancelBtn.removeEventListener("click", onCancel);
           overlay.removeEventListener("click", onOverlay);
@@ -48017,6 +48006,7 @@ function bindPlatformLayoutEvents(scope){
         const onOk = ()=>finish(true);
         const onCancel = ()=>finish(false);
         const onOverlay = (ev)=>{ if(ev.target === overlay) finish(false); };
+        pendingPyroConfirm = onCancel;
         disposeHold = bindThreeSecondPyroHold(okBtn, onOk);
         cancelBtn.addEventListener("click", onCancel);
         overlay.addEventListener("click", onOverlay);
@@ -48034,17 +48024,7 @@ function bindPlatformLayoutEvents(scope){
     async function runHardwarePyroTest(channel, durationOverrideMs){
       if(refuseCommand("/pyro_test")) return;
       const ch = normalizePyroChannel(channel, 1);
-      let durMs = Math.round(toFiniteNumber(durationOverrideMs, NaN));
-      if(!isFinite(durMs)){
-        durMs = Math.round(toFiniteNumber(el.hardwarePyroDurationInput ? el.hardwarePyroDurationInput.value : NaN, NaN));
-      }
-      if(!isFinite(durMs)){
-        durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput ? el.pyroControlDurationInput.value : NaN, NaN));
-      }
-      if(!isFinite(durMs)){
-        durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-      }
-      durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+      const durMs = readPyroTestMs(durationOverrideMs, el.hardwarePyroDurationInput?.value, el.pyroControlDurationInput?.value);
       if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
       if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
       const targetStage = hardwareControlTargetNode() || Number(uiSettings && uiSettings.flashLinkNodeId) || 1;
@@ -48113,11 +48093,7 @@ function bindPlatformLayoutEvents(scope){
       });
       if(el.pyroControlDurationInput){
         el.pyroControlDurationInput.addEventListener("blur", ()=>{
-          let durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput.value, NaN));
-          if(!isFinite(durMs)){
-            durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-          }
-          durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+          const durMs = readPyroTestMs(el.pyroControlDurationInput.value);
           el.pyroControlDurationInput.value = String(durMs);
           if(el.hardwarePyroDurationInput) el.hardwarePyroDurationInput.value = String(durMs);
         });
@@ -48136,11 +48112,7 @@ function bindPlatformLayoutEvents(scope){
       if(el.pyroControlRunBtn){
         el.pyroControlRunBtn.addEventListener("click", async ()=>{
           const ch = pyroControlSelectedChannel;
-          let durMs = Math.round(toFiniteNumber(el.pyroControlDurationInput ? el.pyroControlDurationInput.value : NaN, NaN));
-          if(!isFinite(durMs)){
-            durMs = Math.round(Number((uiSettings && uiSettings.ignDurationMs) || 1000));
-          }
-          durMs = clampToRange(PYRO_TEST_MS_RANGE, durMs);
+          const durMs = readPyroTestMs(el.pyroControlDurationInput?.value);
           if(el.pyroControlDurationInput) el.pyroControlDurationInput.value = String(durMs);
           if(el.hardwarePyroDurationInput){
             el.hardwarePyroDurationInput.value = String(durMs);
@@ -48311,16 +48283,26 @@ function bindPlatformLayoutEvents(scope){
       await saveBoardTime("countdownSec", cdSec, {http:"/set?cd_ms="+(cdSec*1000), ser:"CDMS "+(cdSec*1000)}, "countdownChangedToast");
     }
 
-    function applyDaqSequencePyroChannel(){
+    async function applyDaqSequencePyroChannel(){
       if(!uiSettings || !el.daqSequencePyroSelect) return;
+      if(refuseCommand("/set?daq_seq_pyro=")) return applySettingsToUI();
       const before = normalizePyroChannel(uiSettings.daqSequencePyroChannel, 1);
       const next = normalizePyroChannel(el.daqSequencePyroSelect.value, before);
-      el.daqSequencePyroSelect.value = String(next);
-      uiSettings.daqSequencePyroChannel = next;
-      saveSettings();
-      applySettingsToUI();
+      const store = (channel)=>{
+        uiSettings.daqSequencePyroChannel = channel;
+        saveSettings();
+        applySettingsToUI();
+      };
+      store(next);
       if(acknowledgeWelcomeMissionLocalSave()) return;
-      syncDaqSequencePyroChannelToBoard(false);
+      // Without a board the channel is kept: the app sends it whenever it connects.
+      const reply = isVerifiedBoardTransportConnected() ? await syncDaqSequencePyroChannelToBoard(false) : null;
+      if(reply && !reply.ok){
+        if(uiSettings.daqSequencePyroChannel === next) store(before);
+        // A refusal has been explained; here the command did not get through.
+        if(!reply.refused) reportBoardSettingNotSaved({http:"/set?daq_seq_pyro=" + next}, reply);
+        return;
+      }
       if(before !== next){
         showToast("점화 채널을 바꿨습니다\nDAQ 시퀀스에서 파이로 CH" + next + "을 사용합니다.", "info", {key:"daq-sequence-pyro-channel"});
         addLogLine("DAQ sequence pyro -> CH" + next, "CFG");
@@ -48330,16 +48312,24 @@ function bindPlatformLayoutEvents(scope){
     async function applyMissionTimingSettings(){
       if(!uiSettings) return;
       if(refuseCommand("/set?mission_timing=")) return applySettingsToUI();
+      const before = Object.fromEntries(MISSION_BOARD_SETTINGS.map(({key})=>[key, uiSettings[key]]));
       MISSION_BOARD_SETTINGS.forEach((setting)=>{
-        const parsed = Number(el[setting.input] && el[setting.input].value);
-        uiSettings[setting.key] = clampToRange(setting, isFinite(parsed) ? parsed : setting.fallback);
+        uiSettings[setting.key] = clampToRange(setting, firstFiniteNumber([el[setting.input]?.value, before[setting.key], setting.fallback]));
       });
+      const sent = Object.fromEntries(MISSION_BOARD_SETTINGS.map(({key})=>[key, uiSettings[key]]));
       const query = MISSION_BOARD_SETTINGS.map(({key, wire})=>wire + "=" + uiSettings[key]).join("&");
       saveSettings();
       applySettingsToUI();
       if(acknowledgeWelcomeMissionLocalSave()) return;
-      const result = await sendCommand({http:"/set?" + query, ser:"/set?" + query}, false);
-      showToast(result && result.ok ? "미션 설정을 보드에 저장했습니다" : "미션 설정이 저장됐는지 확인하지 못했습니다\n보드 연결을 확인하고 다시 저장하세요.", result && result.ok ? "success" : "error", {key:"mission-timing-save"});
+      const command = {http:"/set?" + query, ser:"/set?" + query};
+      const result = await sendCommand(command, false);
+      if(result && result.ok) return showToast("미션 설정을 보드에 저장했습니다", "success", {key:"mission-timing-save"});
+      if(MISSION_BOARD_SETTINGS.every(({key})=>uiSettings[key] === sent[key])){
+        Object.assign(uiSettings, before);
+        saveSettings();
+        applySettingsToUI();
+      }
+      reportBoardSettingNotSaved(command, result);
     }
 
     function bindTimingAndUnitSettings(){
@@ -48588,17 +48578,7 @@ function bindPlatformLayoutEvents(scope){
       }
       if(el.flashLinkDataModeSelect){
         el.flashLinkDataModeSelect.addEventListener("change",()=>{
-          if(!uiSettings) return;
-          const before = normalizeDataModeValue(uiSettings.flashLinkDataMode, "flight");
-          const next = normalizeDataModeValue(el.flashLinkDataModeSelect.value, before);
-          uiSettings.flashLinkDataMode = next;
-          saveSettings();
-          applySettingsToUI();
-          if(before !== next){
-            syncFlashLinkDataModeToBoard(false);
-            const modeLabel = next === "flight" ? t("flashLinkDataModeFlight") : t("flashLinkDataModeDaq");
-            showToast("무선 데이터 모드를 바꿨습니다\n" + modeLabel, "info");
-          }
+          void changeFlashLinkDataMode(el.flashLinkDataModeSelect.value);
         });
       }
     }
@@ -48686,6 +48666,15 @@ function bindPlatformLayoutEvents(scope){
             node.addEventListener(evName,(ev)=>{ ev.preventDefault(); node.classList.remove("pressed"); stopLauncherHold(dir); },{passive:false});
           });
         };
+
+        // In another window the release never arrives here. The automatic move has its own limits.
+        const stopLeftLauncherHold = ()=>{
+          if(launcherAutoActive) return;
+          stopLauncherHold("up");
+          stopLauncherHold("down");
+        };
+        window.addEventListener("blur", stopLeftLauncherHold);
+        document.addEventListener("visibilitychange", stopLeftLauncherHold);
 
         bindLauncherHold(launcherUpBtn, "up");
         bindLauncherHold(launcherDownBtn, "down");
