@@ -2944,7 +2944,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const dtSec = lastMs > 0 ? (now - lastMs) / 1000 : 0;
       if(isFinite(dtSec) && dtSec >= 0.005 && dtSec < 1.5 &&
          isFinite(gyroPathState.fusionBaroLastM)){
-        const maxVerticalSpeed = phase === FLIGHT_PHASES.POWERED_FLIGHT ? 520 : 260;
+        // ARAEA-I is still at about 300 m/s when it starts to coast.
+        const maxVerticalSpeed = phase === FLIGHT_PHASES.POWERED_FLIGHT || phase === FLIGHT_PHASES.COASTING ? 520 : 260;
         const maxDeltaM = 8 + (maxVerticalSpeed * dtSec);
         if(Math.abs(relativeAlt - gyroPathState.fusionBaroLastM) > maxDeltaM){
           return false;
@@ -3897,9 +3898,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const scaleY = gyroPathState.renderScaleY;
       let primary = stageTelemetryModeActive ? gyroStagePathStates[1].uiAttitudeQuat : null;
       let secondary = stageTelemetryModeActive ? gyroStagePathStates[2].uiAttitudeQuat : null;
-      if(scene.launchPadActive){
-        positionGyroLaunchPadPath(pathRender, scaleY);
-        primary = simState.flightStartMs == null
+      if(scene.launchPadActive) positionGyroLaunchPadPath(pathRender, scaleY);
+      // Every simulation counts its pitch from the horizon; a board counts it from upright.
+      if(flightRecordSource() === "sim"){
+        primary = scene.launchPadActive && simState.flightStartMs == null
           ? getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg, GYRO_LAUNCH_RAIL.headingDeg, 0)
           : getGyroLaunchVehicleQuat(simState.pitchDeg, simState.yawDeg, simState.rollDeg);
       }
@@ -6230,36 +6232,13 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       updateNumValue(el.quickHxHz, storageKnown ? (storageReady ? "READY" : "NOT READY") : "--");
       setQuickItemStatus(el.quickHxHz, storageKnown ? (storageReady ? "ok" : "warn") : null);
 
-      const armRaw = data && (data.sp ?? data.physical_arm ?? data.s);
-      const armKnown = armRaw != null && isFinite(Number(armRaw));
-      const armOn = armKnown && Number(armRaw) !== 0;
-      updateNumValue(el.quickSw, armKnown ? (armOn ? "ON" : "OFF") : "--");
-      if(el.quickSw){
-        let lockLabel = el.quickSw.querySelector(".quick-arm-lock");
-        const lockOn = !!(data && Number(data.al ?? data.arm_lock ?? 0));
-        if(!lockLabel){
-          lockLabel = document.createElement("span");
-          lockLabel.className = "quick-arm-lock";
-          lockLabel.textContent = "(LOCK ON)";
-          el.quickSw.appendChild(lockLabel);
-        }
-        lockLabel.hidden = !lockOn;
-        setQuickItemStatus(el.quickSw, armKnown ? (armOn ? "ok" : "warn") : null);
-      }
+      const arm = readArmDisplay(data);
+      showQuickArm(arm);
 
-      const relayRaw = data && (data.r ?? data.rly);
-      const relayKnown = relayRaw != null && isFinite(Number(relayRaw));
-      const relayMask = relayKnown ? Math.max(0, Number(relayRaw) | 0) : 0;
-      const activePyro = [];
-      if(relayKnown){
-        for(let channel=1; channel<=4; channel++){
-          if((relayMask & (1 << (channel - 1))) !== 0) activePyro.push("CH" + channel);
-        }
-      }
-      const pyroText = relayKnown ? (activePyro.length ? activePyro.join(",") : "ALL OFF") : "--";
-      updateNumValue(el.quickRelay1, pyroText);
-      updateNumValue(el.quickMetricPyro, pyroText);
-      setQuickItemStatus(el.quickRelay1, relayKnown ? (activePyro.length ? "ok" : "warn") : null);
+      const pyro = readPyroDisplay(data && (data.r ?? data.rly));
+      updateNumValue(el.quickRelay1, pyro.text);
+      updateNumValue(el.quickMetricPyro, pyro.text);
+      setQuickItemStatus(el.quickRelay1, pyro.tone);
 
       const roll = Number(data && (data.gr ?? data.gyro_roll_deg ?? data.roll_deg));
       const pitch = Number(data && (data.gp ?? data.gyro_pitch_deg ?? data.pitch_deg));
@@ -6282,8 +6261,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       setStageTelemetryText(el.stageSelectedState, phase);
       setStageTelemetryText(el.stageSelectedStorage, storageKnown ? (storageReady ? "READY" : "NOT READY") : "--");
       setStageTelemetryText(el.stageSelectedDelay, delayText);
-      setStageTelemetryText(el.stageSelectedArm, armKnown ? (armOn ? "ON" : "OFF") : "--");
-      setStageTelemetryText(el.stageSelectedPyro, pyroText);
+      setStageTelemetryText(el.stageSelectedArm, arm.text);
+      setStageTelemetryText(el.stageSelectedPyro, pyro.text);
       setStageTelemetryText(el.stageSelectedGyroX, isFinite(roll) ? roll.toFixed(1) : "--");
       setStageTelemetryText(el.stageSelectedGyroY, isFinite(pitch) ? pitch.toFixed(1) : "--");
       setStageTelemetryText(el.stageSelectedGyroZ, isFinite(yaw) ? yaw.toFixed(1) : "--");
@@ -6900,6 +6879,40 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       return CAMERA_STATUS_STATE_KEYS[text] ? t(CAMERA_STATUS_STATE_KEYS[text]) : text;
     }
 
+    // The ARM switch itself and the ARM lock that holds ARM on. A board that does not report the switch on its own
+    // tells it only while the lock is off. on: ARM counts as on, for whatever reason. The note says so when the switch
+    // does not: radio frames carry the switch and the result, but not the lock.
+    function readArmDisplay(data){
+      const flag = raw=>raw == null || !isFinite(Number(raw)) ? null : Number(raw) !== 0;
+      const lock = flag(data && (data.al ?? data.arm_lock));
+      const effective = flag(data && (data.swOn ?? data.s ?? data.sw));
+      const physical = flag(data && (data.sp ?? data.arm_physical ?? data.physical_arm)) ?? (lock ? null : effective);
+      const value = physical == null ? "--" : (physical ? "ON" : "OFF");
+      const note = lock ? "(LOCK ON)" : (effective && !physical ? "(BOARD ON)" : "");
+      return {physical, lock, on:!!(physical || lock || effective), value, note, text:note ? value + " " + note : value};
+    }
+    function showQuickArm(arm){
+      if(!el.quickSw) return;
+      updateNumValue(el.quickSw, arm.value);
+      let note = el.quickSw.querySelector(".quick-arm-lock");
+      if(!note){
+        note = document.createElement("span");
+        note.className = "quick-arm-lock";
+        el.quickSw.appendChild(note);
+      }
+      note.textContent = arm.note;
+      note.hidden = !arm.note;
+      setQuickItemStatus(el.quickSw, arm.physical == null ? null : (arm.physical ? "ok" : "warn"));
+    }
+    // Pyro outputs that are on, from the bit mask of the board: "CH1,CH3", "ALL OFF", "--" when unknown, and "ERROR"
+    // while the controls are locked because an output is on that should not be.
+    function readPyroDisplay(mask, locked = false, separator = ","){
+      if(locked) return {text:"ERROR", tone:"bad"};
+      if(mask == null || !isFinite(Number(mask))) return {text:"--", tone:null};
+      const active = [1,2,3,4].filter(channel=>(Math.max(0, Number(mask)) & (1 << (channel - 1))) !== 0);
+      return active.length ? {text:active.map(channel=>"CH" + channel).join(separator), tone:"ok"} : {text:"ALL OFF", tone:"warn"};
+    }
+
     function syncCameraStageSystemStatus(stageId, fallbackData, fallbackConnected, fallbackStateText, fallbackStateTone){
       const id = Number(stageId) === 2 ? 2 : 1;
       const stageState = stageTelemetryModeActive ? stageTelemetryStore[id] : null;
@@ -6914,8 +6927,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         ? String(data.stateText || data.flight_state_text || data.flightStateText || stageTelemetryPhaseLabel(data) || "--")
         : (!stageTelemetryModeActive ? (fallbackStateText || "--") : "--");
 
-      const armRaw = data && (data.swOn ?? data.s ?? data.sw);
-      const armText = armRaw == null ? "--" : (Number(armRaw) ? "ON" : "OFF");
+      const arm = readArmDisplay(data);
       const tempRaw = Number(data && (data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp));
       const tempOkRaw = data && (data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk);
       const tempOk = tempOkRaw == null || Number(tempOkRaw) !== 0;
@@ -6978,7 +6990,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const batteryTone = hasPct ? (pct < 20 ? "bad" : (pct < 40 ? "warn" : "")) : "";
       setValue("BatteryPct", hasPct ? pct + "%" : "--%", batteryTone);
       setValue("Battery", hasVolts ? batteryV.toFixed(2) + " V" : "-- V", batteryTone);
-      setValue("Arm", armText, armText === "ON" ? "warn" : "");
+      setValue("Arm", arm.text, arm.on ? "warn" : "");
       setValue("State", cameraStatusStateText(stageStateText), !data || fallbackStateTone === "bad" ? "bad" : (fallbackStateTone === "warn" || !connected ? "warn" : ""));
       setValue("Temp", isFinite(tempC) ? tempC.toFixed(1) + "°C" : "--", tempC >= 75 ? "bad" : (tempC >= 60 ? "warn" : ""));
       const known = value=>value == null ? null : !!Number(value);
@@ -6987,8 +6999,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       recordStatusTrend({
         stage:id, connected:!!connected, rate:hasRate ? linkRate : NaN, volts:hasVolts ? batteryV : NaN,
         pct:hasPct ? Math.max(0, Math.min(100, batteryPct)) : NaN, temp:tempC, storage:storagePercent,
-        arm:armRaw == null ? NaN : (Number(armRaw) ? 1 : 0), storageInfo,
+        arm:arm.physical == null ? NaN : (arm.physical ? 1 : 0), storageInfo,
         flags:{
+          armText:arm.text, armLock:arm.lock, armOn:arm.on,
           route:!connected ? "" : simEnabled ? "시뮬레이션" : stageTelemetryModeActive ? "A.I LINK" : serialConnected ? "USB" : (wsConnected || connOk) ? "Wi-Fi" : "",
           rssi:rssi > -126 && rssi < 0 ? rssi : NaN, loss:loss >= 0 ? loss / 10 : NaN,
           igniter:known(data && (data.ic ?? data.icOn)),
@@ -7084,9 +7097,18 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     const I18N = (typeof window !== "undefined" && window.FLASH7_I18N) ? window.FLASH7_I18N : {ko:{}, en:{}};
 
     let currentLang = "ko";
+    // How to end a lockout, for "{restart}" in the texts. Nobody has to walk to the rocket for it, but in the air a
+    // restart would miss the ejections.
+    function lockoutRestartAdvice(){
+      const ko = currentLang !== "en";
+      if(hasRocketLeftPad() && !flightRecord.landed) return ko ? "착지한 뒤 보드를 재시작하세요." : "Restart the board after the landing.";
+      const place = "(제어 센터 → " + (isDesktopLayout() ? "장치" : "기체 제어") + " → 재부팅)";
+      return ko ? "보드를 재시작하세요" + place + "." : "Restart the board " + place + ".";
+    }
     function t(key, vars){
       const dict = I18N[currentLang] || I18N.ko;
       let text = dict[key] || I18N.ko[key] || key;
+      if(text.includes("{restart}")) text = text.replace("{restart}", lockoutRestartAdvice());
       if(vars){
         text = text.replace(/\{(\w+)\}/g, (_, name)=>(
           (vars[name] !== undefined && vars[name] !== null) ? String(vars[name]) : ""
@@ -8082,7 +8104,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           severity:"critical",
           title:"릴레이 LOCKOUT",
           sub:"비정상 릴레이 HIGH가 감지되었습니다.",
-          detail:"제어가 차단되었습니다.\n릴레이, 배선, 드라이버 쇼트 여부를 확인한 뒤 보드를 재시작하세요."
+          detail:"제어가 차단되었습니다.\n" + t("lockoutModalNote")
         };
       }
       if(c === "WS_BACKPRESSURE"){
@@ -8133,7 +8155,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           severity:"critical",
           title:"LOCKOUT 상태",
           sub:"제어가 차단되었습니다.",
-          detail:"비정상 릴레이 HIGH 또는 안전 오류가 감지되었습니다.\n릴레이, 배선, 드라이버 쇼트 여부를 확인하고 보드를 재시작하세요."
+          detail:"비정상 릴레이 HIGH 또는 안전 오류가 감지되었습니다.\n" + t("lockoutModalNote")
         });
       }
       if(!connOk && !simEnabled){
@@ -9254,7 +9276,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       return accU;
     }
-    function getSimPitchTarget(tFlight, {burnSec, padPitchDeg}){
+    function getSimPitchTarget(tFlight, {araeaFlight, burnSec, padPitchDeg}){
       const burnActive = tFlight < burnSec;
       const speedH = Math.hypot(simState.velE, simState.velN);
       const pathPitchDeg = Math.atan2(simState.velU, Math.max(0.1, speedH)) * RAD_TO_DEG;
@@ -9264,6 +9286,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }else if(burnActive){
         const u = clampLocal(tFlight / Math.max(0.5, burnSec), 0, 1);
         pitchTarget = padPitchDeg - (0.35 * Math.pow(u, 1.05));
+      }else if(araeaFlight && !simState.drogueDeployed){
+        pitchTarget = getAraeaFlightPathAngleDeg(simState.velU);
       }else if(!simState.mainDeployed){
         pitchTarget = clampLocal(pathPitchDeg + (simState.velU > 0 ? 0.4 : -0.2), 78, 89.2);
       }else{
@@ -9370,7 +9394,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
 
       const pitchTarget = getSimPitchTarget(tFlight, profile);
-      const pitchSmooth = simState.mainDeployed ? 2.6 : 3.2;
+      // Under the Drogue the booster swings up from lying to hanging, which takes longer than following the path.
+      const pitchSmooth = simState.mainDeployed ? 2.6 : (araeaFlight && simState.drogueDeployed ? 1.6 : 3.2);
       simState.pitchDeg += (pitchTarget - simState.pitchDeg) * clampLocal(stepDt * pitchSmooth, 0, 1);
 
       if(simState.landed){
@@ -9633,7 +9658,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         chip_temp_ok:1,
         s: araeaFlight ? 1 : (hasFlight ? 0 : 1),
         ic: 1,
-        r: simState.st === 2 ? 1 : 0,
+        r: (simState.st === 2 ? 1 : 0) | (araeaFlight ? getAraeaSimulationOutputs(simState, now) : 0),
         st: simState.st,
         td: simTd,
         uw:simState.missionStandby ? 1 : 0,
@@ -10955,6 +10980,11 @@ function updateDaqMockUi(force){
         applySettingsToUI();
         return true;
       }
+      // The board starts again after a change of its mode, its role or its identity.
+      if(refuseCommand(buildOperationModeCommandPath(next))){
+        applySettingsToUI();
+        return false;
+      }
 
       operationModeChangeBusy = true;
       lastConfirmedOperationMode = null;
@@ -11223,7 +11253,7 @@ function updateDaqMockUi(force){
       return {ok, reason};
     }
     async function resetFlashLinkIdentity(){
-      if(flashLinkIdentityResetBusy) return false;
+      if(flashLinkIdentityResetBusy || refuseCommand("/identity/reset")) return false;
       flashLinkIdentityResetBusy = true;
       syncFlashLinkIdentityResetBusy();
       showToast("기기 번호와 연결 정보를 지우는 중입니다", "info", {
@@ -11326,6 +11356,7 @@ function updateDaqMockUi(force){
         hideFlashLinkStage2MismatchPrompt(true);
         return true;
       }
+      if(refuseCommand(buildFlashLinkRoleConfigPath(next))) return false;
       flashLinkRoleConfigBusy = true;
       flashLinkRoleConfigLastConfirmedKey = "";
       if(el.flashLinkStage2MismatchApply){
@@ -11573,7 +11604,7 @@ function updateDaqMockUi(force){
       }
     }
     async function changeFlashLinkBinding(action, nodeId, serial){
-      if(flashLinkDeviceRequestBusy) return false;
+      if(flashLinkDeviceRequestBusy || refuseInSimulation("기기 등록을")) return false;
       const path = action === "bind"
         ? ("/flash_link/bind?node=" + nodeId + "&sn=" + encodeURIComponent(serial))
         : ("/flash_link/unbind?node=" + nodeId);
@@ -13983,6 +14014,7 @@ function updateDaqMockUi(force){
         handleSimCommand({ http:"/servo?ch=" + uiCh + "&deg=" + deg, ser:"SERVO " + uiCh + " " + deg });
         return { ok:true, reason:"SIM" };
       }
+      if(refuseCommand(path)) return { ok:false, reason:"NOT_ALLOWED_NOW" };
 
       const serialMode = !!serialEnabled;
       const canSerial = !!(serialMode && serialConnected && serialTxEnabled);
@@ -14062,7 +14094,7 @@ function updateDaqMockUi(force){
       if(!force && row.lastAppliedDeg === deg) return;
       const result = await sendServoCommand(channel, deg);
       if(!result.ok){
-        if(showFeedback){
+        if(showFeedback && !wasRefusalExplained(result)){
           const reason = String(result.reason || "UNKNOWN");
           showToast("서보 CH" + channel + "을 움직이지 못했습니다\n" + noticeReason(reason), "error", {
             key:"servo-set-fail-" + channel,
@@ -14981,7 +15013,7 @@ function updateDaqMockUi(force){
       showToast(label + "를 열 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"tablet-panel-lock-" + mode});
     }
     function canOperateLauncher(){
-      const relayOn = latestTelemetry && latestTelemetry.rly === 1;
+      const relayOn = latestTelemetry && Number(latestTelemetry.rly) > 0; // any output, not only CH1
       const switchOn = latestTelemetry && latestTelemetry.sw === 1;
       return !(lockoutLatched || safetyModeEnabled || isReplayDataSourceActive || currentSt !== 0 || relayOn || switchOn);
     }
@@ -15921,12 +15953,16 @@ function updateDaqMockUi(force){
         await enforceMissionStandbySafety(unsafeStages);
         return;
       }
-      const result = await sendCommand({
-        http:"/mission_standby",
-        ser:"/mission_standby"
-      }, true);
-      if(!result || !result.ok){
-        const reason = String(result && result.reason || "");
+      // A launch condition may have been lost while the review window was open.
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
+        return;
+      }
+      const result = await sendAnsweredCommand({http:"/mission_standby", ser:"/mission_standby"}, "MISSION_STANDBY", true);
+      if(!result.ok){
+        if(wasRefusalExplained(result)) return;
+        const reason = result.reason;
         if(reason.indexOf("ARM_RELEASED_SAFE_MODE") >= 0 || reason.indexOf("ARM_UNSAFE") >= 0){
           await enforceMissionStandbySafety([]);
           return;
@@ -16053,7 +16089,7 @@ function updateDaqMockUi(force){
       }
     }
 
-    function stopVirtualMission(reason){
+    function stopVirtualMission(reason, refusal){
       if(!virtualMissionActive) return;
       if(virtualMissionTimer != null){
         clearInterval(virtualMissionTimer);
@@ -16085,7 +16121,7 @@ function updateDaqMockUi(force){
         showToast("강제 미션이 끝났습니다", "success", {key:"virtual-mission-complete"});
       }else if(reason === "failed"){
         addLogLine("강제 미션 명령 전송 실패", "ERR");
-        showToast("강제 미션을 시작하지 못했습니다\n보드 연결을 확인하고 다시 시도하세요.", "error", {key:"forced-mission-failed"});
+        showToast("강제 미션을 시작하지 못했습니다\n" + (refusal || "보드 연결을 확인하고 다시 시도하세요."), "error", {key:"forced-mission-failed"});
       }else if(reason === "board"){
         addLogLine("실제 보드 시퀀스 감지 · 가상 미션 자동 종료", "VIRTUAL");
         showToast("가상 미션을 멈췄습니다\n보드에서 실제 시퀀스가 시작됐습니다. 접근하지 마세요.", "notice", {key:"virtual-mission-board"});
@@ -16169,13 +16205,8 @@ function updateDaqMockUi(force){
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);
-      const commandResult = await sendCommand({
-        http:"/mission_force_timed",
-        ser:"/mission_force_timed"
-      }, true);
-      if(!commandResult || !commandResult.ok){
-        stopVirtualMission("failed");
-      }
+      const result = await sendAnsweredCommand({http:"/mission_force_timed", ser:"/mission_force_timed"}, "MISSION_FORCE_TIMED", true);
+      if(!result.ok) stopVirtualMission("failed", result.refused ? noticeReason(result.reason) : "");
     }
 
     function toggleVirtualMission(){
@@ -16847,13 +16878,17 @@ function describeStatusDetail(kind,now=Date.now()){
     if(capacity>1) rows.push(["사용",formatBytesCompact(used)],["남음",formatBytesCompact(Math.max(0,capacity-used))],["전체",formatBytesCompact(capacity)]);
     if(capacity>1 && Number.isFinite(records)) rows.push(["기록 수",records.toLocaleString()+"개"]);
   }else{
-    const on=last.arm===1;
-    value=Number.isFinite(last.arm)?(on?"ON":"OFF"):"--";
-    if(!Number.isFinite(last.arm)) text=waiting || "ARM 상태를 아직 받지 못했습니다.";
-    else if(on){text="ARM 스위치가 켜져 있습니다. 기체에 가까이 가지 마세요.";tone="warn";}
-    else text="ARM 스위치가 꺼져 있습니다.";
-    const since=Number.isFinite(last.arm)?samples.findLastIndex(sample=>sample.arm!==last.arm):-1;
-    if(since>=0) rows.push([on?"켜진 시각":"꺼진 시각",formatStatusAgo(now-samples[Math.min(samples.length-1,since+1)].t)]);
+    const on=last.arm===1,known=Number.isFinite(last.arm);
+    value=flags.armText || "--";
+    if(on) text="ARM 스위치가 켜져 있습니다.";
+    else if(flags.armLock) text=known?"ARM 스위치는 꺼져 있지만 ARM 잠금이 켜져 있습니다.":"ARM 잠금이 켜져 있습니다. 스위치 상태는 알 수 없습니다.";
+    else if(flags.armOn) text="ARM 스위치는 꺼져 있지만 보드는 ARM을 켜짐으로 보고 있습니다.";
+    else text=known?"ARM 스위치가 꺼져 있습니다.":waiting || "ARM 상태를 아직 받지 못했습니다.";
+    if(on || flags.armOn){text+=" 기체에 가까이 가지 마세요.";tone="warn";}
+    // The switch is unknown while the lock hides it, which is not a change of the switch.
+    const before=known?samples.findLastIndex(sample=>Number.isFinite(sample.arm) && sample.arm!==last.arm):-1;
+    if(before>=0) rows.push([on?"켜진 시각":"꺼진 시각",formatStatusAgo(now-samples.slice(before).find(sample=>sample.arm===last.arm).t)]);
+    if(flags.armLock!=null) rows.push(["ARM 잠금",flags.armLock?"켜짐":"꺼짐"]);
     if(flags.igniter!=null) rows.push(["이그나이터",flags.igniter?"연결됨":"연결 안 됨"]);
     if(flags.safety!=null) rows.push(["안전 모드",flags.safety?"켜짐":"꺼짐"]);
     if(flags.lockout!=null) rows.push(["제어 잠금",flags.lockout?"잠김":"없음"]);
@@ -19324,7 +19359,7 @@ const FLIGHT_RECORD = Object.freeze({
 });
 function createFlightRecord(source = ""){
   return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null, padAltitudeM:null,
-    inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0,
+    inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0, firedOutputs:0,
     descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
 }
 let flightRecord = createFlightRecord();
@@ -19343,20 +19378,27 @@ function checkFlightDescent(record, now){
 
 // Clears the flight, not what is known about the board: its last state, its signals and where it stands.
 function clearFlightRecord(){
-  const {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM} = flightRecord;
-  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM});
+  const {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM, firedOutputs} = flightRecord;
+  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM, firedOutputs});
 }
 
 // One received sample as plain values; unknown ones are null. "now" is the clock of the source (recorded time in a replay).
-function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, verticalSpeedMps, boardApogeeM, position, primary, secondary, channel, singleStage}){
+function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, verticalSpeedMps, boardApogeeM, position, primary, secondary, channel, outputs = 0, singleStage}){
   if(flightRecord.source !== source) flightRecord = createFlightRecord(source);
   const previous = flightRecord, first = previous.seenMs == null, late = first || now - previous.seenMs > FLIGHT_RECORD.gapMs;
   const used = previous.inFlight || previous.launchMs != null || !!previous.drogue || !!previous.main;
   const ignition = st === 2 && previous.st !== 2, liftoff = phase === 1 && previous.phase === 0;
+  const uncounted = ignition && previous.st !== 1, simulationEnded = source === "sim" && st === 0 && phase === 0 && previous.inFlight;
   // A new flight starts with a countdown, or with ignition or lift-off when the igniter is not fired by the app.
-  if(used && (st === 1 || (ignition && previous.st !== 1) || (liftoff && (previous.landed || previous.drogue)) ||
-     (source === "sim" && st === 0 && phase === 0 && previous.inFlight))) clearFlightRecord();
+  if(used && (st === 1 || uncounted || (liftoff && (previous.landed || previous.drogue)) || simulationEnded)) clearFlightRecord();
   const record = flightRecord;
+
+  // A pyro output that was on stays known until the next start, so that a test on the ground is not taken for an
+  // ejection of the flight after it. Lift-off is a start only without a sequence of the app: what fired during the
+  // countdown has to stay visible.
+  const started = (st === 1 && previous.st !== 1) || uncounted || simulationEnded ||
+    (phase >= 1 && previous.phase === 0 && previous.st === 0);
+  record.firedOutputs = (started ? 0 : record.firedOutputs) | outputs;
 
   if(record.launchMs == null && !late && (ignition || liftoff)) record.launchMs = now;
   if(phase === 0 && position) record.padCandidate = position;
@@ -19409,6 +19451,7 @@ function recordFlightTelemetry(data, motionData, {now, st, phaseInfo, altitudeM,
   updateFlightRecord({
     source:flightRecordSource(), now, st, phase:phase < 0 ? null : phase, singleStage, channel,
     altitudeM:finite(altitudeM), speedMps:finite(speedMps), boardApogeeM:finite(motionData.apogee_m),
+    outputs:Math.max(0, finite(signals.r ?? signals.rly) ?? 0),
     verticalSpeedMps:finite(Number.isFinite(reportedRate) ? reportedRate : phaseInfo?.verticalSpeedMps),
     position:geo ? {lat:geo.lat, lon:geo.lon, altM:finite(geo.alt)} : null,
     primary:report.primary || channel > 0 || (!singleStage && missionAlarmSignalsPrimaryDeployment(signals)),
@@ -19426,6 +19469,11 @@ function calculateFlightMach(record, speedMps, altitudeM){
 function getFlightMach(speedMps, altitudeM){
   if(speedMps == null) return null;
   return calculateFlightMach(flightRecord.source === flightRecordSource() ? flightRecord : createFlightRecord(), speedMps, altitudeM);
+}
+
+// Bit mask of the pyro outputs that were on since the last start, also in a test on the ground.
+function getFiredPyroOutputs(){
+  return flightRecord.source === flightRecordSource() ? flightRecord.firedOutputs : 0;
 }
 
 // Part of the display snapshot. null before the flight and when the record belongs to another data source.
@@ -19665,13 +19713,15 @@ function drawCameraTelemetryChart(canvas, definitions, options){
  * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
  * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Canopies p.132-133.
  * The Main opens where both RRC3+ fire it, at 1,500 ft (team decision of 2026-12-30, p.91).
- * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
+ * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are
+ * assumptions, and so is the second for which an ejection output stays on (as the ignition output of the firmware). */
 const ARAEA_FLIGHT_SIM = Object.freeze({
   targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
   gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
   bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
   deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
-  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1, ejectionStateMs:2000
+  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1,
+  ejectionStateMs:2000, ejectionOutputMs:1000, pathForwardMps:20
 });
 
 function createAraeaFlightController(){
@@ -19688,6 +19738,11 @@ function getAraeaSimulationStep(state, now){
   if(state.apogeeMs) return "apogee";
   if(state.araeaFlight?.mode==="APOGEE_CONTROL") return "braking";
   return now-state.flightStartMs < ARAEA_FLIGHT_SIM.burnSec*1000 ? "powered" : "coasting";
+}
+// Ejection outputs that are on now, as the bit mask that a board reports.
+function getAraeaSimulationOutputs(state, now){
+  const bit = (channel, deployed, since)=>deployed && now-since < ARAEA_FLIGHT_SIM.ejectionOutputMs ? 1 << (channel-1) : 0;
+  return bit(ARAEA_PYRO.drogue, state.drogueDeployed, state.drogueDeployedMs) | bit(ARAEA_PYRO.main, state.mainDeployed, state.mainDeployedMs);
 }
 // Name of that state on the status bar and the second screen. The first ones keep the names every mission uses.
 function getAraeaStepLabel(step){
@@ -19706,6 +19761,13 @@ function constrainAraeaLaunchRail(state,stepMs,dt,previousAltitude,previousVeloc
   }
   state.posE=state.posN=state.velE=state.velN=state.accE=state.accN=0;
   state.pitchDeg=GYRO_LAUNCH_RAIL.pitchDeg;state.yawDeg=GYRO_LAUNCH_RAIL.headingDeg;state.rollDeg=0;
+}
+
+// The fins keep the nose on the flight path: nearly upright while fast, lying at apogee, nose-down after it.
+// The PDR gives no horizontal speed, so 20 m/s is an assumption. It turns the vehicle only; the simulated ground
+// track stays as it is.
+function getAraeaFlightPathAngleDeg(verticalSpeedMps){
+  return Math.atan2(verticalSpeedMps, ARAEA_FLIGHT_SIM.pathForwardMps) * 180 / Math.PI;
 }
 
 function araeaDragAcceleration(altitude, velocity, deployment){
@@ -20948,9 +21010,10 @@ function dismissTransientNotices(){
 }
 // Transport and board failures arrive as codes. Say what it means; keep only an unknown code for support.
 const NOTICE_REASONS=Object.freeze([
-  [/LOCKOUT/,"제어가 잠겨 있습니다(LOCKOUT). 보드를 재시작하세요."],
+  [/LOCKOUT/,()=>"제어가 잠겨 있습니다(LOCKOUT). "+lockoutRestartAdvice()],
   [/SAFETY_MODE(?!_REQUIRED)/,"안전 모드가 켜져 있어 실행할 수 없습니다."],
   [/ARM_(UNSAFE|RELEASED|LOCK)/,"ARM 상태를 확인하세요."],
+  [/PERMISSION_DENIED/,"보드가 허락하지 않았습니다. 설비 점검을 다시 하세요."],
   [/SEQUENCE_ACTIVE|BUSY/,"보드가 다른 작업을 하고 있습니다. 끝난 뒤 다시 시도하세요."],
   [/GYRO_NOT_READY/,"아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요."],
   [/TX_DISABLED/,"USB 명령 보내기가 꺼져 있습니다. 설정에서 켜세요."],
@@ -20964,7 +21027,7 @@ const NOTICE_REASONS=Object.freeze([
 function noticeReason(reason){
   const raw=String(reason ?? "").trim(),known=NOTICE_REASONS.find(([pattern])=>pattern.test(raw.toUpperCase()));
   if(/[가-힣]/.test(raw)) return raw;
-  if(known) return known[1];
+  if(known) return typeof known[1]==="function"?known[1]():known[1];
   return "알 수 없는 문제입니다. 다시 시도하세요."+(/^unknown$/i.test(raw)?"":` (${raw.slice(0,60)})`);
 }
 // Critical alarms stay until their condition clears and cannot be closed by hand.
@@ -21548,14 +21611,26 @@ function closeDesktopSplitLink(){
   if(badge) badge.textContent = "화면 연결";
 }
 
-function buildDesktopSplitQuickData(snapshot, values){
+// The angles of the main 3D view: the board's own, or the app's estimate when the board has none. The zero setting of
+// that view belongs to boards, not to the simulation. Unknown angles are null.
+function readDesktopSplitAttitude(data, derived){
+  const read = (...fields)=>readFirstFiniteLinkMetric(...fields);
+  const own = [read(data.gr, data.gyro_roll_deg, data.roll_deg), read(data.gp, data.gyro_pitch_deg, data.pitch_deg),
+    read(data.gyw, data.gyro_yaw_deg, data.yaw_deg)];
+  const fromBoard = stageTelemetryModeActive || (Number(data.ga ?? data.gyro_att_ok ?? 0) !== 0 && own.every(Number.isFinite));
+  const angles = fromBoard ? own : (gyroAttitudeReady && derived ? [derived.rollDeg, derived.pitchDeg, derived.yawDeg] : []);
+  const simulated = flightRecordSource() === "sim";
+  return [getGyroDisplayRollDeg, getGyroDisplayPitchDeg, getGyroDisplayYawDeg].map((display, index)=>
+    Number.isFinite(angles[index]) ? (simulated ? angles[index] : display(angles[index])) : null);
+}
+
+function buildDesktopSplitQuickData(snapshot, values, singleStage){
   const data = getActiveGyroTelemetryData(snapshot.sample) || {};
   const read = (...fields)=>readFirstFiniteLinkMetric(...fields);
   const text = (node, fallback)=>node?.textContent?.trim() || fallback;
-  const arm = read(data.sp, data.physical_arm, data.s, data.sw);
-  const lock = read(data.al, data.arm_lock);
-  const relays = read(data.r, data.rly);
-  const channels = Number.isFinite(relays) ? [1,2,3,4].filter(channel=>(relays & (1 << (channel-1))) !== 0).map(channel=>"CH"+channel) : [];
+  const arm = readArmDisplay(data);
+  // One stage: the DROGUE and MAIN chips keep an output that was on. The PYRO cell of two stages shows the present state.
+  const outputs = data.r ?? data.rly, fired = singleStage ? getFiredPyroOutputs() : 0;
   const ready = read(data.storage_ready, data.spi_flash_ready, data.sd_ready, data.sr);
   const delay = read(data.ignition_delay_ms, data.ignitionDelayMs);
   const delayValid = data.ignition_delay_valid == null || Number(data.ignition_delay_valid) !== 0;
@@ -21564,19 +21639,15 @@ function buildDesktopSplitQuickData(snapshot, values){
   const rate = read(data.stage_rx_hz, data.rx_hz, data.fl_rx_hz, data.flash_link_rx_hz,
     stageTelemetryModeActive ? null : rxHzWindow);
   const power = read(data.bp, data.batt_pct, data.battery_pct);
-  const derived = stageTelemetryModeActive ? {} : (snapshot.derived || {});
-  const attitude = [read(data.gr, data.gyro_roll_deg, data.roll_deg, derived.rollDeg),
-    read(data.gp, data.gyro_pitch_deg, data.pitch_deg, derived.pitchDeg),
-    read(data.gyw, data.gyro_yaw_deg, data.yaw_deg, derived.yawDeg)];
   return {
     connection:values.connected ? "CONNECTED" + (Number.isFinite(rate) ? " · " + Math.round(Math.max(0,rate)) + " Hz" : "") : "DISCONNECTED",
     chip:Number.isFinite(chip) && (chipOk == null || Number(chipOk) !== 0) ? chip.toFixed(1)+"°C" : (stageTelemetryModeActive ? "--°C" : text(el.chipTempStatus,"--°C")),
     power:Number.isFinite(power) ? Math.round(Math.max(0,Math.min(100,power)))+"%" : (stageTelemetryModeActive ? "N" : text(el.batteryStatus,"N")),
     storage:Number.isFinite(ready) ? (ready ? "READY" : "NOT READY") : "--",
     delaySeconds:delayValid && Number.isFinite(delay) && delay >= 0 && delay < 4294967295 ? delay/1000 : null,
-    arm:Number.isFinite(arm) ? (arm ? "ON" : "OFF") : "--", armLocked:Number.isFinite(lock) && lock !== 0,
-    pyro:Number.isFinite(relays) ? (channels.length ? channels.join(", ") : "ALL OFF") : "--",
-    attitude:attitude.map(value=>Number.isFinite(value) ? value : null)
+    arm:arm.lock ? arm.value : arm.text, armLocked:!!arm.lock,
+    pyro:readPyroDisplay(fired ? outputs | fired : outputs, lockoutLatched && !stageTelemetryModeActive, ", ").text,
+    attitude:readDesktopSplitAttitude(data, snapshot.derived)
   };
 }
 
@@ -21638,8 +21709,8 @@ function buildDesktopMissionTimeline(data, options = {}){
 function buildDesktopSplitSnapshot(includeHistory = false){
   const snapshot = window.Flash7.telemetryStore.getSnapshot();
   const derived = snapshot.derived || {};
-  const araea = simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
-    snapshot.sample?.simulation_profile === "araea_i_10000ft";
+  const simulation = flightRecordSource() === "sim";
+  const araeaProfile = snapshot.sample?.simulation_profile === "araea_i_10000ft", araea = simulation && araeaProfile;
   const values = buildCameraHudStageValues({
     connected:!!(simEnabled || connOk || serialConnected || wsConnected || isReplayDataSourceActive),
     altitudeM:derived.altitudeM, speedMps:derived.speedMps, gforceG:derived.totalAccelG,
@@ -21648,17 +21719,17 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const rates = readCameraGyroRates(getActiveGyroTelemetryData(snapshot.sample));
   const selected = stageTelemetryModeActive ? stageTelemetryStore[cameraHudActiveStageId] : null;
   const hasData = !stageTelemetryModeActive || !!selected?.valid;
-  const singleStage = snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission();
+  const singleStage = araeaProfile || isSingleStageMission();
   const finite = value=>hasData && value != null && Number.isFinite(Number(value)) ? Number(value) : null;
   return {
     receivedAt:snapshot.receivedAt || 0, source:snapshot.source || "",
-    simulation:!!simEnabled && !isReplayDataSourceActive && !isReplayScreenActive,
+    simulation,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
     mission:(el.missionName?.value || selectedMotorName || DEFAULT_MISSION_NAME).trim(),
     state:values.stateText || "--", countdown:(el.cameraHudTimerTag?.textContent || "T-") + " " + (el.cameraHudCountdown?.textContent || "00:00"),
     altitude:finite(values.altitudeM), speed:finite(values.speedMps),
     mach:getFlightMach(finite(values.speedMps),finite(values.altitudeM)), gforce:finite(values.gforceG),
-    gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
+    gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values,singleStage),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
       singleStage,
@@ -23935,8 +24006,9 @@ function bindPlatformLayoutEvents(scope){
       const type = String(then.type || "");
       const blockNo = Math.max(1, Number(item.blockIndex) + 1);
       const ch = Math.max(1, Math.round(Number(then.channel || 1)));
-      const applyHardware = !!(item && item.applyHardware);
       const isReplayItem = !!(item && item.isReplay);
+      // Actions go to the simulated board only. In flight the board runs its own mission.
+      const simulated = simEnabled && !isReplayItem;
       const logTag = isReplayItem ? "RPL-MSN" : "MSN";
       const logPrefix = isReplayItem ? "Replay" : "Mission";
       if(type === "servo"){
@@ -23944,13 +24016,9 @@ function bindPlatformLayoutEvents(scope){
         const servoHwCh = mapServoUiToHwChannel(servoCh);
         const angle = clampServoAngle(then.angle);
         setServoUiAngle(servoCh, angle);
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/servo?ch=" + servoHwCh + "&deg=" + angle, ser:"SERVO " + servoHwCh + " " + angle}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "° (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "°", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "°", logTag);
         }else{
           addLogLine("Replay block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "°", logTag);
         }
@@ -23959,13 +24027,9 @@ function bindPlatformLayoutEvents(scope){
       if(type === "pyro"){
         const pyroCh = normalizePyroChannel(ch, 1);
         const durationMs = Math.max(10, Math.round(Number(then.durationMs || 300)));
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/pyro_test?ch=" + pyroCh + "&ms=" + durationMs, ser:"PYRO " + pyroCh + " " + durationMs}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms", logTag);
         }else{
           addLogLine("Replay block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms", logTag);
         }
@@ -23973,13 +24037,9 @@ function bindPlatformLayoutEvents(scope){
       }
       if(type === "buzzer"){
         const hz = Math.max(1, Math.min(10000, Math.round(Number(then.value || then.hz || 2000))));
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/buzzer?hz=" + hz, ser:"BEEP " + hz}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → BUZZER " + hz + "Hz (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → BUZZER " + hz + "Hz", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → BUZZER " + hz + "Hz", logTag);
         }else{
           playTone(hz, 220, 0);
           addLogLine("Replay block #" + blockNo + " → BUZZER " + hz + "Hz", logTag);
@@ -23987,7 +24047,7 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       if(type === "find_buzzer"){
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/buzzer?pattern=find", ser:"FIND_BUZZER"}, false);
           addLogLine("Mission block #" + blockNo + " → FIND_BUZZER pattern", logTag);
         }else{
@@ -23999,13 +24059,9 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       if(type === "notone"){
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/buzzer_stop", ser:"NOTONE"}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → NOTONE (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → NOTONE", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → NOTONE", logTag);
         }else{
           addLogLine("Replay block #" + blockNo + " → NOTONE", logTag);
         }
@@ -24174,8 +24230,6 @@ function bindPlatformLayoutEvents(scope){
           blockIndex: i,
           execAtMs: sampleTimeMs + delayMs,
           then: block.then || {},
-          // Replay must never drive real hardware by accident.
-          applyHardware: !isReplay,
           isReplay: isReplay
         });
         if(block.once) state.fired = true;
@@ -29414,13 +29468,18 @@ function bindPlatformLayoutEvents(scope){
       return Number(n.toFixed(digits));
     }
 
+    // A replay can feed its recorded values to a board on USB, which then runs its mission with them. A one-stage
+    // mission fires its ejection charges by altitude, so a connected vehicle must never take a recording for a flight.
+    function canFeedReplayToBoard(){
+      return !!(serialConnected && serialTxEnabled && !isSingleStageMission());
+    }
     async function sendBoardMissionSimControl(enabled){
-      if(!serialConnected || !serialTxEnabled) return false;
+      if(!canFeedReplayToBoard()) return false;
       return await serialWriteLine("/mission_sim?on=" + (enabled ? "1" : "0"));
     }
 
     async function sendBoardMissionSimSample(sample){
-      if(!serialConnected || !serialTxEnabled) return false;
+      if(!canFeedReplayToBoard()) return false;
       if(!sample || typeof sample !== "object") return false;
       const parts = ["on=1"];
       const relMs = Number(sample._replayTsMs) - Number(replayState.samples && replayState.samples[0] ? replayState.samples[0].tsMs : sample._replayTsMs);
@@ -31789,12 +31848,14 @@ function bindPlatformLayoutEvents(scope){
       };
     }
 
-    // Reads the switches, igniter and relays. Unreadable values fall back to the previous sample.
+    // Reads the switches, igniter and relays. Values that the board left out fall back to the previous sample; an
+    // igniter that was never reported does not count as connected.
     function readBoardSwitches(data){
       const previous = latestTelemetry;
-      const sw = Number(data.s ?? data.sw ?? null);
-      const ic = Number(data.ic ?? data.ign ?? null);
-      const rly = Number(data.r ?? data.rly ?? null);
+      const read = (raw)=>raw != null ? Number(raw) : NaN;
+      const sw = read(data.s ?? data.sw);
+      const ic = read(data.ic ?? data.ign);
+      const rly = read(data.r ?? data.rly);
       const smRaw = data.sm ?? data.safe ?? null;
       const sm = reconcileBoardControlTelemetry("safety", smRaw != null ? Number(smRaw) : null, true);
       const alRaw = data.al ?? data.arm_lock ?? null;
@@ -31812,7 +31873,7 @@ function bindPlatformLayoutEvents(scope){
         sm, al, rly, icKnown, armLockOn, physicalArmKnown,
         physicalArmOn:Number.isFinite(sp) ? sp !== 0 : (physicalArmKnown && sw !== 0),
         swOn:armLockOn || (swKnown ? sw !== 0 : !!(previous && previous.sw === 1)),
-        icOn:icKnown ? ic !== 0 : (previous && previous.ic != null ? previous.ic === 1 : true),
+        icOn:icKnown ? ic !== 0 : !!(previous && previous.ic === 1),
         relayMask:Math.max(0, Math.trunc(Number.isFinite(rly) ? rly : previousRelayMask))
       };
     }
@@ -31998,7 +32059,8 @@ function bindPlatformLayoutEvents(scope){
       const forceReplayUi = isReplaySample && !!sampleOptions.forceUi;
       if(isReplayDataSourceActive){
         if(!isReplaySample) return;
-      }else if(isReplaySample){
+      }else if(isReplaySample || (simEnabled && !src.startsWith("SIM"))){
+        // A connected board goes on sending while the simulation runs.
         return;
       }
       recordWelcomeBoardLink(data,src);
@@ -32127,7 +32189,8 @@ function bindPlatformLayoutEvents(scope){
       }
       updateFirmwareIdentityFromTelemetry(data, shouldRefreshUi);
 
-      abortCountdownOnIgniterLoss(sequence, switches);
+      // A replay shows an old countdown; its igniter must not stop the board that is connected now.
+      if(!isReplaySample) abortCountdownOnIgniterLoss(sequence, switches);
 
       appendTelemetryChartHistory({
         timeMs, thrustVal, p, ax, ay,
@@ -32164,14 +32227,17 @@ function bindPlatformLayoutEvents(scope){
         applyTelemetryConnectionAndSwitchStatus({
           sm, icKnown, swOn, icOn, gs
         });
+        // A board that never reported ARM is unknown, not OFF.
+        const shownSwOn = physicalArmKnown || armLockOn ? swOn : null;
+        const arm = readArmDisplay({s:shownSwOn, sp:physicalArmKnown ? physicalArmOn : null, al:armLockOn});
         renderTelemetryMetrics({
           thrustVal, hxHzDisplay, thrustMissing, p, rly,
-          armLockOn, physicalArmKnown, physicalArmOn, relayMask, quickAltitudeM,
+          arm, relayMask, quickAltitudeM,
           quickSpeedMps, gyroPreviewAltitudeM
         });
         renderTelemetrySequenceAndCharts({
           data, forceReplayUi, nowOk, sm, al,
-          armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn,
+          arm, swOn:shownSwOn, icOn,
           sequenceStateCode, sequenceTimeMs, ab, gs, allowClientTplusFallback,
           quickAltitudeM, quickSpeedMps, quickTotalAccelG, flightPhaseInfo, quickAltitudeRateMps
         });
@@ -32337,7 +32403,7 @@ function bindPlatformLayoutEvents(scope){
           prevSmState=!!sm;
         }
         safetyModeEnabled = !!sm;
-        if(uiSettings){
+        if(uiSettings && uiSettings.safetyMode !== safetyModeEnabled){
           uiSettings.safetyMode = safetyModeEnabled;
           saveSettings();
         }
@@ -32347,7 +32413,7 @@ function bindPlatformLayoutEvents(scope){
 
     function renderTelemetryMetrics({
       thrustVal, hxHzDisplay, thrustMissing, p, rly,
-      armLockOn, physicalArmKnown, physicalArmOn, relayMask, quickAltitudeM,
+      arm, relayMask, quickAltitudeM,
       quickSpeedMps, gyroPreviewAltitudeM
     }){
       const thrustDisp=convertThrustForDisplay(thrustVal);
@@ -32431,19 +32497,7 @@ function bindPlatformLayoutEvents(scope){
         }
       }
 
-      if(el.quickSw){
-        const swLabel = physicalArmKnown ? (physicalArmOn ? "ON" : "OFF") : "--";
-        updateNumValue(el.quickSw, swLabel);
-        let lockLabel = el.quickSw.querySelector(".quick-arm-lock");
-        if(!lockLabel){
-          lockLabel = document.createElement("span");
-          lockLabel.className = "quick-arm-lock";
-          lockLabel.textContent = "(LOCK ON)";
-          el.quickSw.appendChild(lockLabel);
-        }
-        lockLabel.hidden = !armLockOn;
-        setQuickItemStatus(el.quickSw, physicalArmKnown ? (physicalArmOn ? "ok" : "warn") : null);
-      }
+      showQuickArm(arm);
 
       if(el.quickRelay1 || el.quickRelay2 || el.quickMetricPyro){
         const rlyMask = (rly == null || !Number.isFinite(rly)) ? null : relayMask;
@@ -32452,38 +32506,12 @@ function bindPlatformLayoutEvents(scope){
         const lockAll = lockoutLatched && lockMask === 0;
         const r2Lock = lockoutLatched && (lockAll || ((lockMask & 2) !== 0));
 
+        const pyro = readPyroDisplay(rlyMask, lockoutLatched);
         if(el.quickRelay1){
-          let pyroLabel = "--";
-          let pyroStatus = null;
-          if(rlyMask != null){
-            const active = [];
-            for(let ch=1; ch<=4; ch++){
-              if((rlyMask & (1 << (ch - 1))) !== 0){
-                active.push("CH" + ch);
-              }
-            }
-            pyroLabel = active.length ? active.join(",") : "ALL OFF";
-            pyroStatus = active.length ? "ok" : "warn";
-          }
-          if(lockoutLatched){
-            pyroLabel = "ERROR";
-            pyroStatus = "bad";
-          }
-        updateNumValue(el.quickRelay1, pyroLabel);
-          setQuickItemStatus(el.quickRelay1, pyroStatus);
+          updateNumValue(el.quickRelay1, pyro.text);
+          setQuickItemStatus(el.quickRelay1, pyro.tone);
         }
-        if(el.quickMetricPyro){
-          let pyroLabel = "--";
-          if(rlyMask != null){
-            const active = [];
-            for(let ch=1; ch<=4; ch++){
-              if((rlyMask & (1 << (ch - 1))) !== 0) active.push("CH" + ch);
-            }
-            pyroLabel = active.length ? active.join(",") : "ALL OFF";
-          }
-          if(lockoutLatched) pyroLabel = "ERROR";
-          updateNumValue(el.quickMetricPyro, pyroLabel);
-        }
+        updateNumValue(el.quickMetricPyro, pyro.text);
         if(el.quickRelay2){
           if(inFlightMode){
             const displayRollDeg = getGyroDisplayRollDeg();
@@ -32572,7 +32600,7 @@ function bindPlatformLayoutEvents(scope){
       }
       setQuickItemStatus(el.quickState, stateStatus);
     }
-    function syncSafetyAndArmControls({gs, sm, al, armLockOn, physicalArmKnown, physicalArmOn}){
+    function syncSafetyAndArmControls({gs, sm, al, arm}){
       if(el.igswitch) el.igswitch.checked=!!gs;
       if(el.safeModeToggle && sm != null){
         el.safeModeToggle.checked = !!sm;
@@ -32584,10 +32612,7 @@ function bindPlatformLayoutEvents(scope){
         updateMobileArmLockWideButton();
       }
       updateMobileDashboardSafetyArmState();
-      if(el.mobilePreviewArm){
-        const physicalArmLabel = physicalArmKnown ? (physicalArmOn ? "ON" : "OFF") : "--";
-        el.mobilePreviewArm.textContent = physicalArmLabel + (armLockOn ? " (LOCK ON)" : "");
-      }
+      if(el.mobilePreviewArm) el.mobilePreviewArm.textContent = arm.text;
     }
     function formatSequenceClock(ms){
       const value = Math.max(0, Math.round(Number(ms) || 0));
@@ -32600,7 +32625,7 @@ function bindPlatformLayoutEvents(scope){
       if(!el.countdown) return false;
       let tplusActive = false;
       let prefix = "T- ";
-      let cdText="--:--:??";
+      let cdText="--:--:--";
       let useTd = (sequenceTimeMs != null && isFinite(sequenceTimeMs) && !(sequenceStateCode === 0 && Number(sequenceTimeMs) === 0));
       if(useTd && allowClientTplusFallback && sequenceTimeMs < 0 && localTplusActive && localTplusStartMs != null){
         useTd = false;
@@ -32706,7 +32731,7 @@ function bindPlatformLayoutEvents(scope){
 
     function renderTelemetrySequenceAndCharts({
       data, forceReplayUi, nowOk, sm, al,
-      armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn,
+      arm, swOn, icOn,
       sequenceStateCode, sequenceTimeMs, ab, gs, allowClientTplusFallback,
       quickAltitudeM, quickSpeedMps, quickTotalAccelG, flightPhaseInfo, quickAltitudeRateMps
     }){
@@ -32722,7 +32747,7 @@ function bindPlatformLayoutEvents(scope){
         lastOverlayStateStatus = cameraStateStatus;
       }
 
-      syncSafetyAndArmControls({gs, sm, al, armLockOn, physicalArmKnown, physicalArmOn});
+      syncSafetyAndArmControls({gs, sm, al, arm});
       const tplusActive = renderSequenceClock({sequenceStateCode, sequenceTimeMs, allowClientTplusFallback});
       updateAbortButtonLabel(isFirmwareTplusState(sequenceStateCode) || (tplusActive && sequenceStateCode !== 2));
       const statusCode=setStatusFromState(sequenceStateCode,icOn,!!ab,lockoutLatched, sequenceActive, parachuteStatusActive);
@@ -32740,6 +32765,8 @@ function bindPlatformLayoutEvents(scope){
         speedMps:quickSpeedMps,
         gforceG:quickTotalAccelG,
         swOn,
+        sp:arm.physical,
+        al:arm.lock,
         icOn,
         chip_temp_c:data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp,
         chip_temp_ok:data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk,
@@ -35127,6 +35154,7 @@ function bindPlatformLayoutEvents(scope){
         overlay.classList.remove("is-open");
         if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
         else setTimeout(()=>{
+          if(overlay.classList.contains("is-open")) return;
           overlay.classList.add("hidden");
           overlay.style.display = "none";
         }, 220);
@@ -35269,7 +35297,7 @@ function bindPlatformLayoutEvents(scope){
       const resetBtn = overlay.querySelector("#dataStorageResetBtn");
       if(resetBtn){
         resetBtn.addEventListener("click", ()=>{
-          if(resetBtn.disabled || !canUseDataStorageActions()) return;
+          if(resetBtn.disabled || !canUseDataStorageActions() || refuseStorageReset()) return;
           showDataResetConfirmOverlay({
             origin:overlay._originFilter,
             stageNode:selectedRemoteStorageStage(overlay)
@@ -36087,7 +36115,13 @@ function bindPlatformLayoutEvents(scope){
       }, {init:{method:"POST"}});
     }
 
+    // The records of the board are lost for good: never because of a simulation, never during a flight.
+    function refuseStorageReset(){
+      return refuseInSimulation("저장공간 삭제를") || refuseCommand("/storage/spi_flash/init");
+    }
+
     async function resetSpiFlashStorage(opts){
+      if(refuseStorageReset()) return false;
       const target = getSpiFlashResetTarget(opts);
       let streamPaused = false;
       let lastReason = "";
@@ -36272,6 +36306,8 @@ function bindPlatformLayoutEvents(scope){
           if(!res.ok) throw await storageHttpError(res);
           return await readStorageDownloadResponseBlob(res, selectedBytes);
         });
+        // A link that breaks off can end the file early without an error.
+        if(blob.size < selectedBytes) throw new Error("INCOMPLETE_CHUNK");
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
         const safeName = String(selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
         downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
@@ -36333,7 +36369,8 @@ function bindPlatformLayoutEvents(scope){
           }
           return;
         }
-        onIncomingSample(data, "WIFI");
+        // The source may have been switched while the board was answering.
+        if(!simEnabled && !serialEnabled && !isReplayDataSourceActive) onIncomingSample(data, "WIFI");
       }finally{
         isUpdating = false;
         updateDataStartedMs = 0;
@@ -36526,7 +36563,6 @@ function bindPlatformLayoutEvents(scope){
     let rebootRemoteLinkDropped=false;
     let rebootRecoveryTimer=null;
     let rebootRecoveryInFlight=false;
-    let rebootRecoveryReloaded=false;
 
     function brownoutWarningKeyFor(data){
       if(!data || simEnabled || isReplayDataSourceActive) return "";
@@ -36677,17 +36713,16 @@ function bindPlatformLayoutEvents(scope){
     // Says that the countdown was requested only when the command went out.
     async function startBoardCountdown(){
       suppressCountdownToastUntil = Date.now() + 3000;
-      const result = await sendCommand({http:"/countdown_start", ser:"COUNTDOWN"}, true);
-      if(result && result.ok){
+      const result = await sendAnsweredCommand({http:"/countdown_start", ser:"COUNTDOWN"}, "COUNTDOWN", true);
+      if(result.ok){
         addLogLine(t("countdownRequestedLog"),"CMD");
         showToast(t("countdownRequestedToast", {safety:safetyLineSuffix()}),"ignite");
         return;
       }
       addLogLine(t("countdownStartFailedLog"), "ERR");
       if(wasRefusalExplained(result)) return;
-      const http = result && result.httpResult;
-      showToast(http && http.status >= 400
-        ? t("countdownStartRefusedToast", {reason:noticeReason(http.reason)})
+      showToast(result.refused
+        ? t("countdownStartRefusedToast", {reason:noticeReason(result.reason)})
         : t("countdownStartFailedToast"), "error", {key:"countdown-start-failed", duration:7000});
     }
 
@@ -39284,6 +39319,7 @@ function bindPlatformLayoutEvents(scope){
       }
     }
     async function saveMissionProfileToBoard(){
+      if(refuseInSimulation("미션 저장을")) return false;
       if(missionFirmwareLocked){
         showToast(missionEditUnavailableMessage(), "notice", {
           key:"mission-firmware-lock",
@@ -39679,7 +39715,6 @@ function bindPlatformLayoutEvents(scope){
     const REBOOT_RECOVERY_POLL_MS = 650;
     const REBOOT_RECOVERY_FIRST_PING_MS = 900;
     const REBOOT_RECOVERY_PING_TIMEOUT_MS = 800;
-    const REBOOT_RECOVERY_HARD_RELOAD_MS = 10000;
     const LOADCELL_SERIAL_REPLY_TIMEOUT_MS = 3000;
     const GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS = 3200;
     const LOADCELL_CALIBRATION_SUPPORTED = true;
@@ -40283,6 +40318,7 @@ function bindPlatformLayoutEvents(scope){
       loadcellWarningMode = "";
     }
     async function sendGyroZeroCommand(path){
+      if(simEnabled) return {ok:true, reason:"SIM"};
       if(serialEnabled){
         if(!serialConnected || !serialWriter){
           return {ok:false, reason:"SERIAL_DISCONNECTED"};
@@ -40302,6 +40338,7 @@ function bindPlatformLayoutEvents(scope){
       return await sendBoardActionHttp(path);
     }
     async function sendCalibrationCommand(path, ackPrefix){
+      if(simEnabled) return {ok:true, reason:"SIM"};
       if(serialEnabled){
         if(!serialConnected || !serialWriter){
           return {ok:false, reason:"SERIAL_DISCONNECTED"};
@@ -40326,6 +40363,7 @@ function bindPlatformLayoutEvents(scope){
       }catch(e){ return {ok:false, reason:e && e.message ? e.message : "NETWORK_ERROR"}; }
     }
     async function runIntelligentCalibration(){
+      if(refuseCommand("/baro_reference")) return;
       const status = el.intelligentCalibrationStatus;
       const button = el.intelligentCalibrationRunBtn;
       const geo = getLatestIntelligentCalibrationGeo();
@@ -40465,6 +40503,7 @@ function bindPlatformLayoutEvents(scope){
         showToast(t("loadcellResetSuccessToast"), "success");
         return;
       }
+      if(refuseCommand("/reset")) return; // the board starts again afterwards
       const result = await sendLoadcellCommand("/loadcell_reset", "RESET");
       if(result.ok){
         applyResetState();
@@ -40590,8 +40629,6 @@ function bindPlatformLayoutEvents(scope){
       pyroControlSelectedChannel = normalizePyroChannel(channel, pyroControlSelectedChannel || 1);
       markActiveButtons(document.querySelectorAll("[data-pyro-modal-channel]"), (button)=>
         normalizePyroChannel(button.getAttribute("data-pyro-modal-channel"), 1) === pyroControlSelectedChannel, "aria-pressed");
-      const channelName = document.getElementById("pyroControlChannelName");
-      if(channelName) channelName.textContent = "CH" + pyroControlSelectedChannel;
       if(el.pyroControlRunBtn){
         const label = el.pyroControlRunBtn.querySelector("span");
         if(label) label.textContent = pyroChannelLabel(pyroControlSelectedChannel) + " 동작";
@@ -40791,7 +40828,6 @@ function bindPlatformLayoutEvents(scope){
         rebootRecoveryTimer = null;
       }
       rebootRecoveryInFlight = false;
-      rebootRecoveryReloaded = false;
     }
     function scheduleRebootRecoveryLoop(delayMs){
       if(!rebootConfirmWaiting) return;
@@ -40846,19 +40882,6 @@ function bindPlatformLayoutEvents(scope){
             }
             updateData().catch(()=>{});
           }
-        }
-
-        if(
-          rebootConfirmWaiting &&
-          !wsConnected &&
-          elapsed >= REBOOT_RECOVERY_HARD_RELOAD_MS &&
-          !rebootRecoveryReloaded
-        ){
-          rebootRecoveryReloaded = true;
-          addLogLine("재부팅 후 자동 복구: UI 새로고침 차단, 연결 재시도 유지", "NET");
-          showToast("보드에 다시 연결하는 중입니다\n새로고침하지 않아도 됩니다.", "info", {key:"reboot-no-reload", duration:5000});
-          scheduleRebootRecoveryLoop(REBOOT_RECOVERY_POLL_MS);
-          return;
         }
       }finally{
         rebootRecoveryInFlight = false;
@@ -41222,15 +41245,18 @@ function bindPlatformLayoutEvents(scope){
           (previousDeploymentFlags & (1 << 5)) === 0;
         if(primaryStateEntered || primaryAlarmDetected){
           const primaryFailed = (deploymentFlags & (1 << 3)) !== 0;
-          const inferredFromSecondary = !primaryDeploymentLogged && !primaryAlarmDetected &&
+          // Only a two-stage vehicle ejects one second after the separation. The Drogue opens long before the Main.
+          const inferredFromSecondary = !singleStage && !primaryDeploymentLogged && !primaryAlarmDetected &&
             secondaryAlarmDetected && deploymentState >= 3 &&
             (!isFinite(previousDeploymentState) || previousDeploymentState < 2);
+          const unseen = singleStage && !primaryDeploymentLogged && !primaryAlarmDetected && secondaryStateEntered;
           const primaryEventRow = inferredFromSecondary ? shiftEventRow(row, -1000) : row;
           append(
             primaryEventRow,
             singleStage ? "DROGUE_EJECTION" : "STAGE_SEPARATION",
             primaryFailed
               ? primaryName + " 명령 실패 (" + servo + primaryCh + ")"
+              : unseen ? primaryName + " 시각 기록 없음 (" + secondaryName + " 시점에 확인)"
               : (inferredFromSecondary
                 ? primaryName + " 실행 (" + servo + primaryCh + servoAngle + " · " + secondaryCh + " 시점에서 1초 역산)"
                 : primaryName + " 실행 (" + servo + primaryCh + servoAngle + ")"),
@@ -41488,6 +41514,15 @@ function bindPlatformLayoutEvents(scope){
       const estimated = Number(estimatedSpeedMps);
       return isFinite(estimated) ? Math.max(0, estimated) : NaN;
     }
+    // Limits of the speed estimate. The first set fits small rockets. A vehicle that climbs higher than 500 m needs the
+    // second one: ARAEA-I reaches 132 m/s2 and 308 m/s in the PDR and loses speed faster through drag and airbrake.
+    const REPORT_SPEED_LIMITS = Object.freeze({
+      low:{accel:30, speed:120, energyFactor:1.30, poweredLead:5, lead:3, poweredRate:45, rise:28, fall:35},
+      high:{accel:150, speed:420, energyFactor:2, poweredLead:25, lead:8, poweredRate:160, rise:28, fall:90}
+    });
+    function getReportSpeedLimits(apogeeAltitudeM){
+      return Number(apogeeAltitudeM) > 500 ? REPORT_SPEED_LIMITS.high : REPORT_SPEED_LIMITS.low;
+    }
     function updateReportVerticalSpeedMps(
       previousSpeedMps,
       verticalAccelMps2,
@@ -41500,14 +41535,15 @@ function bindPlatformLayoutEvents(scope){
         : 0;
       const dt = Math.max(0.001, Math.min(0.05, Number(dtSec) || 0.01));
       const settings = options || {};
+      const limits = getReportSpeedLimits(settings.apogeeAltitudeM);
       const powered = !!settings.powered;
       const coastingAscent = !!settings.coastingAscent && previous > 0;
       const established = !!settings.established;
-      const accel = clampLocal(Number(verticalAccelMps2) || 0, -30, 30);
+      const accel = clampLocal(Number(verticalAccelMps2) || 0, -limits.accel, limits.accel);
       let candidate = previous + (accel * dt);
       const barometric = Number(barometricSpeedMps);
       if(isFinite(barometric)){
-        let target = clampLocal(barometric, -120, 120);
+        let target = clampLocal(barometric, -limits.speed, limits.speed);
         const currentAltitudeM = Number(settings.currentAltitudeM);
         const apogeeAltitudeM = Number(settings.apogeeAltitudeM);
         if(
@@ -41518,21 +41554,20 @@ function bindPlatformLayoutEvents(scope){
           isFinite(apogeeAltitudeM) &&
           apogeeAltitudeM > currentAltitudeM
         ){
-          // A model rocket cannot retain more vertical kinetic energy than its
+          // A rocket cannot retain more vertical kinetic energy than its
           // remaining climb can absorb. The margin covers aerodynamic drag,
           // pressure lag, and thrust that is still active.
           const remainingHeightM = Math.max(0, apogeeAltitudeM - currentAltitudeM);
-          const energyFactor = 1.30;
           const energyMarginMps = 4.0;
           const energyLimitMps =
-            (Math.sqrt(2 * GYRO_IMU_GRAVITY_MPS2 * remainingHeightM) * energyFactor) +
+            (Math.sqrt(2 * GYRO_IMU_GRAVITY_MPS2 * remainingHeightM) * limits.energyFactor) +
             energyMarginMps;
           target = Math.min(target, energyLimitMps);
         }
         const correctionAlpha = 1 - Math.exp(-dt / 0.32);
         candidate += (target - candidate) * correctionAlpha;
         if(established){
-          const leadLimitMps = powered ? 5 : 3;
+          const leadLimitMps = powered ? limits.poweredLead : limits.lead;
           candidate = clampLocal(
             candidate,
             target - leadLimitMps,
@@ -41550,8 +41585,8 @@ function bindPlatformLayoutEvents(scope){
           previous - (GYRO_IMU_GRAVITY_MPS2 * dt)
         );
       }
-      const riseRateMps2 = coastingAscent ? 0 : (powered ? 45 : 28);
-      const fallRateMps2 = powered ? 45 : 35;
+      const riseRateMps2 = coastingAscent ? 0 : (powered ? limits.poweredRate : limits.rise);
+      const fallRateMps2 = powered ? limits.poweredRate : limits.fall;
       return previous + clampLocal(
         candidate - previous,
         -fallRateMps2 * dt,
@@ -41606,7 +41641,8 @@ function bindPlatformLayoutEvents(scope){
         previousDeploymentState = deploymentState;
         previousDeploymentFlags = deploymentFlags;
       });
-      if(!stageSeparationEvent && ejectionEvent){
+      const singleStage = isSingleStageMission();
+      if(!stageSeparationEvent && ejectionEvent && !singleStage){
         const inferredElapsedSec = ejectionEvent.point.elapsedSec - 1;
         let inferredIndex = 0;
         let inferredDistance = Infinity;
@@ -41655,7 +41691,6 @@ function bindPlatformLayoutEvents(scope){
         "ESTIMATED_SPEED_MPS", "SPEED_SOURCE",
         "GPS_RANGE_ENVELOPE_M", "MODEL_RANGE_LIMIT_M", "EVENT"
       ]];
-      const singleStage = isSingleStageMission();
       points.forEach((point)=>{
         const pointIndex = point.pointIndex;
         const estimatedSpeedMps = Number(rawTrajectorySpeedMps[pointIndex]);
@@ -41866,6 +41901,13 @@ function bindPlatformLayoutEvents(scope){
     function reportStepSec(point, previous){
       return Math.max(0.001, Math.min(0.05, point.elapsedSec - previous.elapsedSec));
     }
+    // Runs the calculation in steps of at most 50 ms, so that a recording with fewer samples is not integrated over a
+    // part of its time only. Half a second is the longest gap that is filled.
+    function forReportSteps(point, previous, run){
+      const gapSec = Math.max(0.001, Math.min(0.5, point.elapsedSec - previous.elapsedSec));
+      const steps = Math.max(1, Math.ceil((gapSec / 0.05) - 1e-6));
+      for(let step = 0; step < steps; step++) run(gapSec / steps);
+    }
     function findReportApogee(rawPoints){
       const apogee = {index:0, altitudeM:-Infinity};
       rawPoints.forEach((point, index)=>{
@@ -41993,20 +42035,18 @@ function bindPlatformLayoutEvents(scope){
             ? FLIGHT_PHASES.POWERED_FLIGHT
             : (index < apogee.index ? FLIGHT_PHASES.COASTING : FLIGHT_PHASES.DESCENT);
         }
-        speedMps = updateReportVerticalSpeedMps(
-          speedMps,
-          0,
-          Number(verticalSpeeds[point.sourceIndex]),
-          reportStepSec(point, rawPoints[index - 1]),
-          {
-            powered:phaseName === FLIGHT_PHASES.POWERED_FLIGHT,
-            coastingAscent:phaseName === FLIGHT_PHASES.COASTING,
-            established:index >= 4,
-            currentAltitudeM:point.altitudeM,
-            apogeeAltitudeM:apogee.altitudeM,
-            hasFutureApogee:index < apogee.index
-          }
-        );
+        const baroSpeedMps = Number(verticalSpeeds[point.sourceIndex]);
+        const options = {
+          powered:phaseName === FLIGHT_PHASES.POWERED_FLIGHT,
+          coastingAscent:phaseName === FLIGHT_PHASES.COASTING,
+          established:index >= 4,
+          currentAltitudeM:point.altitudeM,
+          apogeeAltitudeM:apogee.altitudeM,
+          hasFutureApogee:index < apogee.index
+        };
+        forReportSteps(point, rawPoints[index - 1], (dt)=>{
+          speedMps = updateReportVerticalSpeedMps(speedMps, 0, baroSpeedMps, dt, options);
+        });
         point.verticalSpeedMps = phaseName === FLIGHT_PHASES.LANDED ? 0 : speedMps;
       });
     }
@@ -42191,17 +42231,16 @@ function bindPlatformLayoutEvents(scope){
         : null;
     }
     // Recorded phase, or one derived from the launch age and the smoothed height change.
-    function readReportPointPhase(motion, point, previous, dt, launchAgeSec){
-      const rawVerticalSpeed = (point.altitudeM - previous.altitudeM) / dt;
+    function readReportPointPhase(motion, point, rawVerticalSpeed, dt, launchAgeSec, speedLimit){
       motion.heightTrendMps += (
-        clampLocal(rawVerticalSpeed, -120, 120) - motion.heightTrendMps
+        clampLocal(rawVerticalSpeed, -speedLimit, speedLimit) - motion.heightTrendMps
       ) * (1 - Math.exp(-dt / 0.24));
       const recordedPhase = FLIGHT_PHASE_CODE_NAMES[point.flightPhaseCode];
       if(recordedPhase) return recordedPhase;
       if(launchAgeSec < 2.2) return FLIGHT_PHASES.POWERED_FLIGHT;
       return motion.heightTrendMps >= -0.5 ? FLIGHT_PHASES.COASTING : FLIGHT_PHASES.DESCENT;
     }
-    function updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt){
+    function updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt, accelUpLimit){
       let accelX = 0;
       let accelZ = 0;
       let accelUp = 0;
@@ -42220,7 +42259,6 @@ function bindPlatformLayoutEvents(scope){
         accelX *= accelScale;
         accelZ *= accelScale;
       }
-      const accelUpLimit = Math.min(30, GYRO_FUSION_ACCEL_CLAMP_MPS2);
       const dynamics = GYRO_LOCAL_PHASE_DYNAMICS[phaseName] || GYRO_LOCAL_PHASE_DYNAMICS.COASTING;
       const accelAlpha = 1 - Math.exp(-dt / dynamics.accelTau);
       motion.accelX += (accelX - motion.accelX) * accelAlpha;
@@ -42317,26 +42355,30 @@ function bindPlatformLayoutEvents(scope){
         eastM:0, northM:0, positionSource:"IMU_LOCAL", horizontalSpeedMps:0, verticalSpeedMps:0
       });
       const apogeePoint = Object.assign({elapsedSec:rawPoints[apogee.index].elapsedSec}, apogee);
+      const limits = getReportSpeedLimits(apogee.altitudeM);
       for(let index = 1; index < rawPoints.length; index++){
         const point = rawPoints[index];
         const previous = rawPoints[index - 1];
-        const dt = reportStepSec(point, previous);
         const launchAgeSec = Math.max(0, point.elapsedSec - frame.elapsedSec);
         const accelNormG = Math.hypot(point.ax, point.ay, point.az);
-        motion.quat = stepReportAttitude(motion.quat, point, dt);
-        const phaseName = readReportPointPhase(motion, point, previous, dt, launchAgeSec);
-        updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt);
-        updateReportBurnout(motion, phaseName, accelNormG, launchAgeSec, dt);
-        if(phaseName === FLIGHT_PHASES.PRE_FLIGHT){
-          motion.velocityX = 0;
-          motion.velocityZ = 0;
-          motion.verticalSpeedMps = 0;
-          point.horizontalRangeLimitM = NaN;
-        }else{
-          point.horizontalRangeLimitM = moveReportVehicle(motion, frame, apogeePoint, {
-            point, index, phaseName, launchAgeSec, dt, baroSpeedMps:Number(verticalSpeeds[point.sourceIndex])
-          });
-        }
+        const rawVerticalSpeed = (point.altitudeM - previous.altitudeM) / Math.max(0.001, point.elapsedSec - previous.elapsedSec);
+        const baroSpeedMps = Number(verticalSpeeds[point.sourceIndex]);
+        forReportSteps(point, previous, (dt)=>{
+          motion.quat = stepReportAttitude(motion.quat, point, dt);
+          const phaseName = readReportPointPhase(motion, point, rawVerticalSpeed, dt, launchAgeSec, limits.speed);
+          updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt, limits.accel);
+          updateReportBurnout(motion, phaseName, accelNormG, launchAgeSec, dt);
+          if(phaseName === FLIGHT_PHASES.PRE_FLIGHT){
+            motion.velocityX = 0;
+            motion.velocityZ = 0;
+            motion.verticalSpeedMps = 0;
+            point.horizontalRangeLimitM = NaN;
+          }else{
+            point.horizontalRangeLimitM = moveReportVehicle(motion, frame, apogeePoint, {
+              point, index, phaseName, launchAgeSec, dt, baroSpeedMps
+            });
+          }
+        });
         point.eastM = motion.positionX;
         point.northM = motion.positionZ;
         point.positionSource = "IMU_LOCAL";
@@ -42580,7 +42622,7 @@ function bindPlatformLayoutEvents(scope){
         drawMarker(
           stageSeparationEvent.point,
           "#2563eb",
-          "STAGE SEP  T+" + stageSeparationTPlusSec.toFixed(3) + " s · " +
+          (isSingleStageMission() ? "DROGUE EJECTION  T+" : "STAGE SEP  T+") + stageSeparationTPlusSec.toFixed(3) + " s · " +
             stageSeparationEvent.point.altitudeM.toFixed(1) + " m" + inferredSuffix,
           projected.x > width * 0.72,
           -18
@@ -43946,15 +43988,26 @@ function bindPlatformLayoutEvents(scope){
       if(simEnabled || !isSingleStageMission()) return "";
       if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundModeSelected() ? "ignite" : "";
       if(!isVehicleCommitted()) return "";
+      // A board that starts again in flight misses its ejections. A locked board can only be freed by a restart.
+      if(/^\/?reset\b/i.test(path)) return lockoutLatched ? "" : "reboot";
+      if(/^\/identity\/reset\b/.test(path)) return "reboot";
       if(/^\/pyro_test\b/.test(path)) return "pyro";
-      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|mission_\w+)=/.test(path)) return "settings";
+      // The bundled firmware opens the recovery bays with servos: moving one would be an ejection by hand.
+      if(/^\/servo\?/.test(path)) return "servo";
+      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_role|mission_\w+)=/.test(path)) return "settings";
+      // A new zero or pressure reference changes the altitude that decides about the ejections.
+      if(/^\/(gyro_zero|baro_reference)\b/.test(path)) return "settings";
+      if(/^\/storage\/spi_flash\/init\b/.test(path)) return "storage";
       if(/^\/firmware\//.test(path)) return "update";
       return "";
     }
     const COMMAND_REFUSAL_TEXTS = Object.freeze({
       ignite:"무선 연결에서는 강제 점화를 할 수 없습니다\n모터는 별도 점화기로 점화합니다. 점화 채널을 시험하려면 파이로 제어에서 CH1을 고르세요.",
+      reboot:"지금은 보드를 재부팅할 수 없습니다\n비행 중에 재부팅되면 사출을 놓칠 수 있습니다. 미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       pyro:"지금은 파이로 시험을 할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 시험하세요.",
+      servo:"지금은 서보를 움직일 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       settings:"지금은 보드 설정을 바꿀 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 저장하세요.",
+      storage:"지금은 저장공간을 비울 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       update:"지금은 펌웨어를 업데이트할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요."
     });
     // True when the command must not go out; the operator is told why.
@@ -43963,6 +44016,13 @@ function bindPlatformLayoutEvents(scope){
       if(!refusal) return false;
       showToast(COMMAND_REFUSAL_TEXTS[refusal], "error", {key:"command-refused-" + refusal, duration:6000});
       addLogLine("Command not sent :: " + path + " :: " + refusal, "SAFE");
+      return true;
+    }
+
+    // Requests that write to the board without sendCommand. A connected board must not change because of a simulation.
+    function refuseInSimulation(what){ // with its object particle: "미션 저장을"
+      if(!simEnabled) return false;
+      showToast("시뮬레이션 중에는 바꿀 수 없습니다\n시뮬레이션을 끈 뒤 " + what + " 다시 하세요.", "notice", {key:"simulation-board-write"});
       return true;
     }
 
@@ -44056,14 +44116,20 @@ function bindPlatformLayoutEvents(scope){
         httpResult
       };
     }
-    // Pyro outputs and their settings. Over USB the board refuses them on a line of its own, after the write has
-    // succeeded; `ok` without `refused` only says that the command was sent.
-    async function sendPyroCommand(path, logIt){
-      const answer = !simEnabled && serialEnabled && serialConnected
-        ? createSerialAckWaiter((evt)=>evt.kind === "err"
-          ? /PYRO/i.test(evt.message) : /PYRO_TEST|DAQ_SEQ_PYRO=/.test(evt.message), 1500)
-        : null;
-      const result = await sendCommand({http:path, ser:path}, logIt);
+    // Over USB the board refuses a command on a line of its own, after the write has succeeded. Waits a moment for
+    // the answer that starts with `name`; `ok` without `refused` only says that the command was sent.
+    function sendAnsweredCommand(command, name, logIt){
+      const words = new RegExp("^(" + name + "|FLASH_LINK_COMMAND)", "i");
+      return sendCommandAwaitingAnswer(command, (evt)=>words.test(evt.message), logIt);
+    }
+    // Pyro outputs and their settings.
+    function sendPyroCommand(path, logIt){
+      return sendCommandAwaitingAnswer({http:path, ser:path}, (evt)=>evt.kind === "err"
+        ? /PYRO/i.test(evt.message) : /PYRO_TEST|DAQ_SEQ_PYRO=/.test(evt.message), logIt);
+    }
+    async function sendCommandAwaitingAnswer(command, isAnswer, logIt){
+      const answer = !simEnabled && serialEnabled && serialConnected ? createSerialAckWaiter(isAnswer, 1500) : null;
+      const result = await sendCommand(command, logIt);
       if(answer && !result.serialOk) cancelSerialAckWaiter(answer, "SERIAL_WRITE_FAIL");
       const reply = answer ? await answer.promise : null;
       if(reply && reply.kind === "err") return {ok:false, refused:true, reason:reply.message};
@@ -44163,7 +44229,7 @@ function bindPlatformLayoutEvents(scope){
       addLogLine("  SPI Flash: /storage/spi_flash/status /storage/spi_flash/init", "HELP");
       addLogLine("  Shortcuts: FORCE, COUNTDOWN, ABORT, IGNITE, SEQUENCE_END", "HELP");
       addLogLine("  Params: PRECOUNT <uw> <ms>, RS <0|1>, IGS <0|1>, SAFE <0|1>, ARMLOCK <0|1>", "HELP");
-      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-4> <0-360>, PYRO <1-3> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
+      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-5> <0-180>, PYRO <1-3> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
     }
 
     function buildTerminalCommand(rawInput){
@@ -46593,17 +46659,9 @@ function bindPlatformLayoutEvents(scope){
     function bindLockoutAndConnectionNotices(){
       const lockoutCloseBtn = document.getElementById("lockoutClose");
       const lockoutAckBtn = document.getElementById("lockoutAck");
-      const lockoutCopyBtn = document.getElementById("lockoutCopy");
       if(lockoutCloseBtn) lockoutCloseBtn.addEventListener("click", ()=>hideLockoutModal());
       if(lockoutAckBtn) lockoutAckBtn.addEventListener("click", ()=>hideLockoutModal());
       bindBackdropClose(el.lockoutOverlay, hideLockoutModal);
-      if(lockoutCopyBtn){
-        lockoutCopyBtn.addEventListener("click", ()=>{
-          const name = relayMaskName(lockoutRelayMask);
-          addLogLine(t("lockoutAckLog", {name}), "SAFE");
-          showToast(t("lockoutAckToast", {name}), "error", {duration:7000});
-        });
-      }
 
       if(el.wsAlertClose){
         el.wsAlertClose.addEventListener("click", ()=>{
@@ -46985,7 +47043,7 @@ function bindPlatformLayoutEvents(scope){
       return [{ node:0, label:"에비오닉스" }];
     }
     async function executeGyroZero(){
-      if(gyroZeroCommandBusy) return;
+      if(gyroZeroCommandBusy || refuseCommand("/gyro_zero")) return;
       gyroZeroCommandBusy = true;
       setHardwareControlTargetDisabled(true, el.gyroZeroOverlay);
       if(el.gyroZeroConfirm){
@@ -47241,7 +47299,7 @@ function bindPlatformLayoutEvents(scope){
       }
       if(el.rebootBoardBtn){
         el.rebootBoardBtn.addEventListener("click",()=>{
-          showRebootConfirm();
+          if(!refuseCommand("/reset")) showRebootConfirm();
         });
       }
     }
@@ -48574,8 +48632,6 @@ function bindPlatformLayoutEvents(scope){
       const mobileLauncherBackBtn=document.getElementById("mobileLauncherBackBtn");
       const mobileMissionBackBtn=document.getElementById("mobileMissionBackBtn");
       const mobileInspectionBackBtn=document.getElementById("mobileInspectionBackBtn");
-      const launcherManualBtn=document.getElementById("launcherManualBtn");
-      const launcherManualControls=document.getElementById("launcherManualControls");
 
       if(el.launcherOpenBtns && el.launcherOpenBtns.length){
         el.launcherOpenBtns.forEach(btn=>{
@@ -48657,8 +48713,10 @@ function bindPlatformLayoutEvents(scope){
       bindBackdropClose(launcherAutoOverlayEl, hideLauncherAutoConfirm);
       if(rebootConfirmBtnEl){
         rebootConfirmBtnEl.addEventListener("click",()=>{
-          setRebootConfirmWaiting();
           const path = hardwareControlPath("/reset");
+          // The vehicle may have started while the operator was asked.
+          if(refuseCommand(path)) return hideRebootConfirm();
+          setRebootConfirmWaiting();
           sendCommand({http:path, ser:path}, true);
         });
       }
@@ -48672,11 +48730,6 @@ function bindPlatformLayoutEvents(scope){
       }
       if(brownoutWarningConfirmEl){
         brownoutWarningConfirmEl.addEventListener("click",()=>acknowledgeBrownoutWarning());
-      }
-      if(launcherManualBtn && launcherManualControls){
-        launcherManualBtn.addEventListener("click",()=>{
-          launcherManualControls.classList.toggle("is-hidden");
-        });
       }
     }
 

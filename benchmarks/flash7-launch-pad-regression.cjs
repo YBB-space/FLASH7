@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 function sourceFunction(file,name){const s=fs.readFileSync('scripts/'+file,'utf8'),start=s.indexOf('    function '+name+'(');assert.ok(start>=0,name);const tail=s.slice(start),next=tail.slice(1).search(/^    (?:async )?function /m);return next<0?tail:tail.slice(0,next+1);}
 let clock=1000000;const near=(a,b,t=1e-7)=>assert.ok(Math.abs(a-b)<=t,`${a} != ${b}`),clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-const context=vm.createContext({Date:class extends Date{static now(){return clock;}},console,Math,DEG_TO_RAD:Math.PI/180,RAD_TO_DEG:180/Math.PI,GYRO_TRAIL_BASE_METERS_PER_UNIT:4.2,GYRO_IMU_GRAVITY_MPS2:9.80665,SIM_SAMPLE_HZ:50,GYRO_CAMERA_DEFAULT:{yawDeg:42},
+const context=vm.createContext({ARAEA_PYRO:{ignition:1,drogue:2,main:3},Date:class extends Date{static now(){return clock;}},console,Math,DEG_TO_RAD:Math.PI/180,RAD_TO_DEG:180/Math.PI,GYRO_TRAIL_BASE_METERS_PER_UNIT:4.2,GYRO_IMU_GRAVITY_MPS2:9.80665,SIM_SAMPLE_HZ:50,GYRO_CAMERA_DEFAULT:{yawDeg:42},
  clampLocal:clamp,normalizeAngleDeg:n=>((n+540)%360)-180,angleDeltaDeg:(a,b)=>((b-a+540)%360)-180,lerpAngleDeg:(a,b,t)=>a+(((b-a+540)%360)-180)*t,
  SIM_LAUNCH_SITE:{lat:31.04981,lon:-103.54731,altM:894},simEnabled:true,isReplayDataSourceActive:false,isReplayScreenActive:false,devParachuteDrop:false,uiSettings:{selectedMission:'araea_i',countdownSec:10},normalizeSelectedMission:v=>v||'araea_i',getDisplayOperationModeValue:()=> 'flight',getSettingsOperationModeValue:()=> 'flight',normalizeDataModeValue:v=>v,
  isIgniterCheckEnabled:()=>true,safetyModeEnabled:false,cameraStageSeparationManualAt:0,cameraStageSeparationProgress:0,setCameraStageSeparating(){},resetGyroPathTracking(){},stopCountdownAudio(){}});
@@ -77,14 +77,21 @@ for(const [preset,pitchDeg,steep] of [['orbit',28,false],['top',84,true],['custo
 
 const sim=()=>vm.runInContext('simState',context);
 vm.runInContext('simState=createSimState()',context);let sample=vm.runInContext('buildSimSample()',context);near(sample.gp,90);sim().st=1;sim().countdownStartMs=clock;sim().countdownTotalMs=10000;
-let sawLocked=false,exit=null,peak=0,sawFreeMotion=false;const steps=[],entered={};
+let sawLocked=false,exit=null,peak=0,sawFreeMotion=false;const steps=[],entered={},tilt={};
 for(let tick=0;tick<18000;tick++){
  clock+=20;sample=vm.runInContext('buildSimSample()',context);peak=Math.max(peak,sample.alt_m);
  if(sim().flightStartMs!=null&&sim().railExitMs==null){sawLocked=true;near(sim().posE,0);near(sim().posN,0);near(sample.gp,90);near(sample.gr,0);assert.ok(sample.alt_m<4.65);}
  if(sim().railExitMs!=null){if(exit===null)exit=sim().railExitMs;assert.equal(sim().railExitMs,exit);assert.ok(sim().railExitSpeedMps>0);if(sim().posE>0)sawFreeMotion=true;}
  if(sample.flight_step!==steps.at(-1)){steps.push(sample.flight_step);entered[sample.flight_step]={sample,previous:entered.last,ms:clock,sim:{...sim()}};}entered.last=sample;
+ if(sim().flightStartMs!=null&&!sim().landed){const left=sim().apogeeMs==null&&sample.flight_phase==='COASTING'?sample.vertical_speed_mps:null;
+  if(left!==null&&left<50)tilt.near??=sample.gp;if(left!==null&&left<20)tilt.half??=sample.gp;
+  if(sim().apogeeMs!=null)tilt.apogee??=sample.gp;if(sim().drogueDeployed)tilt.drogue??=sample.gp;
+  if(sim().drogueDeployed&&clock-sim().drogueDeployedMs>3000)tilt.hanging??=sample.gp;}
  if(sim().landed)break;
 }
+// The fins hold the nose on the flight path: upright while fast, half over two seconds before apogee, lying at apogee,
+// nose-down until the Drogue, and then the booster hangs below it.
+assert.ok(entered.braking.sample.gp>84,'still steep while fast');near(tilt.near,69,3);near(tilt.half,49,4);near(tilt.apogee,8,5);assert.ok(tilt.drogue<-10&&tilt.drogue>-30,'nose-down before the Drogue: '+tilt.drogue);near(tilt.hanging,78,3);
 // The flight passes the states of PDR p.93 in order (the simulated motor lights at T-0) and reports its ejections like a board.
 assert.deepEqual(steps,['count','powered','coasting','braking','apogee','drogue-ejection','drogue-descent','main-ejection','main-descent','landed']);
 near((entered.braking.ms-entered.coasting.ms)/1000,1,.05);

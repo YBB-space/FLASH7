@@ -98,13 +98,17 @@ function describeStatusDetail(kind,now=Date.now()){
     if(capacity>1) rows.push(["사용",formatBytesCompact(used)],["남음",formatBytesCompact(Math.max(0,capacity-used))],["전체",formatBytesCompact(capacity)]);
     if(capacity>1 && Number.isFinite(records)) rows.push(["기록 수",records.toLocaleString()+"개"]);
   }else{
-    const on=last.arm===1;
-    value=Number.isFinite(last.arm)?(on?"ON":"OFF"):"--";
-    if(!Number.isFinite(last.arm)) text=waiting || "ARM 상태를 아직 받지 못했습니다.";
-    else if(on){text="ARM 스위치가 켜져 있습니다. 기체에 가까이 가지 마세요.";tone="warn";}
-    else text="ARM 스위치가 꺼져 있습니다.";
-    const since=Number.isFinite(last.arm)?samples.findLastIndex(sample=>sample.arm!==last.arm):-1;
-    if(since>=0) rows.push([on?"켜진 시각":"꺼진 시각",formatStatusAgo(now-samples[Math.min(samples.length-1,since+1)].t)]);
+    const on=last.arm===1,known=Number.isFinite(last.arm);
+    value=flags.armText || "--";
+    if(on) text="ARM 스위치가 켜져 있습니다.";
+    else if(flags.armLock) text=known?"ARM 스위치는 꺼져 있지만 ARM 잠금이 켜져 있습니다.":"ARM 잠금이 켜져 있습니다. 스위치 상태는 알 수 없습니다.";
+    else if(flags.armOn) text="ARM 스위치는 꺼져 있지만 보드는 ARM을 켜짐으로 보고 있습니다.";
+    else text=known?"ARM 스위치가 꺼져 있습니다.":waiting || "ARM 상태를 아직 받지 못했습니다.";
+    if(on || flags.armOn){text+=" 기체에 가까이 가지 마세요.";tone="warn";}
+    // The switch is unknown while the lock hides it, which is not a change of the switch.
+    const before=known?samples.findLastIndex(sample=>Number.isFinite(sample.arm) && sample.arm!==last.arm):-1;
+    if(before>=0) rows.push([on?"켜진 시각":"꺼진 시각",formatStatusAgo(now-samples.slice(before).find(sample=>sample.arm===last.arm).t)]);
+    if(flags.armLock!=null) rows.push(["ARM 잠금",flags.armLock?"켜짐":"꺼짐"]);
     if(flags.igniter!=null) rows.push(["이그나이터",flags.igniter?"연결됨":"연결 안 됨"]);
     if(flags.safety!=null) rows.push(["안전 모드",flags.safety?"켜짐":"꺼짐"]);
     if(flags.lockout!=null) rows.push(["제어 잠금",flags.lockout?"잠김":"없음"]);

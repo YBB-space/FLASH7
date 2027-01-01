@@ -1139,12 +1139,14 @@
       };
     }
 
-    // Reads the switches, igniter and relays. Unreadable values fall back to the previous sample.
+    // Reads the switches, igniter and relays. Values that the board left out fall back to the previous sample; an
+    // igniter that was never reported does not count as connected.
     function readBoardSwitches(data){
       const previous = latestTelemetry;
-      const sw = Number(data.s ?? data.sw ?? null);
-      const ic = Number(data.ic ?? data.ign ?? null);
-      const rly = Number(data.r ?? data.rly ?? null);
+      const read = (raw)=>raw != null ? Number(raw) : NaN;
+      const sw = read(data.s ?? data.sw);
+      const ic = read(data.ic ?? data.ign);
+      const rly = read(data.r ?? data.rly);
       const smRaw = data.sm ?? data.safe ?? null;
       const sm = reconcileBoardControlTelemetry("safety", smRaw != null ? Number(smRaw) : null, true);
       const alRaw = data.al ?? data.arm_lock ?? null;
@@ -1162,7 +1164,7 @@
         sm, al, rly, icKnown, armLockOn, physicalArmKnown,
         physicalArmOn:Number.isFinite(sp) ? sp !== 0 : (physicalArmKnown && sw !== 0),
         swOn:armLockOn || (swKnown ? sw !== 0 : !!(previous && previous.sw === 1)),
-        icOn:icKnown ? ic !== 0 : (previous && previous.ic != null ? previous.ic === 1 : true),
+        icOn:icKnown ? ic !== 0 : !!(previous && previous.ic === 1),
         relayMask:Math.max(0, Math.trunc(Number.isFinite(rly) ? rly : previousRelayMask))
       };
     }
@@ -1348,7 +1350,8 @@
       const forceReplayUi = isReplaySample && !!sampleOptions.forceUi;
       if(isReplayDataSourceActive){
         if(!isReplaySample) return;
-      }else if(isReplaySample){
+      }else if(isReplaySample || (simEnabled && !src.startsWith("SIM"))){
+        // A connected board goes on sending while the simulation runs.
         return;
       }
       recordWelcomeBoardLink(data,src);
@@ -1477,7 +1480,8 @@
       }
       updateFirmwareIdentityFromTelemetry(data, shouldRefreshUi);
 
-      abortCountdownOnIgniterLoss(sequence, switches);
+      // A replay shows an old countdown; its igniter must not stop the board that is connected now.
+      if(!isReplaySample) abortCountdownOnIgniterLoss(sequence, switches);
 
       appendTelemetryChartHistory({
         timeMs, thrustVal, p, ax, ay,
@@ -1514,14 +1518,17 @@
         applyTelemetryConnectionAndSwitchStatus({
           sm, icKnown, swOn, icOn, gs
         });
+        // A board that never reported ARM is unknown, not OFF.
+        const shownSwOn = physicalArmKnown || armLockOn ? swOn : null;
+        const arm = readArmDisplay({s:shownSwOn, sp:physicalArmKnown ? physicalArmOn : null, al:armLockOn});
         renderTelemetryMetrics({
           thrustVal, hxHzDisplay, thrustMissing, p, rly,
-          armLockOn, physicalArmKnown, physicalArmOn, relayMask, quickAltitudeM,
+          arm, relayMask, quickAltitudeM,
           quickSpeedMps, gyroPreviewAltitudeM
         });
         renderTelemetrySequenceAndCharts({
           data, forceReplayUi, nowOk, sm, al,
-          armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn,
+          arm, swOn:shownSwOn, icOn,
           sequenceStateCode, sequenceTimeMs, ab, gs, allowClientTplusFallback,
           quickAltitudeM, quickSpeedMps, quickTotalAccelG, flightPhaseInfo, quickAltitudeRateMps
         });
@@ -1687,7 +1694,7 @@
           prevSmState=!!sm;
         }
         safetyModeEnabled = !!sm;
-        if(uiSettings){
+        if(uiSettings && uiSettings.safetyMode !== safetyModeEnabled){
           uiSettings.safetyMode = safetyModeEnabled;
           saveSettings();
         }
@@ -1697,7 +1704,7 @@
 
     function renderTelemetryMetrics({
       thrustVal, hxHzDisplay, thrustMissing, p, rly,
-      armLockOn, physicalArmKnown, physicalArmOn, relayMask, quickAltitudeM,
+      arm, relayMask, quickAltitudeM,
       quickSpeedMps, gyroPreviewAltitudeM
     }){
       const thrustDisp=convertThrustForDisplay(thrustVal);
@@ -1781,19 +1788,7 @@
         }
       }
 
-      if(el.quickSw){
-        const swLabel = physicalArmKnown ? (physicalArmOn ? "ON" : "OFF") : "--";
-        updateNumValue(el.quickSw, swLabel);
-        let lockLabel = el.quickSw.querySelector(".quick-arm-lock");
-        if(!lockLabel){
-          lockLabel = document.createElement("span");
-          lockLabel.className = "quick-arm-lock";
-          lockLabel.textContent = "(LOCK ON)";
-          el.quickSw.appendChild(lockLabel);
-        }
-        lockLabel.hidden = !armLockOn;
-        setQuickItemStatus(el.quickSw, physicalArmKnown ? (physicalArmOn ? "ok" : "warn") : null);
-      }
+      showQuickArm(arm);
 
       if(el.quickRelay1 || el.quickRelay2 || el.quickMetricPyro){
         const rlyMask = (rly == null || !Number.isFinite(rly)) ? null : relayMask;
@@ -1802,38 +1797,12 @@
         const lockAll = lockoutLatched && lockMask === 0;
         const r2Lock = lockoutLatched && (lockAll || ((lockMask & 2) !== 0));
 
+        const pyro = readPyroDisplay(rlyMask, lockoutLatched);
         if(el.quickRelay1){
-          let pyroLabel = "--";
-          let pyroStatus = null;
-          if(rlyMask != null){
-            const active = [];
-            for(let ch=1; ch<=4; ch++){
-              if((rlyMask & (1 << (ch - 1))) !== 0){
-                active.push("CH" + ch);
-              }
-            }
-            pyroLabel = active.length ? active.join(",") : "ALL OFF";
-            pyroStatus = active.length ? "ok" : "warn";
-          }
-          if(lockoutLatched){
-            pyroLabel = "ERROR";
-            pyroStatus = "bad";
-          }
-        updateNumValue(el.quickRelay1, pyroLabel);
-          setQuickItemStatus(el.quickRelay1, pyroStatus);
+          updateNumValue(el.quickRelay1, pyro.text);
+          setQuickItemStatus(el.quickRelay1, pyro.tone);
         }
-        if(el.quickMetricPyro){
-          let pyroLabel = "--";
-          if(rlyMask != null){
-            const active = [];
-            for(let ch=1; ch<=4; ch++){
-              if((rlyMask & (1 << (ch - 1))) !== 0) active.push("CH" + ch);
-            }
-            pyroLabel = active.length ? active.join(",") : "ALL OFF";
-          }
-          if(lockoutLatched) pyroLabel = "ERROR";
-          updateNumValue(el.quickMetricPyro, pyroLabel);
-        }
+        updateNumValue(el.quickMetricPyro, pyro.text);
         if(el.quickRelay2){
           if(inFlightMode){
             const displayRollDeg = getGyroDisplayRollDeg();
@@ -1922,7 +1891,7 @@
       }
       setQuickItemStatus(el.quickState, stateStatus);
     }
-    function syncSafetyAndArmControls({gs, sm, al, armLockOn, physicalArmKnown, physicalArmOn}){
+    function syncSafetyAndArmControls({gs, sm, al, arm}){
       if(el.igswitch) el.igswitch.checked=!!gs;
       if(el.safeModeToggle && sm != null){
         el.safeModeToggle.checked = !!sm;
@@ -1934,10 +1903,7 @@
         updateMobileArmLockWideButton();
       }
       updateMobileDashboardSafetyArmState();
-      if(el.mobilePreviewArm){
-        const physicalArmLabel = physicalArmKnown ? (physicalArmOn ? "ON" : "OFF") : "--";
-        el.mobilePreviewArm.textContent = physicalArmLabel + (armLockOn ? " (LOCK ON)" : "");
-      }
+      if(el.mobilePreviewArm) el.mobilePreviewArm.textContent = arm.text;
     }
     function formatSequenceClock(ms){
       const value = Math.max(0, Math.round(Number(ms) || 0));
@@ -1950,7 +1916,7 @@
       if(!el.countdown) return false;
       let tplusActive = false;
       let prefix = "T- ";
-      let cdText="--:--:??";
+      let cdText="--:--:--";
       let useTd = (sequenceTimeMs != null && isFinite(sequenceTimeMs) && !(sequenceStateCode === 0 && Number(sequenceTimeMs) === 0));
       if(useTd && allowClientTplusFallback && sequenceTimeMs < 0 && localTplusActive && localTplusStartMs != null){
         useTd = false;
@@ -2056,7 +2022,7 @@
 
     function renderTelemetrySequenceAndCharts({
       data, forceReplayUi, nowOk, sm, al,
-      armLockOn, physicalArmKnown, physicalArmOn, swOn, icOn,
+      arm, swOn, icOn,
       sequenceStateCode, sequenceTimeMs, ab, gs, allowClientTplusFallback,
       quickAltitudeM, quickSpeedMps, quickTotalAccelG, flightPhaseInfo, quickAltitudeRateMps
     }){
@@ -2072,7 +2038,7 @@
         lastOverlayStateStatus = cameraStateStatus;
       }
 
-      syncSafetyAndArmControls({gs, sm, al, armLockOn, physicalArmKnown, physicalArmOn});
+      syncSafetyAndArmControls({gs, sm, al, arm});
       const tplusActive = renderSequenceClock({sequenceStateCode, sequenceTimeMs, allowClientTplusFallback});
       updateAbortButtonLabel(isFirmwareTplusState(sequenceStateCode) || (tplusActive && sequenceStateCode !== 2));
       const statusCode=setStatusFromState(sequenceStateCode,icOn,!!ab,lockoutLatched, sequenceActive, parachuteStatusActive);
@@ -2090,6 +2056,8 @@
         speedMps:quickSpeedMps,
         gforceG:quickTotalAccelG,
         swOn,
+        sp:arm.physical,
+        al:arm.lock,
         icOn,
         chip_temp_c:data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp,
         chip_temp_ok:data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk,

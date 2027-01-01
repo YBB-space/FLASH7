@@ -1047,36 +1047,13 @@
       updateNumValue(el.quickHxHz, storageKnown ? (storageReady ? "READY" : "NOT READY") : "--");
       setQuickItemStatus(el.quickHxHz, storageKnown ? (storageReady ? "ok" : "warn") : null);
 
-      const armRaw = data && (data.sp ?? data.physical_arm ?? data.s);
-      const armKnown = armRaw != null && isFinite(Number(armRaw));
-      const armOn = armKnown && Number(armRaw) !== 0;
-      updateNumValue(el.quickSw, armKnown ? (armOn ? "ON" : "OFF") : "--");
-      if(el.quickSw){
-        let lockLabel = el.quickSw.querySelector(".quick-arm-lock");
-        const lockOn = !!(data && Number(data.al ?? data.arm_lock ?? 0));
-        if(!lockLabel){
-          lockLabel = document.createElement("span");
-          lockLabel.className = "quick-arm-lock";
-          lockLabel.textContent = "(LOCK ON)";
-          el.quickSw.appendChild(lockLabel);
-        }
-        lockLabel.hidden = !lockOn;
-        setQuickItemStatus(el.quickSw, armKnown ? (armOn ? "ok" : "warn") : null);
-      }
+      const arm = readArmDisplay(data);
+      showQuickArm(arm);
 
-      const relayRaw = data && (data.r ?? data.rly);
-      const relayKnown = relayRaw != null && isFinite(Number(relayRaw));
-      const relayMask = relayKnown ? Math.max(0, Number(relayRaw) | 0) : 0;
-      const activePyro = [];
-      if(relayKnown){
-        for(let channel=1; channel<=4; channel++){
-          if((relayMask & (1 << (channel - 1))) !== 0) activePyro.push("CH" + channel);
-        }
-      }
-      const pyroText = relayKnown ? (activePyro.length ? activePyro.join(",") : "ALL OFF") : "--";
-      updateNumValue(el.quickRelay1, pyroText);
-      updateNumValue(el.quickMetricPyro, pyroText);
-      setQuickItemStatus(el.quickRelay1, relayKnown ? (activePyro.length ? "ok" : "warn") : null);
+      const pyro = readPyroDisplay(data && (data.r ?? data.rly));
+      updateNumValue(el.quickRelay1, pyro.text);
+      updateNumValue(el.quickMetricPyro, pyro.text);
+      setQuickItemStatus(el.quickRelay1, pyro.tone);
 
       const roll = Number(data && (data.gr ?? data.gyro_roll_deg ?? data.roll_deg));
       const pitch = Number(data && (data.gp ?? data.gyro_pitch_deg ?? data.pitch_deg));
@@ -1099,8 +1076,8 @@
       setStageTelemetryText(el.stageSelectedState, phase);
       setStageTelemetryText(el.stageSelectedStorage, storageKnown ? (storageReady ? "READY" : "NOT READY") : "--");
       setStageTelemetryText(el.stageSelectedDelay, delayText);
-      setStageTelemetryText(el.stageSelectedArm, armKnown ? (armOn ? "ON" : "OFF") : "--");
-      setStageTelemetryText(el.stageSelectedPyro, pyroText);
+      setStageTelemetryText(el.stageSelectedArm, arm.text);
+      setStageTelemetryText(el.stageSelectedPyro, pyro.text);
       setStageTelemetryText(el.stageSelectedGyroX, isFinite(roll) ? roll.toFixed(1) : "--");
       setStageTelemetryText(el.stageSelectedGyroY, isFinite(pitch) ? pitch.toFixed(1) : "--");
       setStageTelemetryText(el.stageSelectedGyroZ, isFinite(yaw) ? yaw.toFixed(1) : "--");
@@ -1717,6 +1694,40 @@
       return CAMERA_STATUS_STATE_KEYS[text] ? t(CAMERA_STATUS_STATE_KEYS[text]) : text;
     }
 
+    // The ARM switch itself and the ARM lock that holds ARM on. A board that does not report the switch on its own
+    // tells it only while the lock is off. on: ARM counts as on, for whatever reason. The note says so when the switch
+    // does not: radio frames carry the switch and the result, but not the lock.
+    function readArmDisplay(data){
+      const flag = raw=>raw == null || !isFinite(Number(raw)) ? null : Number(raw) !== 0;
+      const lock = flag(data && (data.al ?? data.arm_lock));
+      const effective = flag(data && (data.swOn ?? data.s ?? data.sw));
+      const physical = flag(data && (data.sp ?? data.arm_physical ?? data.physical_arm)) ?? (lock ? null : effective);
+      const value = physical == null ? "--" : (physical ? "ON" : "OFF");
+      const note = lock ? "(LOCK ON)" : (effective && !physical ? "(BOARD ON)" : "");
+      return {physical, lock, on:!!(physical || lock || effective), value, note, text:note ? value + " " + note : value};
+    }
+    function showQuickArm(arm){
+      if(!el.quickSw) return;
+      updateNumValue(el.quickSw, arm.value);
+      let note = el.quickSw.querySelector(".quick-arm-lock");
+      if(!note){
+        note = document.createElement("span");
+        note.className = "quick-arm-lock";
+        el.quickSw.appendChild(note);
+      }
+      note.textContent = arm.note;
+      note.hidden = !arm.note;
+      setQuickItemStatus(el.quickSw, arm.physical == null ? null : (arm.physical ? "ok" : "warn"));
+    }
+    // Pyro outputs that are on, from the bit mask of the board: "CH1,CH3", "ALL OFF", "--" when unknown, and "ERROR"
+    // while the controls are locked because an output is on that should not be.
+    function readPyroDisplay(mask, locked = false, separator = ","){
+      if(locked) return {text:"ERROR", tone:"bad"};
+      if(mask == null || !isFinite(Number(mask))) return {text:"--", tone:null};
+      const active = [1,2,3,4].filter(channel=>(Math.max(0, Number(mask)) & (1 << (channel - 1))) !== 0);
+      return active.length ? {text:active.map(channel=>"CH" + channel).join(separator), tone:"ok"} : {text:"ALL OFF", tone:"warn"};
+    }
+
     function syncCameraStageSystemStatus(stageId, fallbackData, fallbackConnected, fallbackStateText, fallbackStateTone){
       const id = Number(stageId) === 2 ? 2 : 1;
       const stageState = stageTelemetryModeActive ? stageTelemetryStore[id] : null;
@@ -1731,8 +1742,7 @@
         ? String(data.stateText || data.flight_state_text || data.flightStateText || stageTelemetryPhaseLabel(data) || "--")
         : (!stageTelemetryModeActive ? (fallbackStateText || "--") : "--");
 
-      const armRaw = data && (data.swOn ?? data.s ?? data.sw);
-      const armText = armRaw == null ? "--" : (Number(armRaw) ? "ON" : "OFF");
+      const arm = readArmDisplay(data);
       const tempRaw = Number(data && (data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp));
       const tempOkRaw = data && (data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk);
       const tempOk = tempOkRaw == null || Number(tempOkRaw) !== 0;
@@ -1795,7 +1805,7 @@
       const batteryTone = hasPct ? (pct < 20 ? "bad" : (pct < 40 ? "warn" : "")) : "";
       setValue("BatteryPct", hasPct ? pct + "%" : "--%", batteryTone);
       setValue("Battery", hasVolts ? batteryV.toFixed(2) + " V" : "-- V", batteryTone);
-      setValue("Arm", armText, armText === "ON" ? "warn" : "");
+      setValue("Arm", arm.text, arm.on ? "warn" : "");
       setValue("State", cameraStatusStateText(stageStateText), !data || fallbackStateTone === "bad" ? "bad" : (fallbackStateTone === "warn" || !connected ? "warn" : ""));
       setValue("Temp", isFinite(tempC) ? tempC.toFixed(1) + "°C" : "--", tempC >= 75 ? "bad" : (tempC >= 60 ? "warn" : ""));
       const known = value=>value == null ? null : !!Number(value);
@@ -1804,8 +1814,9 @@
       recordStatusTrend({
         stage:id, connected:!!connected, rate:hasRate ? linkRate : NaN, volts:hasVolts ? batteryV : NaN,
         pct:hasPct ? Math.max(0, Math.min(100, batteryPct)) : NaN, temp:tempC, storage:storagePercent,
-        arm:armRaw == null ? NaN : (Number(armRaw) ? 1 : 0), storageInfo,
+        arm:arm.physical == null ? NaN : (arm.physical ? 1 : 0), storageInfo,
         flags:{
+          armText:arm.text, armLock:arm.lock, armOn:arm.on,
           route:!connected ? "" : simEnabled ? "시뮬레이션" : stageTelemetryModeActive ? "A.I LINK" : serialConnected ? "USB" : (wsConnected || connOk) ? "Wi-Fi" : "",
           rssi:rssi > -126 && rssi < 0 ? rssi : NaN, loss:loss >= 0 ? loss / 10 : NaN,
           igniter:known(data && (data.ic ?? data.icOn)),
@@ -1901,9 +1912,18 @@
     const I18N = (typeof window !== "undefined" && window.FLASH7_I18N) ? window.FLASH7_I18N : {ko:{}, en:{}};
 
     let currentLang = "ko";
+    // How to end a lockout, for "{restart}" in the texts. Nobody has to walk to the rocket for it, but in the air a
+    // restart would miss the ejections.
+    function lockoutRestartAdvice(){
+      const ko = currentLang !== "en";
+      if(hasRocketLeftPad() && !flightRecord.landed) return ko ? "착지한 뒤 보드를 재시작하세요." : "Restart the board after the landing.";
+      const place = "(제어 센터 → " + (isDesktopLayout() ? "장치" : "기체 제어") + " → 재부팅)";
+      return ko ? "보드를 재시작하세요" + place + "." : "Restart the board " + place + ".";
+    }
     function t(key, vars){
       const dict = I18N[currentLang] || I18N.ko;
       let text = dict[key] || I18N.ko[key] || key;
+      if(text.includes("{restart}")) text = text.replace("{restart}", lockoutRestartAdvice());
       if(vars){
         text = text.replace(/\{(\w+)\}/g, (_, name)=>(
           (vars[name] !== undefined && vars[name] !== null) ? String(vars[name]) : ""
@@ -2899,7 +2919,7 @@
           severity:"critical",
           title:"릴레이 LOCKOUT",
           sub:"비정상 릴레이 HIGH가 감지되었습니다.",
-          detail:"제어가 차단되었습니다.\n릴레이, 배선, 드라이버 쇼트 여부를 확인한 뒤 보드를 재시작하세요."
+          detail:"제어가 차단되었습니다.\n" + t("lockoutModalNote")
         };
       }
       if(c === "WS_BACKPRESSURE"){
@@ -2950,7 +2970,7 @@
           severity:"critical",
           title:"LOCKOUT 상태",
           sub:"제어가 차단되었습니다.",
-          detail:"비정상 릴레이 HIGH 또는 안전 오류가 감지되었습니다.\n릴레이, 배선, 드라이버 쇼트 여부를 확인하고 보드를 재시작하세요."
+          detail:"비정상 릴레이 HIGH 또는 안전 오류가 감지되었습니다.\n" + t("lockoutModalNote")
         });
       }
       if(!connOk && !simEnabled){
@@ -4071,7 +4091,7 @@
       }
       return accU;
     }
-    function getSimPitchTarget(tFlight, {burnSec, padPitchDeg}){
+    function getSimPitchTarget(tFlight, {araeaFlight, burnSec, padPitchDeg}){
       const burnActive = tFlight < burnSec;
       const speedH = Math.hypot(simState.velE, simState.velN);
       const pathPitchDeg = Math.atan2(simState.velU, Math.max(0.1, speedH)) * RAD_TO_DEG;
@@ -4081,6 +4101,8 @@
       }else if(burnActive){
         const u = clampLocal(tFlight / Math.max(0.5, burnSec), 0, 1);
         pitchTarget = padPitchDeg - (0.35 * Math.pow(u, 1.05));
+      }else if(araeaFlight && !simState.drogueDeployed){
+        pitchTarget = getAraeaFlightPathAngleDeg(simState.velU);
       }else if(!simState.mainDeployed){
         pitchTarget = clampLocal(pathPitchDeg + (simState.velU > 0 ? 0.4 : -0.2), 78, 89.2);
       }else{
@@ -4187,7 +4209,8 @@
       }
 
       const pitchTarget = getSimPitchTarget(tFlight, profile);
-      const pitchSmooth = simState.mainDeployed ? 2.6 : 3.2;
+      // Under the Drogue the booster swings up from lying to hanging, which takes longer than following the path.
+      const pitchSmooth = simState.mainDeployed ? 2.6 : (araeaFlight && simState.drogueDeployed ? 1.6 : 3.2);
       simState.pitchDeg += (pitchTarget - simState.pitchDeg) * clampLocal(stepDt * pitchSmooth, 0, 1);
 
       if(simState.landed){
@@ -4450,7 +4473,7 @@
         chip_temp_ok:1,
         s: araeaFlight ? 1 : (hasFlight ? 0 : 1),
         ic: 1,
-        r: simState.st === 2 ? 1 : 0,
+        r: (simState.st === 2 ? 1 : 0) | (araeaFlight ? getAraeaSimulationOutputs(simState, now) : 0),
         st: simState.st,
         td: simTd,
         uw:simState.missionStandby ? 1 : 0,

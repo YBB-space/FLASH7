@@ -31,6 +31,16 @@ assert.equal(history.length,18);
 // Text: "title\nbody", a click puts a normal card away, and failure codes never reach the user.
 animated=false;show('USB로 연결하지 못했습니다\n케이블을 확인하세요.','error');const plain=toasts.children[0];assert.equal(plain._parts.title.textContent,'USB로 연결하지 못했습니다');assert.equal(plain._parts.text.textContent,'케이블을 확인하세요.');assert.deepEqual([...history.at(-1)].slice(0,3),['케이블을 확인하세요.','error','USB로 연결하지 못했습니다']);
 assert.ok(plain._parts.path.d.length>20);const icons=vm.runInContext('Object.keys(NOTICE_ICONS)',c);assert.deepEqual([...icons].sort(),['error','ignite','info','success','warn']);plain.listeners.click();assert.equal(toasts.children.length,0);show('본문','info',{title:'직접 정한 제목'});assert.equal(toasts.children[0]._parts.title.textContent,'직접 정한 제목');
+// A lockout ends with a restart of the board: the notice names the way to the button of this screen, but never while the rocket is in the air.
+{const shell=fs.readFileSync('scripts/flash7-shell.js','utf8'),pick=name=>shell.match(new RegExp('^    function '+name+'\\([\\s\\S]*?^    \\}\\n','m'))[0];
+ Object.assign(c,{currentLang:'ko',leftPad:false,desktop:true,flightRecord:{landed:false},hasRocketLeftPad:()=>c.leftPad,isDesktopLayout:()=>c.desktop});
+ vm.runInContext(fs.readFileSync('scripts/flash7-i18n.js','utf8')+';var I18N=window.FLASH7_I18N;'+pick('lockoutRestartAdvice')+pick('t'),c);
+ const notice=(set={},key='lockoutCmdDenied')=>{Object.assign(c,{leftPad:false,desktop:true,currentLang:'ko',flightRecord:{landed:false}},set);return c.t(key,{name:'CH2'}).split('\n').pop();};
+ assert.equal(notice(),'CH2 출력 이상입니다. 보드를 재시작하세요(제어 센터 → 장치 → 재부팅).');assert.match(notice({desktop:false}),/제어 센터 → 기체 제어 → 재부팅/);assert.match(notice({currentLang:'en'}),/^CH2 output fault\. Restart the board \(/);
+ assert.equal(notice({leftPad:true}),'CH2 출력 이상입니다. 착지한 뒤 보드를 재시작하세요.');assert.match(notice({leftPad:true,flightRecord:{landed:true}}),/재부팅\)\.$/);
+ for(const key of ['alarmRelayLockout','lockoutDetectedToastShort','lockoutNoControl','lockoutControlDenied','lockoutAbortDenied','lockoutModalNote'])for(const currentLang of ['ko','en'])assert.match(notice({currentLang},key),/재부팅\)\.$/,key);
+ notice();assert.match(c.noticeReason('LOCKOUT'),/재부팅\)\.$/);
+ const centre=fs.readFileSync('ui/shared/control-center.html','utf8');for(const label of ['>장치</button>','<strong>기체 제어</strong>','<span>재부팅</span>'])assert.ok(centre.includes(label),'the notices name '+label);}
 for(const code of ['','NO_CONFIRM','SERIAL_WRITE_FAIL','SERIAL_DISCONNECTED','SERIAL_TX_DISABLED','SERIAL_CHUNK_MISMATCH','HTTP_TIMEOUT','LOCKOUT','SAFETY_MODE','UNKNOWN',undefined])assert.doesNotMatch(c.noticeReason(code),/[A-Z]{3,}_|UNKNOWN/,String(code));
 assert.match(c.noticeReason('HTTP 500'),/\(HTTP 500\)$/);assert.equal(c.noticeReason('시트에 데이터가 없습니다.'),'시트에 데이터가 없습니다.');
 // Every notice in the source: a short title without a full stop, no raw reason glued to it.

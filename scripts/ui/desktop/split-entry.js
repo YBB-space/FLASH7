@@ -40,14 +40,26 @@ function closeDesktopSplitLink(){
   if(badge) badge.textContent = "화면 연결";
 }
 
-function buildDesktopSplitQuickData(snapshot, values){
+// The angles of the main 3D view: the board's own, or the app's estimate when the board has none. The zero setting of
+// that view belongs to boards, not to the simulation. Unknown angles are null.
+function readDesktopSplitAttitude(data, derived){
+  const read = (...fields)=>readFirstFiniteLinkMetric(...fields);
+  const own = [read(data.gr, data.gyro_roll_deg, data.roll_deg), read(data.gp, data.gyro_pitch_deg, data.pitch_deg),
+    read(data.gyw, data.gyro_yaw_deg, data.yaw_deg)];
+  const fromBoard = stageTelemetryModeActive || (Number(data.ga ?? data.gyro_att_ok ?? 0) !== 0 && own.every(Number.isFinite));
+  const angles = fromBoard ? own : (gyroAttitudeReady && derived ? [derived.rollDeg, derived.pitchDeg, derived.yawDeg] : []);
+  const simulated = flightRecordSource() === "sim";
+  return [getGyroDisplayRollDeg, getGyroDisplayPitchDeg, getGyroDisplayYawDeg].map((display, index)=>
+    Number.isFinite(angles[index]) ? (simulated ? angles[index] : display(angles[index])) : null);
+}
+
+function buildDesktopSplitQuickData(snapshot, values, singleStage){
   const data = getActiveGyroTelemetryData(snapshot.sample) || {};
   const read = (...fields)=>readFirstFiniteLinkMetric(...fields);
   const text = (node, fallback)=>node?.textContent?.trim() || fallback;
-  const arm = read(data.sp, data.physical_arm, data.s, data.sw);
-  const lock = read(data.al, data.arm_lock);
-  const relays = read(data.r, data.rly);
-  const channels = Number.isFinite(relays) ? [1,2,3,4].filter(channel=>(relays & (1 << (channel-1))) !== 0).map(channel=>"CH"+channel) : [];
+  const arm = readArmDisplay(data);
+  // One stage: the DROGUE and MAIN chips keep an output that was on. The PYRO cell of two stages shows the present state.
+  const outputs = data.r ?? data.rly, fired = singleStage ? getFiredPyroOutputs() : 0;
   const ready = read(data.storage_ready, data.spi_flash_ready, data.sd_ready, data.sr);
   const delay = read(data.ignition_delay_ms, data.ignitionDelayMs);
   const delayValid = data.ignition_delay_valid == null || Number(data.ignition_delay_valid) !== 0;
@@ -56,19 +68,15 @@ function buildDesktopSplitQuickData(snapshot, values){
   const rate = read(data.stage_rx_hz, data.rx_hz, data.fl_rx_hz, data.flash_link_rx_hz,
     stageTelemetryModeActive ? null : rxHzWindow);
   const power = read(data.bp, data.batt_pct, data.battery_pct);
-  const derived = stageTelemetryModeActive ? {} : (snapshot.derived || {});
-  const attitude = [read(data.gr, data.gyro_roll_deg, data.roll_deg, derived.rollDeg),
-    read(data.gp, data.gyro_pitch_deg, data.pitch_deg, derived.pitchDeg),
-    read(data.gyw, data.gyro_yaw_deg, data.yaw_deg, derived.yawDeg)];
   return {
     connection:values.connected ? "CONNECTED" + (Number.isFinite(rate) ? " · " + Math.round(Math.max(0,rate)) + " Hz" : "") : "DISCONNECTED",
     chip:Number.isFinite(chip) && (chipOk == null || Number(chipOk) !== 0) ? chip.toFixed(1)+"°C" : (stageTelemetryModeActive ? "--°C" : text(el.chipTempStatus,"--°C")),
     power:Number.isFinite(power) ? Math.round(Math.max(0,Math.min(100,power)))+"%" : (stageTelemetryModeActive ? "N" : text(el.batteryStatus,"N")),
     storage:Number.isFinite(ready) ? (ready ? "READY" : "NOT READY") : "--",
     delaySeconds:delayValid && Number.isFinite(delay) && delay >= 0 && delay < 4294967295 ? delay/1000 : null,
-    arm:Number.isFinite(arm) ? (arm ? "ON" : "OFF") : "--", armLocked:Number.isFinite(lock) && lock !== 0,
-    pyro:Number.isFinite(relays) ? (channels.length ? channels.join(", ") : "ALL OFF") : "--",
-    attitude:attitude.map(value=>Number.isFinite(value) ? value : null)
+    arm:arm.lock ? arm.value : arm.text, armLocked:!!arm.lock,
+    pyro:readPyroDisplay(fired ? outputs | fired : outputs, lockoutLatched && !stageTelemetryModeActive, ", ").text,
+    attitude:readDesktopSplitAttitude(data, snapshot.derived)
   };
 }
 
@@ -130,8 +138,8 @@ function buildDesktopMissionTimeline(data, options = {}){
 function buildDesktopSplitSnapshot(includeHistory = false){
   const snapshot = window.Flash7.telemetryStore.getSnapshot();
   const derived = snapshot.derived || {};
-  const araea = simEnabled && !isReplayDataSourceActive && !isReplayScreenActive &&
-    snapshot.sample?.simulation_profile === "araea_i_10000ft";
+  const simulation = flightRecordSource() === "sim";
+  const araeaProfile = snapshot.sample?.simulation_profile === "araea_i_10000ft", araea = simulation && araeaProfile;
   const values = buildCameraHudStageValues({
     connected:!!(simEnabled || connOk || serialConnected || wsConnected || isReplayDataSourceActive),
     altitudeM:derived.altitudeM, speedMps:derived.speedMps, gforceG:derived.totalAccelG,
@@ -140,17 +148,17 @@ function buildDesktopSplitSnapshot(includeHistory = false){
   const rates = readCameraGyroRates(getActiveGyroTelemetryData(snapshot.sample));
   const selected = stageTelemetryModeActive ? stageTelemetryStore[cameraHudActiveStageId] : null;
   const hasData = !stageTelemetryModeActive || !!selected?.valid;
-  const singleStage = snapshot.sample?.simulation_profile === "araea_i_10000ft" || isSingleStageMission();
+  const singleStage = araeaProfile || isSingleStageMission();
   const finite = value=>hasData && value != null && Number.isFinite(Number(value)) ? Number(value) : null;
   return {
     receivedAt:snapshot.receivedAt || 0, source:snapshot.source || "",
-    simulation:!!simEnabled && !isReplayDataSourceActive && !isReplayScreenActive,
+    simulation,
     stageId:values.stageId || derived.stageId || 1, connected:!!values.connected,
     mission:(el.missionName?.value || selectedMotorName || DEFAULT_MISSION_NAME).trim(),
     state:values.stateText || "--", countdown:(el.cameraHudTimerTag?.textContent || "T-") + " " + (el.cameraHudCountdown?.textContent || "00:00"),
     altitude:finite(values.altitudeM), speed:finite(values.speedMps),
     mach:getFlightMach(finite(values.speedMps),finite(values.altitudeM)), gforce:finite(values.gforceG),
-    gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values),
+    gyro:rates.map(finite), quick:buildDesktopSplitQuickData(snapshot,values,singleStage),
     timeline:buildDesktopMissionTimeline(Object.assign({},getActiveGyroTelemetryData(snapshot.sample),values),{
       available:hasData && !!values.connected,
       singleStage,

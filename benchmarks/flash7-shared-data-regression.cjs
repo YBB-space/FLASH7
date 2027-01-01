@@ -142,6 +142,8 @@ function sampleFields(){
  const on=c.readBoardSwitches({s:1,ic:1,r:3,sm:1,al:0});assert.deepEqual([on.swOn,on.icOn,on.relayMask,on.sm,on.armLockOn,on.physicalArmOn],[true,true,3,1,false,true]);
  const locked=c.readBoardSwitches({s:0,ic:0,al:1,sp:0});assert.deepEqual([locked.swOn,locked.armLockOn,locked.physicalArmKnown,locked.physicalArmOn],[true,true,true,false],'a locked ARM counts as on while the real switch is off');
  c.latestTelemetry={sw:1,ic:1,rly:2};const kept=c.readBoardSwitches({s:'?',ic:'?',r:'?'});assert.deepEqual([kept.swOn,kept.icOn,kept.icKnown,kept.relayMask],[true,true,false,2],'unreadable values keep the previous ones');
+ const left=c.readBoardSwitches({});assert.deepEqual([left.swOn,left.icOn,left.icKnown,left.relayMask,left.physicalArmKnown],[true,true,false,2,false],'so do values that the board left out');
+ c.latestTelemetry=null;const none=c.readBoardSwitches({});assert.deepEqual([none.swOn,none.icOn,none.icKnown,none.relayMask],[false,false,false,0],'nothing counts as connected before it was reported');
  assert.deepEqual([0,61234,-5].map(c.formatSequenceClock),['00:00:00','01:01:23','00:00:00']);
 }
 

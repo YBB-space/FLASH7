@@ -1501,8 +1501,9 @@
       const type = String(then.type || "");
       const blockNo = Math.max(1, Number(item.blockIndex) + 1);
       const ch = Math.max(1, Math.round(Number(then.channel || 1)));
-      const applyHardware = !!(item && item.applyHardware);
       const isReplayItem = !!(item && item.isReplay);
+      // Actions go to the simulated board only. In flight the board runs its own mission.
+      const simulated = simEnabled && !isReplayItem;
       const logTag = isReplayItem ? "RPL-MSN" : "MSN";
       const logPrefix = isReplayItem ? "Replay" : "Mission";
       if(type === "servo"){
@@ -1510,13 +1511,9 @@
         const servoHwCh = mapServoUiToHwChannel(servoCh);
         const angle = clampServoAngle(then.angle);
         setServoUiAngle(servoCh, angle);
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/servo?ch=" + servoHwCh + "&deg=" + angle, ser:"SERVO " + servoHwCh + " " + angle}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "° (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "°", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "°", logTag);
         }else{
           addLogLine("Replay block #" + blockNo + " → SERVO CH" + servoCh + " = " + angle + "°", logTag);
         }
@@ -1525,13 +1522,9 @@
       if(type === "pyro"){
         const pyroCh = normalizePyroChannel(ch, 1);
         const durationMs = Math.max(10, Math.round(Number(then.durationMs || 300)));
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/pyro_test?ch=" + pyroCh + "&ms=" + durationMs, ser:"PYRO " + pyroCh + " " + durationMs}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms", logTag);
         }else{
           addLogLine("Replay block #" + blockNo + " → PYRO CH" + pyroCh + " for " + durationMs + "ms", logTag);
         }
@@ -1539,13 +1532,9 @@
       }
       if(type === "buzzer"){
         const hz = Math.max(1, Math.min(10000, Math.round(Number(then.value || then.hz || 2000))));
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/buzzer?hz=" + hz, ser:"BEEP " + hz}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → BUZZER " + hz + "Hz (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → BUZZER " + hz + "Hz", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → BUZZER " + hz + "Hz", logTag);
         }else{
           playTone(hz, 220, 0);
           addLogLine("Replay block #" + blockNo + " → BUZZER " + hz + "Hz", logTag);
@@ -1553,7 +1542,7 @@
         return;
       }
       if(type === "find_buzzer"){
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/buzzer?pattern=find", ser:"FIND_BUZZER"}, false);
           addLogLine("Mission block #" + blockNo + " → FIND_BUZZER pattern", logTag);
         }else{
@@ -1565,13 +1554,9 @@
         return;
       }
       if(type === "notone"){
-        if(applyHardware){
+        if(simulated){
           sendCommand({http:"/buzzer_stop", ser:"NOTONE"}, false);
-          if(isReplayItem){
-            addLogLine("Replay block #" + blockNo + " → NOTONE (HW)", logTag);
-          }else{
-            addLogLine("Mission block #" + blockNo + " → NOTONE", logTag);
-          }
+          addLogLine("Mission block #" + blockNo + " → NOTONE", logTag);
         }else{
           addLogLine("Replay block #" + blockNo + " → NOTONE", logTag);
         }
@@ -1740,8 +1725,6 @@
           blockIndex: i,
           execAtMs: sampleTimeMs + delayMs,
           then: block.then || {},
-          // Replay must never drive real hardware by accident.
-          applyHardware: !isReplay,
           isReplay: isReplay
         });
         if(block.once) state.fired = true;

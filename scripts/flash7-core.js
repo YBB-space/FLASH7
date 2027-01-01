@@ -2943,7 +2943,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const dtSec = lastMs > 0 ? (now - lastMs) / 1000 : 0;
       if(isFinite(dtSec) && dtSec >= 0.005 && dtSec < 1.5 &&
          isFinite(gyroPathState.fusionBaroLastM)){
-        const maxVerticalSpeed = phase === FLIGHT_PHASES.POWERED_FLIGHT ? 520 : 260;
+        // ARAEA-I is still at about 300 m/s when it starts to coast.
+        const maxVerticalSpeed = phase === FLIGHT_PHASES.POWERED_FLIGHT || phase === FLIGHT_PHASES.COASTING ? 520 : 260;
         const maxDeltaM = 8 + (maxVerticalSpeed * dtSec);
         if(Math.abs(relativeAlt - gyroPathState.fusionBaroLastM) > maxDeltaM){
           return false;
@@ -3896,9 +3897,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const scaleY = gyroPathState.renderScaleY;
       let primary = stageTelemetryModeActive ? gyroStagePathStates[1].uiAttitudeQuat : null;
       let secondary = stageTelemetryModeActive ? gyroStagePathStates[2].uiAttitudeQuat : null;
-      if(scene.launchPadActive){
-        positionGyroLaunchPadPath(pathRender, scaleY);
-        primary = simState.flightStartMs == null
+      if(scene.launchPadActive) positionGyroLaunchPadPath(pathRender, scaleY);
+      // Every simulation counts its pitch from the horizon; a board counts it from upright.
+      if(flightRecordSource() === "sim"){
+        primary = scene.launchPadActive && simState.flightStartMs == null
           ? getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg, GYRO_LAUNCH_RAIL.headingDeg, 0)
           : getGyroLaunchVehicleQuat(simState.pitchDeg, simState.yawDeg, simState.rollDeg);
       }

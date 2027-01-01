@@ -12,7 +12,7 @@ const FLIGHT_RECORD = Object.freeze({
 });
 function createFlightRecord(source = ""){
   return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null, padAltitudeM:null,
-    inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0,
+    inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0, firedOutputs:0,
     descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
 }
 let flightRecord = createFlightRecord();
@@ -31,20 +31,27 @@ function checkFlightDescent(record, now){
 
 // Clears the flight, not what is known about the board: its last state, its signals and where it stands.
 function clearFlightRecord(){
-  const {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM} = flightRecord;
-  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM});
+  const {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM, firedOutputs} = flightRecord;
+  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM, firedOutputs});
 }
 
 // One received sample as plain values; unknown ones are null. "now" is the clock of the source (recorded time in a replay).
-function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, verticalSpeedMps, boardApogeeM, position, primary, secondary, channel, singleStage}){
+function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, verticalSpeedMps, boardApogeeM, position, primary, secondary, channel, outputs = 0, singleStage}){
   if(flightRecord.source !== source) flightRecord = createFlightRecord(source);
   const previous = flightRecord, first = previous.seenMs == null, late = first || now - previous.seenMs > FLIGHT_RECORD.gapMs;
   const used = previous.inFlight || previous.launchMs != null || !!previous.drogue || !!previous.main;
   const ignition = st === 2 && previous.st !== 2, liftoff = phase === 1 && previous.phase === 0;
+  const uncounted = ignition && previous.st !== 1, simulationEnded = source === "sim" && st === 0 && phase === 0 && previous.inFlight;
   // A new flight starts with a countdown, or with ignition or lift-off when the igniter is not fired by the app.
-  if(used && (st === 1 || (ignition && previous.st !== 1) || (liftoff && (previous.landed || previous.drogue)) ||
-     (source === "sim" && st === 0 && phase === 0 && previous.inFlight))) clearFlightRecord();
+  if(used && (st === 1 || uncounted || (liftoff && (previous.landed || previous.drogue)) || simulationEnded)) clearFlightRecord();
   const record = flightRecord;
+
+  // A pyro output that was on stays known until the next start, so that a test on the ground is not taken for an
+  // ejection of the flight after it. Lift-off is a start only without a sequence of the app: what fired during the
+  // countdown has to stay visible.
+  const started = (st === 1 && previous.st !== 1) || uncounted || simulationEnded ||
+    (phase >= 1 && previous.phase === 0 && previous.st === 0);
+  record.firedOutputs = (started ? 0 : record.firedOutputs) | outputs;
 
   if(record.launchMs == null && !late && (ignition || liftoff)) record.launchMs = now;
   if(phase === 0 && position) record.padCandidate = position;
@@ -97,6 +104,7 @@ function recordFlightTelemetry(data, motionData, {now, st, phaseInfo, altitudeM,
   updateFlightRecord({
     source:flightRecordSource(), now, st, phase:phase < 0 ? null : phase, singleStage, channel,
     altitudeM:finite(altitudeM), speedMps:finite(speedMps), boardApogeeM:finite(motionData.apogee_m),
+    outputs:Math.max(0, finite(signals.r ?? signals.rly) ?? 0),
     verticalSpeedMps:finite(Number.isFinite(reportedRate) ? reportedRate : phaseInfo?.verticalSpeedMps),
     position:geo ? {lat:geo.lat, lon:geo.lon, altM:finite(geo.alt)} : null,
     primary:report.primary || channel > 0 || (!singleStage && missionAlarmSignalsPrimaryDeployment(signals)),
@@ -114,6 +122,11 @@ function calculateFlightMach(record, speedMps, altitudeM){
 function getFlightMach(speedMps, altitudeM){
   if(speedMps == null) return null;
   return calculateFlightMach(flightRecord.source === flightRecordSource() ? flightRecord : createFlightRecord(), speedMps, altitudeM);
+}
+
+// Bit mask of the pyro outputs that were on since the last start, also in a test on the ground.
+function getFiredPyroOutputs(){
+  return flightRecord.source === flightRecordSource() ? flightRecord.firedOutputs : 0;
 }
 
 // Part of the display snapshot. null before the flight and when the record belongs to another data source.

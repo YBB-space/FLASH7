@@ -13,7 +13,6 @@
     const REBOOT_RECOVERY_POLL_MS = 650;
     const REBOOT_RECOVERY_FIRST_PING_MS = 900;
     const REBOOT_RECOVERY_PING_TIMEOUT_MS = 800;
-    const REBOOT_RECOVERY_HARD_RELOAD_MS = 10000;
     const LOADCELL_SERIAL_REPLY_TIMEOUT_MS = 3000;
     const GYRO_ZERO_SERIAL_REPLY_TIMEOUT_MS = 3200;
     const LOADCELL_CALIBRATION_SUPPORTED = true;
@@ -617,6 +616,7 @@
       loadcellWarningMode = "";
     }
     async function sendGyroZeroCommand(path){
+      if(simEnabled) return {ok:true, reason:"SIM"};
       if(serialEnabled){
         if(!serialConnected || !serialWriter){
           return {ok:false, reason:"SERIAL_DISCONNECTED"};
@@ -636,6 +636,7 @@
       return await sendBoardActionHttp(path);
     }
     async function sendCalibrationCommand(path, ackPrefix){
+      if(simEnabled) return {ok:true, reason:"SIM"};
       if(serialEnabled){
         if(!serialConnected || !serialWriter){
           return {ok:false, reason:"SERIAL_DISCONNECTED"};
@@ -660,6 +661,7 @@
       }catch(e){ return {ok:false, reason:e && e.message ? e.message : "NETWORK_ERROR"}; }
     }
     async function runIntelligentCalibration(){
+      if(refuseCommand("/baro_reference")) return;
       const status = el.intelligentCalibrationStatus;
       const button = el.intelligentCalibrationRunBtn;
       const geo = getLatestIntelligentCalibrationGeo();
@@ -799,6 +801,7 @@
         showToast(t("loadcellResetSuccessToast"), "success");
         return;
       }
+      if(refuseCommand("/reset")) return; // the board starts again afterwards
       const result = await sendLoadcellCommand("/loadcell_reset", "RESET");
       if(result.ok){
         applyResetState();
@@ -924,8 +927,6 @@
       pyroControlSelectedChannel = normalizePyroChannel(channel, pyroControlSelectedChannel || 1);
       markActiveButtons(document.querySelectorAll("[data-pyro-modal-channel]"), (button)=>
         normalizePyroChannel(button.getAttribute("data-pyro-modal-channel"), 1) === pyroControlSelectedChannel, "aria-pressed");
-      const channelName = document.getElementById("pyroControlChannelName");
-      if(channelName) channelName.textContent = "CH" + pyroControlSelectedChannel;
       if(el.pyroControlRunBtn){
         const label = el.pyroControlRunBtn.querySelector("span");
         if(label) label.textContent = pyroChannelLabel(pyroControlSelectedChannel) + " 동작";
@@ -1125,7 +1126,6 @@
         rebootRecoveryTimer = null;
       }
       rebootRecoveryInFlight = false;
-      rebootRecoveryReloaded = false;
     }
     function scheduleRebootRecoveryLoop(delayMs){
       if(!rebootConfirmWaiting) return;
@@ -1180,19 +1180,6 @@
             }
             updateData().catch(()=>{});
           }
-        }
-
-        if(
-          rebootConfirmWaiting &&
-          !wsConnected &&
-          elapsed >= REBOOT_RECOVERY_HARD_RELOAD_MS &&
-          !rebootRecoveryReloaded
-        ){
-          rebootRecoveryReloaded = true;
-          addLogLine("재부팅 후 자동 복구: UI 새로고침 차단, 연결 재시도 유지", "NET");
-          showToast("보드에 다시 연결하는 중입니다\n새로고침하지 않아도 됩니다.", "info", {key:"reboot-no-reload", duration:5000});
-          scheduleRebootRecoveryLoop(REBOOT_RECOVERY_POLL_MS);
-          return;
         }
       }finally{
         rebootRecoveryInFlight = false;

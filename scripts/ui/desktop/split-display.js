@@ -101,6 +101,8 @@ function createSplitRecoveryPanel(root){
     value.textContent = formatFlashLinkChartValue(linkQuality.current[linkQuality.metric],definition);
   }
   const releaseChartControls = bindCameraChartControls(draw);
+  const attitudeView = window.Flash7.attitudeView.create(document.getElementById("splitAttitudeView"));
+  const redraw = ()=>{ draw();attitudeView.redraw(); };
   const qualityRoot = document.querySelector(".split-monitor-systems");
   function chooseLinkMetric(event){
     const button = event.target.closest("[data-split-link-metric]");
@@ -135,14 +137,34 @@ function createSplitRecoveryPanel(root){
     write("splitLink1Rate",format(quality.current.hz,0));
   }
 
+  // The two ejection outputs of ARAEA-I (ARAEA_PYRO in flash7-shell.js), from the text of readPyroDisplay. ON means
+  // that the output was on since the last start, so it stays without a connection. OFF is then unknown.
+  let lastPyro = null;
+  function applyPyroOutputs(pyro, connected){
+    lastPyro = pyro;
+    const outputs = (pyro || "--").split(", "), other = !connected || outputs[0] === "--" ? "--" : outputs[0] === "ERROR" ? "ERR" : "OFF";
+    for(const [id,channel] of [["splitQuickDroguePyro","CH2"],["splitQuickMainPyro","CH3"]]){
+      const state = outputs.includes(channel) ? "ON" : other;
+      const chip = document.getElementById(id).parentNode;
+      write(id, state);
+      chip.classList.toggle("is-on", state === "ON");
+      chip.classList.toggle("is-error", state === "ERR");
+    }
+  }
+  // "OFF (BOARD ON)": the switch and, smaller, why ARM is on all the same.
+  function applyArm(arm, locked){
+    const [value, note = ""] = (arm || "--").split(/ (?=\()/);
+    write("splitQuickArm", value);
+    write("splitQuickArmNote", locked ? "(LOCK ON)" : note);
+  }
   // Only two-stage missions have a separation step. With one stage the panels name the rocket instead of a stage.
   function applyMissionStages(snapshot){
     const steps = snapshot.timeline?.steps, single = Array.isArray(steps) && steps.length > 0 && !steps.includes("separation");
     linkQuality.singleStage = single;
     write("splitDisplayStage", single ? "DISPLAY 02" : "STAGE " + snapshot.stageId + " · DISPLAY 02");
     write("splitLinkStage", single ? "ROCKET" : "STAGE 1");
-    // The app does not fire the motor of a one-stage rocket, so there is no delay to show.
-    document.getElementById("splitQuickDetails").classList.toggle("has-delay", !single);
+    // One stage: the app does not fire the motor, and the header shows the two ejection outputs by name.
+    document.getElementById("splitQuickData").classList.toggle("is-two-stage", !single);
   }
   function apply(snapshot){
     if(!snapshot || !Array.isArray(snapshot.gyro)) return;
@@ -156,15 +178,17 @@ function createSplitRecoveryPanel(root){
     write("splitDisplayAltitude", format(snapshot.altitude,1));
     write("splitDisplaySpeed", format(snapshot.speed,1));
     write("splitDisplayMach", typeof snapshot.mach === "number" ? "Mach " + format(snapshot.mach,2) : "");
-    write("splitDisplayGforce", format(snapshot.gforce,2));
+    write("splitDisplayGforce", format(snapshot.gforce,2));write("splitDisplayTotalG", format(snapshot.gforce,2));
     const quick = snapshot.quick || {};
     write("splitQuickConnectionText",quick.connection || "DISCONNECTED");
     document.getElementById("splitQuickConnection").classList.toggle("is-connected",!!snapshot.connected);
     write("splitQuickChip",quick.chip || "--°C");write("splitQuickPower",quick.power || "N");
     write("splitQuickStorage",quick.storage || "--");
-    write("splitQuickDelay",format(quick.delaySeconds,2));write("splitQuickArm",quick.arm || "--");write("splitQuickPyro",quick.pyro || "--");
-    document.getElementById("splitQuickArmLock").hidden = !quick.armLocked;
+    write("splitQuickDelay",format(quick.delaySeconds,2));write("splitQuickPyro",quick.pyro || "--");
+    applyArm(quick.arm, quick.armLocked);
+    applyPyroOutputs(quick.pyro, !!snapshot.connected);
     ["X","Y","Z"].forEach((axis,index)=>write("splitQuickAttitude"+axis,format(quick.attitude?.[index],1)));
+    attitudeView.update(quick.attitude, {elevation:!!snapshot.simulation, stale:!snapshot.connected});
     applyLinkQuality(snapshot.linkQuality);
     updateRecovery(snapshot.flightRecord, linkQuality.singleStage);
     ["X","Y","Z"].forEach((axis,index)=>write("splitDisplayGyro"+axis,format(snapshot.gyro[index],1)));
@@ -235,9 +259,10 @@ function createSplitRecoveryPanel(root){
     clearInterval(heartbeat);
     discovery?.close();
     releaseChartControls();
+    attitudeView.dispose();
     qualityRoot.removeEventListener("click",chooseLinkMetric);
     if(link){ link.send("closed");link.close(); }
-    window.removeEventListener("resize",draw);
+    window.removeEventListener("resize",redraw);
     window.removeEventListener("pagehide",suspend);
     window.removeEventListener("pageshow",restored);
   }
@@ -250,7 +275,7 @@ function createSplitRecoveryPanel(root){
     offers.clear();disconnected();
   }
   function restored(event){if(event.persisted&&!document.body.classList.contains("online-mission-viewer")) resume();}
-  window.addEventListener("resize",draw);
+  window.addEventListener("resize",redraw);
   window.addEventListener("pagehide",suspend);
   window.addEventListener("pageshow",restored);
   function resume(){
@@ -272,12 +297,37 @@ function createSplitRecoveryPanel(root){
       write("splitDisplayWaitCopy", "같은 브라우저의 메인 화면에서 보조 화면 열기를 눌러주세요.");
     }
   }
+  // The online viewer feeds this screen from the relay instead of the session link.
+  function clearHistory(){
+    Object.values(history).forEach(values=>{ values.length = 0; });
+    activeStage = 0;lastSample = 0;
+  }
+  function clearDisplay(){
+    clearHistory();
+    linkQuality.samples = [];linkQuality.current = {};
+    updateRecovery(null, linkQuality.singleStage);
+    applyPyroOutputs(null, false);
+    attitudeView.update(null);
+    draw();
+  }
+  function seedHistory(points){
+    clearHistory();
+    const latest = points.at(-1)?.telemetry;
+    for(const {telemetry:sample} of points.filter(point=>point.telemetry?.stageId === latest?.stageId).slice(-SPLIT_DISPLAY_HISTORY_LIMIT)){
+      const values = [sample.altitude,sample.speed,sample.gforce,...sample.gyro,sample.receivedAt];
+      Object.keys(history).forEach((key,index)=>history[key].push(values[index]));
+    }
+    activeStage = latest?.stageId || 0;lastSample = latest?.receivedAt || 0;
+    draw();
+  }
+  function markStale(){
+    write("splitDisplayConnection", "수신 끊김 · 마지막 수신값");
+    write("splitQuickConnectionText", "DISCONNECTED");
+    document.getElementById("splitQuickConnection").classList.remove("is-connected");
+    applyPyroOutputs(lastPyro, false);
+    attitudeView.fade();
+  }
   if(document.body.classList.contains("online-mission-viewer")){
-    window.Flash7=window.Flash7||{};
-    window.Flash7.remoteTelemetry={apply,clear(){Object.values(history).forEach(values=>{values.length=0;});linkQuality.samples=[];linkQuality.current={};activeStage=0;lastSample=0;updateRecovery(null,linkQuality.singleStage);draw();},seed(points){
-      Object.values(history).forEach(values=>{values.length=0;});
-      const stage=points.at(-1)?.telemetry?.stageId;
-      points.filter(point=>point.telemetry?.stageId===stage).slice(-SPLIT_DISPLAY_HISTORY_LIMIT).forEach(point=>{const s=point.telemetry,values=[s.altitude,s.speed,s.gforce,...s.gyro,s.receivedAt];Object.keys(history).forEach((key,index)=>history[key].push(values[index]));});activeStage=stage||0;lastSample=points.at(-1)?.telemetry?.receivedAt||0;draw();
-    },stale(){write("splitDisplayConnection","수신 끊김 · 마지막 수신값");write("splitQuickConnectionText","DISCONNECTED");document.getElementById("splitQuickConnection").classList.remove("is-connected");},dispose};
+    window.Flash7.remoteTelemetry = {apply, clear:clearDisplay, seed:seedHistory, stale:markStale, dispose};
   }else resume();
 })();

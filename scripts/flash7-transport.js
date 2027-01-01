@@ -1267,13 +1267,18 @@
       return Number(n.toFixed(digits));
     }
 
+    // A replay can feed its recorded values to a board on USB, which then runs its mission with them. A one-stage
+    // mission fires its ejection charges by altitude, so a connected vehicle must never take a recording for a flight.
+    function canFeedReplayToBoard(){
+      return !!(serialConnected && serialTxEnabled && !isSingleStageMission());
+    }
     async function sendBoardMissionSimControl(enabled){
-      if(!serialConnected || !serialTxEnabled) return false;
+      if(!canFeedReplayToBoard()) return false;
       return await serialWriteLine("/mission_sim?on=" + (enabled ? "1" : "0"));
     }
 
     async function sendBoardMissionSimSample(sample){
-      if(!serialConnected || !serialTxEnabled) return false;
+      if(!canFeedReplayToBoard()) return false;
       if(!sample || typeof sample !== "object") return false;
       const parts = ["on=1"];
       const relMs = Number(sample._replayTsMs) - Number(replayState.samples && replayState.samples[0] ? replayState.samples[0].tsMs : sample._replayTsMs);

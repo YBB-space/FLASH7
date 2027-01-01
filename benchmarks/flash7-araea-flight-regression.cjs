@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const context=vm.createContext({});
+const context=vm.createContext({ARAEA_PYRO:{ignition:1,drogue:2,main:3}});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../scripts/ui/shared/araea-flight-sim.js'),'utf8'),context);
 // Like the simulator, every step is given the time at its end.
 const simulate=dt=>vm.runInContext(`(()=>{
@@ -52,6 +52,10 @@ for(const [state,expected,text] of [
  [{...falling,drogueDeployed:true,drogueDeployedMs:76000,mainDeployed:true,mainDeployedMs:90000},'main-descent','MAIN DESCENT'],
  [{...falling,drogueDeployed:true,drogueDeployedMs:76000,mainDeployed:true,mainDeployedMs:90000,landed:true},'landed','LANDED']
 ]){assert.equal(step(state),expected);assert.equal(label(expected),text);}
+// Each ejection output is on for one second: 2 is CH2 (Drogue), 4 is CH3 (Main).
+const outputs=state=>{context.state=Object.assign({drogueDeployed:false,drogueDeployedMs:null,mainDeployed:false,mainDeployedMs:null},state);return vm.runInContext('getAraeaSimulationOutputs(state,100000)',context);};
+const drogue=ms=>({drogueDeployed:true,drogueDeployedMs:ms}),main=ms=>({...drogue(70000),mainDeployed:true,mainDeployedMs:ms});
+assert.deepEqual([{},drogue(100000),drogue(99001),drogue(99000),main(99500),main(99000)].map(outputs),[0,2,2,0,4,0]);
 // Exercise the actual legacy entry functions, so an old button cannot bypass
 // the selected one-stage simulation and start the two-stage mission UI.
 function sourceFunction(file,name){

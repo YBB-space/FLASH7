@@ -69,6 +69,7 @@ if(fs.readFileSync(path.join(root, "split-display.html"), "utf8") !== renderSour
 if(fs.readFileSync(path.join(root,"mission.html"),"utf8") !== renderSource("ui/shared/mission-viewer.html")) fail("mission.html is stale; run npm run build.");
 new Function(fs.readFileSync(path.join(root,"scripts/ui/mobile/mission-viewer.js"),"utf8"));
 new Function(fs.readFileSync(path.join(root, "scripts/ui/desktop/split-display.js"), "utf8"));
+new Function(fs.readFileSync(path.join(root, "scripts/ui/shared/attitude-view.js"), "utf8"));
 if(html !== renderSource("ui/shared/document.html")){
   fail("flash7.html is stale; run node scripts/build-flash7-html.cjs");
 }

@@ -140,6 +140,49 @@ assert.equal(trajectoryInput[3], launch.elapsed / 1000);
 assert.deepEqual(Array.from(trajectoryInput[4]), Array.from(altitudeSeries.fastSpeedMps));
 assert.notDeepEqual(Array.from(altitudeSeries.fastSpeedMps), Array.from(altitudeSeries.speedMps));
 
+// A flight of the size of ARAEA-I (PDR: 3 km, 308 m/s) read back from a recording without a measured speed. The estimate
+// must follow it with any sample interval, and must stay as it was for small rockets.
+const highFlight = (gapMs)=>{
+  const rows = [];
+  let height = 0, speed = 0, peakMps = 0;
+  for(let index = 0; ; index++){
+    const sec = index * gapMs / 1000 - 2;
+    let accel = 0;
+    for(let ms = 0; sec >= 0 && ms < gapMs; ms++){
+      const now = sec + ms / 1000;
+      accel = now < 4.26 ? 108 * (1 - .287 * now / 4.26) : 0;
+      accel -= 9.80665 + 2.93e-4 * Math.exp(-height / 8500) * speed * Math.abs(speed);
+      speed = speed < 0 ? Math.max(-24.8, speed + accel / 1000) : speed + accel / 1000;
+      height = Math.max(0, height + speed / 1000);
+    }
+    peakMps = Math.max(peakMps, speed);
+    const phase = sec < 0 ? 0 : sec < 4.26 ? 1 : speed > 0 ? 2 : 3;
+    rows.push({time:new Date(CLOCK + index * gapMs).toISOString(), elapsed:index * gapMs, origin:"real", alt_m:height, p:.1, flight_phase_code:phase,
+      st:sec < 0 ? 1 : 3, td:sec * 1000, ax:0, ay:0, az:phase === 1 || phase === 2 ? accel / 9.80665 + 1 : 1, gx:0, gy:0, gz:0, deployment_state:0, truth:Math.abs(speed)});
+    if(phase === 3 && height < 2500) return {rows, peakMps};
+  }
+};
+for(const gapMs of [20, 50, 100, 200]){
+  const {rows, peakMps} = highFlight(gapMs);
+  const window = context.selectFlightRecordWindow(rows);
+  const result = context.collectAvionicsReportFlight({rows:window.rows, sourceRows:rows, flightWindow:window, usingReplay:true, hasCalendarTime:true, launchTimeMs:window.launchTimeMs});
+  const shownMps = Math.max(...result.actualSpeedMps.filter(Number.isFinite));
+  assert.ok(peakMps > 300 && Math.abs(shownMps - peakMps) < 10, "peak speed with a sample every " + gapMs + " ms: " + shownMps.toFixed(1) + " of " + peakMps.toFixed(1));
+  const coasting = window.rows.findIndex((row)=>row.td >= 10000);
+  assert.ok(Math.abs(result.actualSpeedMps[coasting] - window.rows[coasting].truth) < 5, "and while coasting");
+}
+assert.equal(context.getReportSpeedLimits(140), context.getReportSpeedLimits(0), "small rockets keep their limits");
+
+// The Drogue opens long before the Main. When its moment was not recorded, no time is made up for it.
+{
+  const rows = flight.map((row)=>({...row, deployment_state:row.flight_phase_code >= 3 && row.alt_m < 40 ? 3 : 0}));
+  const file = run("xlsx", rows);
+  assert.match(infoText(file), /Drogue 사출 시점 \(CH2\): 기록 없음/);assert.match(infoText(file), /Main 사출 시점 \(CH3\): T\+\d/);
+  const events = sheet(file, "EVENT").filter((row)=>/EJECTION/.test(row[2]));
+  assert.deepEqual(events.map((row)=>row[3]), ["Drogue 사출 시각 기록 없음 (Main 사출 시점에 확인)", "Main 사출 실행 (CH3)"]);
+  assert.match(infoText(run("xlsx", rows, {isSingleStageMission:()=>false})), /단분리 시점 \(서보 CH1\): T\+\d/, "two stages still count back one second");
+}
+
 // Without a landing the last row ends the report, and the user is told.
 const unfinished = run("xlsx", makeFlight({landing:false}));
 assert.match(infoText(unfinished), /LAST SAMPLE/);
@@ -221,5 +264,20 @@ context.buildEngText = buildEngText;
 assert.equal(noBurn.content.files[0].dataBytes.sheets[1].rows.length, 5, "an empty row stands in for a missing burn");
 assert.equal(run("docx", daqRows), null);
 assert.match(notices[0][1], /Word 보고서를 만들 수 없습니다/);
+
+// The real workbook writer: a control character from a file name or a log line must not spoil the file,
+// and Excel keeps the first two fills for itself, so the header colours come after them.
+{
+  const files = vm.createContext({TextEncoder, Uint8Array, DataView, ArrayBuffer, Date:FixedDate});
+  vm.runInContext(read("flash7-export.js"), files);
+  const text = Buffer.from(files.FLASH7_EXPORT.buildXlsxBytes([{name:"INFO\u0001", rows:[["a\u0000b\u000bc\td & <e>", 1]]}], null)).toString("utf8");
+  const parts = text.slice(text.indexOf("<?xml"), text.lastIndexOf("</"));
+  assert.ok(text.includes("abc\td &amp; &lt;e&gt;") && text.includes('name="INFO"'));
+  assert.doesNotMatch((parts.match(/<[^>]*>[^<]*/g) || []).filter((part)=>part.includes("abc") || part.includes("INFO")).join(""), /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
+  const fills = text.match(/<fills[\s\S]*?<\/fills>/)[0].match(/<fill>/g).length;
+  assert.match(text, /<fills count="\d+"><fill><patternFill patternType="none"\/><\/fill><fill><patternFill patternType="gray125"\/><\/fill>/);
+  const used = [...text.matchAll(/fillId="(\d+)"/g)].map((match)=>Number(match[1]));
+  assert.ok(used.some((id)=>id > 1) && used.every((id)=>id !== 1 && id < fills), "header fills are not the reserved ones");
+}
 
 console.log("Report export regression: PASS (flight workbook, Word report, sensor trajectory, DAQ archive)");

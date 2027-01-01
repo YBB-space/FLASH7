@@ -14,6 +14,8 @@ Search the exact element ID or function with `rg` before reading a large file.
 | Display-session handshake, isolation and cleanup | `scripts/ui/shared/split-link.js` |
 | Companion plots, muted palette and shared gyro scale | `scripts/ui/shared/flight-charts.js` |
 | Shared link-quality scales and 30-second charts | `scripts/ui/shared/link-quality.js` |
+| 3D attitude picture of the telemetry screen and the online viewer | `scripts/ui/shared/attitude-view.js`; its angles in `scripts/ui/desktop/split-entry.js` |
+| ARM and pyro output texts of every screen | `readArmDisplay`, `readPyroDisplay` in `scripts/flash7-shell.js` |
 | Radio link test of ARAEA-I: run counters, limits and report rows | `scripts/ui/shared/link-test.js`; dialog and workbook in `scripts/flash7-views.js` |
 | Touch panels, tablet controls, fullscreen | `scripts/ui/mobile/layout.js` |
 | Moving panels and back, chosen tabs, toggle cards, closing on an outside click, safe HTML text | `scripts/ui/shared/dom-helpers.js` |

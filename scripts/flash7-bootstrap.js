@@ -2333,17 +2333,9 @@
     function bindLockoutAndConnectionNotices(){
       const lockoutCloseBtn = document.getElementById("lockoutClose");
       const lockoutAckBtn = document.getElementById("lockoutAck");
-      const lockoutCopyBtn = document.getElementById("lockoutCopy");
       if(lockoutCloseBtn) lockoutCloseBtn.addEventListener("click", ()=>hideLockoutModal());
       if(lockoutAckBtn) lockoutAckBtn.addEventListener("click", ()=>hideLockoutModal());
       bindBackdropClose(el.lockoutOverlay, hideLockoutModal);
-      if(lockoutCopyBtn){
-        lockoutCopyBtn.addEventListener("click", ()=>{
-          const name = relayMaskName(lockoutRelayMask);
-          addLogLine(t("lockoutAckLog", {name}), "SAFE");
-          showToast(t("lockoutAckToast", {name}), "error", {duration:7000});
-        });
-      }
 
       if(el.wsAlertClose){
         el.wsAlertClose.addEventListener("click", ()=>{
@@ -2725,7 +2717,7 @@
       return [{ node:0, label:"에비오닉스" }];
     }
     async function executeGyroZero(){
-      if(gyroZeroCommandBusy) return;
+      if(gyroZeroCommandBusy || refuseCommand("/gyro_zero")) return;
       gyroZeroCommandBusy = true;
       setHardwareControlTargetDisabled(true, el.gyroZeroOverlay);
       if(el.gyroZeroConfirm){
@@ -2981,7 +2973,7 @@
       }
       if(el.rebootBoardBtn){
         el.rebootBoardBtn.addEventListener("click",()=>{
-          showRebootConfirm();
+          if(!refuseCommand("/reset")) showRebootConfirm();
         });
       }
     }
@@ -4314,8 +4306,6 @@
       const mobileLauncherBackBtn=document.getElementById("mobileLauncherBackBtn");
       const mobileMissionBackBtn=document.getElementById("mobileMissionBackBtn");
       const mobileInspectionBackBtn=document.getElementById("mobileInspectionBackBtn");
-      const launcherManualBtn=document.getElementById("launcherManualBtn");
-      const launcherManualControls=document.getElementById("launcherManualControls");
 
       if(el.launcherOpenBtns && el.launcherOpenBtns.length){
         el.launcherOpenBtns.forEach(btn=>{
@@ -4397,8 +4387,10 @@
       bindBackdropClose(launcherAutoOverlayEl, hideLauncherAutoConfirm);
       if(rebootConfirmBtnEl){
         rebootConfirmBtnEl.addEventListener("click",()=>{
-          setRebootConfirmWaiting();
           const path = hardwareControlPath("/reset");
+          // The vehicle may have started while the operator was asked.
+          if(refuseCommand(path)) return hideRebootConfirm();
+          setRebootConfirmWaiting();
           sendCommand({http:path, ser:path}, true);
         });
       }
@@ -4412,11 +4404,6 @@
       }
       if(brownoutWarningConfirmEl){
         brownoutWarningConfirmEl.addEventListener("click",()=>acknowledgeBrownoutWarning());
-      }
-      if(launcherManualBtn && launcherManualControls){
-        launcherManualBtn.addEventListener("click",()=>{
-          launcherManualControls.classList.toggle("is-hidden");
-        });
       }
     }
 

@@ -932,6 +932,11 @@
         applySettingsToUI();
         return true;
       }
+      // The board starts again after a change of its mode, its role or its identity.
+      if(refuseCommand(buildOperationModeCommandPath(next))){
+        applySettingsToUI();
+        return false;
+      }
 
       operationModeChangeBusy = true;
       lastConfirmedOperationMode = null;
@@ -1200,7 +1205,7 @@
       return {ok, reason};
     }
     async function resetFlashLinkIdentity(){
-      if(flashLinkIdentityResetBusy) return false;
+      if(flashLinkIdentityResetBusy || refuseCommand("/identity/reset")) return false;
       flashLinkIdentityResetBusy = true;
       syncFlashLinkIdentityResetBusy();
       showToast("기기 번호와 연결 정보를 지우는 중입니다", "info", {
@@ -1303,6 +1308,7 @@
         hideFlashLinkStage2MismatchPrompt(true);
         return true;
       }
+      if(refuseCommand(buildFlashLinkRoleConfigPath(next))) return false;
       flashLinkRoleConfigBusy = true;
       flashLinkRoleConfigLastConfirmedKey = "";
       if(el.flashLinkStage2MismatchApply){
@@ -1550,7 +1556,7 @@
       }
     }
     async function changeFlashLinkBinding(action, nodeId, serial){
-      if(flashLinkDeviceRequestBusy) return false;
+      if(flashLinkDeviceRequestBusy || refuseInSimulation("기기 등록을")) return false;
       const path = action === "bind"
         ? ("/flash_link/bind?node=" + nodeId + "&sn=" + encodeURIComponent(serial))
         : ("/flash_link/unbind?node=" + nodeId);
@@ -3960,6 +3966,7 @@
         handleSimCommand({ http:"/servo?ch=" + uiCh + "&deg=" + deg, ser:"SERVO " + uiCh + " " + deg });
         return { ok:true, reason:"SIM" };
       }
+      if(refuseCommand(path)) return { ok:false, reason:"NOT_ALLOWED_NOW" };
 
       const serialMode = !!serialEnabled;
       const canSerial = !!(serialMode && serialConnected && serialTxEnabled);
@@ -4039,7 +4046,7 @@
       if(!force && row.lastAppliedDeg === deg) return;
       const result = await sendServoCommand(channel, deg);
       if(!result.ok){
-        if(showFeedback){
+        if(showFeedback && !wasRefusalExplained(result)){
           const reason = String(result.reason || "UNKNOWN");
           showToast("서보 CH" + channel + "을 움직이지 못했습니다\n" + noticeReason(reason), "error", {
             key:"servo-set-fail-" + channel,
@@ -4958,7 +4965,7 @@
       showToast(label + "를 열 수 없습니다\n시퀀스가 끝난 뒤 다시 시도하세요.", "notice", {key:"tablet-panel-lock-" + mode});
     }
     function canOperateLauncher(){
-      const relayOn = latestTelemetry && latestTelemetry.rly === 1;
+      const relayOn = latestTelemetry && Number(latestTelemetry.rly) > 0; // any output, not only CH1
       const switchOn = latestTelemetry && latestTelemetry.sw === 1;
       return !(lockoutLatched || safetyModeEnabled || isReplayDataSourceActive || currentSt !== 0 || relayOn || switchOn);
     }
@@ -5898,12 +5905,16 @@
         await enforceMissionStandbySafety(unsafeStages);
         return;
       }
-      const result = await sendCommand({
-        http:"/mission_standby",
-        ser:"/mission_standby"
-      }, true);
-      if(!result || !result.ok){
-        const reason = String(result && result.reason || "");
+      // A launch condition may have been lost while the review window was open.
+      const launchGuard = getLaunchGuard();
+      if(launchGuard.blocked){
+        showLaunchGuardToast(launchGuard);
+        return;
+      }
+      const result = await sendAnsweredCommand({http:"/mission_standby", ser:"/mission_standby"}, "MISSION_STANDBY", true);
+      if(!result.ok){
+        if(wasRefusalExplained(result)) return;
+        const reason = result.reason;
         if(reason.indexOf("ARM_RELEASED_SAFE_MODE") >= 0 || reason.indexOf("ARM_UNSAFE") >= 0){
           await enforceMissionStandbySafety([]);
           return;
@@ -6030,7 +6041,7 @@
       }
     }
 
-    function stopVirtualMission(reason){
+    function stopVirtualMission(reason, refusal){
       if(!virtualMissionActive) return;
       if(virtualMissionTimer != null){
         clearInterval(virtualMissionTimer);
@@ -6062,7 +6073,7 @@
         showToast("강제 미션이 끝났습니다", "success", {key:"virtual-mission-complete"});
       }else if(reason === "failed"){
         addLogLine("강제 미션 명령 전송 실패", "ERR");
-        showToast("강제 미션을 시작하지 못했습니다\n보드 연결을 확인하고 다시 시도하세요.", "error", {key:"forced-mission-failed"});
+        showToast("강제 미션을 시작하지 못했습니다\n" + (refusal || "보드 연결을 확인하고 다시 시도하세요."), "error", {key:"forced-mission-failed"});
       }else if(reason === "board"){
         addLogLine("실제 보드 시퀀스 감지 · 가상 미션 자동 종료", "VIRTUAL");
         showToast("가상 미션을 멈췄습니다\n보드에서 실제 시퀀스가 시작됐습니다. 접근하지 마세요.", "notice", {key:"virtual-mission-board"});
@@ -6146,13 +6157,8 @@
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
       renderVirtualMissionUi(virtualMissionStartMs);
       virtualMissionTimer = setInterval(()=>renderVirtualMissionUi(Date.now()), 40);
-      const commandResult = await sendCommand({
-        http:"/mission_force_timed",
-        ser:"/mission_force_timed"
-      }, true);
-      if(!commandResult || !commandResult.ok){
-        stopVirtualMission("failed");
-      }
+      const result = await sendAnsweredCommand({http:"/mission_force_timed", ser:"/mission_force_timed"}, "MISSION_FORCE_TIMED", true);
+      if(!result.ok) stopVirtualMission("failed", result.refused ? noticeReason(result.reason) : "");
     }
 
     function toggleVirtualMission(){

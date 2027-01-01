@@ -96,7 +96,7 @@ const names=parent=>parent.children.map(node=>node.name).join();
  const pyro=async({reply,sent={ok:true,serialOk:true},usb=true,simEnabled=false}={})=>{
   const c=vm.createContext({serialAckWaiters:[],serialEnabled:usb,serialConnected:usb,simEnabled,reportSilentException(){},setTimeout:run=>setImmediate(run),clearTimeout:clearImmediate});
   vm.runInContext(['removeSerialAckWaiter','settleSerialAckWaiter','cancelSerialAckWaiter','createSerialAckWaiter','dispatchSerialAck'].map(n=>sourceFunction('flash7-transport.js',n)).join('')+
-   sourceFunction('flash7-command.js','sendPyroCommand'),c);
+   sourceFunction('flash7-command.js','sendPyroCommand')+sourceFunction('flash7-command.js','sendCommandAwaitingAnswer'),c);
   c.sendCommand=async cmd=>{assert.equal(cmd.http,'/pyro_test?ch=3&ms=500');assert.equal(cmd.ser,cmd.http);if(reply)Promise.resolve().then(()=>c.dispatchSerialAck(...reply));return sent;};
   const result=await vm.runInContext("sendPyroCommand('/pyro_test?ch=3&ms=500',true)",c);
   assert.equal(c.serialAckWaiters.length,0,'no waiter outlives its command');return [result.ok,result.refused,result.reason];
@@ -167,18 +167,24 @@ const names=parent=>parent.children.map(node=>node.name).join();
  }
  {
   // What ARAEA-I may send: tests over the radio, but no forced ignition there and nothing that fires or changes the board once it is committed.
-  const idle={simEnabled:false,single:true,radio:false,missionStandbyUiActive:false,localTplusActive:false,sequenceActive:false,virtualMissionActive:false,currentSt:0};
+  const idle={simEnabled:false,single:true,radio:false,lockoutLatched:false,missionStandbyUiActive:false,localTplusActive:false,sequenceActive:false,virtualMissionActive:false,currentSt:0};
   const k=vm.createContext({...idle,isSingleStageMission:()=>k.single,isFlashLinkGroundUi:()=>k.radio,isFlashLinkGroundModeSelected:()=>false,isFirmwareSequenceRunningState:st=>st===1||st===2});
   vm.runInContext(['isVehicleCommitted','getCommandRefusal'].map(n=>sourceFunction('flash7-command.js',n)).join(''),k);
   const why=(path,set={})=>{Object.assign(k,idle,set);return k.getCommandRefusal(path);};
   const tests=['/pyro_test?ch=2&ms=500&node=1','/countdown_start','/precount?uw=0&cd=10000','/mission_force_timed','/mission_standby'];
   for(const path of tests)for(const radio of [false,true])assert.equal(why(path,{radio}),'',path);
+  for(const path of ['/gyro_zero','/baro_reference','/storage/spi_flash/init','/servo?ch=1&deg=90','/reset','/identity/reset?confirm=RESET','/set?op_mode=daq&flash_link_role=avionics'])assert.equal(why(path),'',path+' on the ground');
   for(const path of ['/ignite','/force_ignite'])assert.deepEqual([why(path),why(path,{radio:true}),why(path,{radio:true,single:false}),why(path,{radio:true,simEnabled:true})],['','ignite','','']);
   for(const busy of [{missionStandbyUiActive:true},{localTplusActive:true},{sequenceActive:true},{virtualMissionActive:true},{currentSt:2}])for(const radio of [false,true]){
    const set={...busy,radio};
-   assert.equal(why('/pyro_test?ch=3&ms=500',set),'pyro');assert.equal(why('/firmware/begin?size=1',set),'update');
-   for(const path of ['/set?ign_ms=1000','/set?cd_ms=10000','/set?daq_seq_pyro=1','/set?mission_launch_grace_ms=1&mission_link_loss_ms=2'])assert.equal(why(path,set),'settings',path);
-   for(const path of ['/abort','/sequence_end','/set?safe=1','/set?safe=1&arm_lock=1&inspection=0','/set?arm_lock=1','/set?stream=1','/set?storage_logging=1','/settings','/reset','/buzzer'])assert.equal(why(path,set),'',path+' always goes out');
+   assert.equal(why('/pyro_test?ch=3&ms=500',set),'pyro');assert.equal(why('/servo?ch=1&deg=90&node=1',set),'servo');assert.equal(why('/firmware/begin?size=1',set),'update');
+   for(const path of ['/set?ign_ms=1000','/set?cd_ms=10000','/set?daq_seq_pyro=1','/set?mission_launch_grace_ms=1&mission_link_loss_ms=2','/gyro_zero?roll=0&pitch=0&yaw=0&node=1','/baro_reference?sea_level_hpa=1013.25'])assert.equal(why(path,set),'settings',path);
+   assert.equal(why('/storage/spi_flash/init?node=1',set),'storage');
+   for(const path of ['/reset','/reset?node=1','RESET','/identity/reset?confirm=RESET'])assert.equal(why(path,set),'reboot',path);
+   for(const path of ['/set?op_mode=daq&flash_link_role=avionics','/set?flash_link_role=ground&flash_link_node_id=1'])assert.equal(why(path,set),'settings',path+' restarts the board');
+   assert.equal(why('/reset?node=1',{...set,lockoutLatched:true}),'','only a restart frees a locked board');
+   assert.equal(why('/reset',{...set,single:false}),'');assert.equal(why('/loadcell_reset',set),'');
+   for(const path of ['/abort','/sequence_end','/set?safe=1','/set?safe=1&arm_lock=1&inspection=0','/set?arm_lock=1','/set?stream=1','/set?storage_logging=1','/settings','/buzzer'])assert.equal(why(path,set),'',path+' always goes out');
    assert.equal(why('/pyro_test?ch=1&ms=500',{...set,single:false}),'','two-stage missions keep their own rules');
   }
  }

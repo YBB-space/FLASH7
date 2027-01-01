@@ -2358,6 +2358,7 @@
         overlay.classList.remove("is-open");
         if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
         else setTimeout(()=>{
+          if(overlay.classList.contains("is-open")) return;
           overlay.classList.add("hidden");
           overlay.style.display = "none";
         }, 220);
@@ -2500,7 +2501,7 @@
       const resetBtn = overlay.querySelector("#dataStorageResetBtn");
       if(resetBtn){
         resetBtn.addEventListener("click", ()=>{
-          if(resetBtn.disabled || !canUseDataStorageActions()) return;
+          if(resetBtn.disabled || !canUseDataStorageActions() || refuseStorageReset()) return;
           showDataResetConfirmOverlay({
             origin:overlay._originFilter,
             stageNode:selectedRemoteStorageStage(overlay)
@@ -3318,7 +3319,13 @@
       }, {init:{method:"POST"}});
     }
 
+    // The records of the board are lost for good: never because of a simulation, never during a flight.
+    function refuseStorageReset(){
+      return refuseInSimulation("저장공간 삭제를") || refuseCommand("/storage/spi_flash/init");
+    }
+
     async function resetSpiFlashStorage(opts){
+      if(refuseStorageReset()) return false;
       const target = getSpiFlashResetTarget(opts);
       let streamPaused = false;
       let lastReason = "";
@@ -3503,6 +3510,8 @@
           if(!res.ok) throw await storageHttpError(res);
           return await readStorageDownloadResponseBlob(res, selectedBytes);
         });
+        // A link that breaks off can end the file early without an error.
+        if(blob.size < selectedBytes) throw new Error("INCOMPLETE_CHUNK");
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
         const safeName = String(selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
         downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");

@@ -117,7 +117,6 @@
     let rebootRemoteLinkDropped=false;
     let rebootRecoveryTimer=null;
     let rebootRecoveryInFlight=false;
-    let rebootRecoveryReloaded=false;
 
     function brownoutWarningKeyFor(data){
       if(!data || simEnabled || isReplayDataSourceActive) return "";
@@ -268,17 +267,16 @@
     // Says that the countdown was requested only when the command went out.
     async function startBoardCountdown(){
       suppressCountdownToastUntil = Date.now() + 3000;
-      const result = await sendCommand({http:"/countdown_start", ser:"COUNTDOWN"}, true);
-      if(result && result.ok){
+      const result = await sendAnsweredCommand({http:"/countdown_start", ser:"COUNTDOWN"}, "COUNTDOWN", true);
+      if(result.ok){
         addLogLine(t("countdownRequestedLog"),"CMD");
         showToast(t("countdownRequestedToast", {safety:safetyLineSuffix()}),"ignite");
         return;
       }
       addLogLine(t("countdownStartFailedLog"), "ERR");
       if(wasRefusalExplained(result)) return;
-      const http = result && result.httpResult;
-      showToast(http && http.status >= 400
-        ? t("countdownStartRefusedToast", {reason:noticeReason(http.reason)})
+      showToast(result.refused
+        ? t("countdownStartRefusedToast", {reason:noticeReason(result.reason)})
         : t("countdownStartFailedToast"), "error", {key:"countdown-start-failed", duration:7000});
     }
 

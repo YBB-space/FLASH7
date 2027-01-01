@@ -57,6 +57,16 @@ reset();feed(0,{phase:3,primary:true,altitudeM:1500});r=record();assert.deepEqua
 reset();feed(0);feed(100,{phase:1});feed(9000,{phase:3,primary:true,altitudeM:2000});assert.equal(record().drogue.approximate,true);
 reset();feed(0);feed(30000,{phase:1});feed(31000,{phase:3,primary:true});assert.equal(record().drogue.seconds,null,'lift-off during a gap has no known time');
 
+// A pyro output stays known after its pulse: through the flight, the landing, a gap and a restart of the board.
+const fired=()=>run('getFiredPyroOutputs()');
+reset();feed(0);feed(500,{phase:1});feed(1000,{phase:3,outputs:2});feed(1500,{phase:3});assert.equal(fired(),2);
+feed(9000,{phase:3,outputs:4});feed(9500,{phase:3});assert.equal(fired(),6);feed(10000,{phase:4});feed(11000,{phase:0});assert.equal(fired(),6);
+// The next countdown clears it; what fires during the countdown stays visible in the flight.
+feed(12000,{st:1});assert.equal(fired(),0);feed(12500,{st:1,outputs:2});feed(13000,{st:1});feed(13500,{st:2,outputs:1});feed(14000,{st:2,phase:1});assert.equal(fired(),3);
+// A test on the ground shows too, and does not survive a lift-off without a countdown, even if that was in a gap.
+for(const phase of [1,2]){reset();feed(0,{outputs:2});feed(500);assert.equal(fired(),2);assert.equal(record(),null);feed(9000,{phase});assert.equal(fired(),0);feed(9500,{phase:3,outputs:2});feed(9900,{phase:3});assert.equal(fired(),2);}
+run('simEnabled=true');assert.equal(fired(),0,'an output of the board is none of the simulation');run('simEnabled=false');
+
 // Sources never mix, and a stopped simulation leaves nothing.
 c.simEnabled=true;assert.equal(record(),null,'a live flight is not shown in the simulation');
 const sim=(now,values)=>feed(now,{source:'sim',...values});

@@ -91,9 +91,10 @@ function dismissTransientNotices(){
 }
 // Transport and board failures arrive as codes. Say what it means; keep only an unknown code for support.
 const NOTICE_REASONS=Object.freeze([
-  [/LOCKOUT/,"제어가 잠겨 있습니다(LOCKOUT). 보드를 재시작하세요."],
+  [/LOCKOUT/,()=>"제어가 잠겨 있습니다(LOCKOUT). "+lockoutRestartAdvice()],
   [/SAFETY_MODE(?!_REQUIRED)/,"안전 모드가 켜져 있어 실행할 수 없습니다."],
   [/ARM_(UNSAFE|RELEASED|LOCK)/,"ARM 상태를 확인하세요."],
+  [/PERMISSION_DENIED/,"보드가 허락하지 않았습니다. 설비 점검을 다시 하세요."],
   [/SEQUENCE_ACTIVE|BUSY/,"보드가 다른 작업을 하고 있습니다. 끝난 뒤 다시 시도하세요."],
   [/GYRO_NOT_READY/,"아직 자이로 데이터가 없습니다. 잠시 후 다시 시도하세요."],
   [/TX_DISABLED/,"USB 명령 보내기가 꺼져 있습니다. 설정에서 켜세요."],
@@ -107,7 +108,7 @@ const NOTICE_REASONS=Object.freeze([
 function noticeReason(reason){
   const raw=String(reason ?? "").trim(),known=NOTICE_REASONS.find(([pattern])=>pattern.test(raw.toUpperCase()));
   if(/[가-힣]/.test(raw)) return raw;
-  if(known) return known[1];
+  if(known) return typeof known[1]==="function"?known[1]():known[1];
   return "알 수 없는 문제입니다. 다시 시도하세요."+(/^unknown$/i.test(raw)?"":` (${raw.slice(0,60)})`);
 }
 // Critical alarms stay until their condition clears and cannot be closed by hand.

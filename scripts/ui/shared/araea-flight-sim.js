@@ -2,13 +2,15 @@
  * Figures of the team's PDR2. With the brake shut the ascent gives p.42: 4.26 s burn, 98.4 m/s2, 28.5 m/s at the end of
  * the rail, 308 m/s, 3,236 m. The fully open brake keeps the ratio of p.124. Canopies p.132-133.
  * The Main opens where both RRC3+ fire it, at 1,500 ft (team decision of 2026-12-30, p.91).
- * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are assumptions. */
+ * The PDR leaves the start of BRAKING and the end of both ejection states open; those two times are
+ * assumptions, and so is the second for which an ejection output stays on (as the ignition output of the firmware). */
 const ARAEA_FLIGHT_SIM = Object.freeze({
   targetAltitudeM:3048, targetAltitudeFt:10000, burnSec:4.26,
   gravity:9.80665, motorAcceleration:108.3, motorDecline:0.287,
   bodyDrag:0.000293, brakeDrag:0.000295, atmosphereHeightM:8500,
   deploymentRate:1.1, controlIntervalSec:0.12, brakeDelaySec:1,
-  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1, ejectionStateMs:2000
+  drogueDelayMs:1000, drogueFallMps:24.8, mainAltitudeM:457.2, mainFallMps:6.1,
+  ejectionStateMs:2000, ejectionOutputMs:1000, pathForwardMps:20
 });
 
 function createAraeaFlightController(){
@@ -25,6 +27,11 @@ function getAraeaSimulationStep(state, now){
   if(state.apogeeMs) return "apogee";
   if(state.araeaFlight?.mode==="APOGEE_CONTROL") return "braking";
   return now-state.flightStartMs < ARAEA_FLIGHT_SIM.burnSec*1000 ? "powered" : "coasting";
+}
+// Ejection outputs that are on now, as the bit mask that a board reports.
+function getAraeaSimulationOutputs(state, now){
+  const bit = (channel, deployed, since)=>deployed && now-since < ARAEA_FLIGHT_SIM.ejectionOutputMs ? 1 << (channel-1) : 0;
+  return bit(ARAEA_PYRO.drogue, state.drogueDeployed, state.drogueDeployedMs) | bit(ARAEA_PYRO.main, state.mainDeployed, state.mainDeployedMs);
 }
 // Name of that state on the status bar and the second screen. The first ones keep the names every mission uses.
 function getAraeaStepLabel(step){
@@ -43,6 +50,13 @@ function constrainAraeaLaunchRail(state,stepMs,dt,previousAltitude,previousVeloc
   }
   state.posE=state.posN=state.velE=state.velN=state.accE=state.accN=0;
   state.pitchDeg=GYRO_LAUNCH_RAIL.pitchDeg;state.yawDeg=GYRO_LAUNCH_RAIL.headingDeg;state.rollDeg=0;
+}
+
+// The fins keep the nose on the flight path: nearly upright while fast, lying at apogee, nose-down after it.
+// The PDR gives no horizontal speed, so 20 m/s is an assumption. It turns the vehicle only; the simulated ground
+// track stays as it is.
+function getAraeaFlightPathAngleDeg(verticalSpeedMps){
+  return Math.atan2(verticalSpeedMps, ARAEA_FLIGHT_SIM.pathForwardMps) * 180 / Math.PI;
 }
 
 function araeaDragAcceleration(altitude, velocity, deployment){

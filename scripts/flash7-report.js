@@ -298,15 +298,18 @@
           (previousDeploymentFlags & (1 << 5)) === 0;
         if(primaryStateEntered || primaryAlarmDetected){
           const primaryFailed = (deploymentFlags & (1 << 3)) !== 0;
-          const inferredFromSecondary = !primaryDeploymentLogged && !primaryAlarmDetected &&
+          // Only a two-stage vehicle ejects one second after the separation. The Drogue opens long before the Main.
+          const inferredFromSecondary = !singleStage && !primaryDeploymentLogged && !primaryAlarmDetected &&
             secondaryAlarmDetected && deploymentState >= 3 &&
             (!isFinite(previousDeploymentState) || previousDeploymentState < 2);
+          const unseen = singleStage && !primaryDeploymentLogged && !primaryAlarmDetected && secondaryStateEntered;
           const primaryEventRow = inferredFromSecondary ? shiftEventRow(row, -1000) : row;
           append(
             primaryEventRow,
             singleStage ? "DROGUE_EJECTION" : "STAGE_SEPARATION",
             primaryFailed
               ? primaryName + " 명령 실패 (" + servo + primaryCh + ")"
+              : unseen ? primaryName + " 시각 기록 없음 (" + secondaryName + " 시점에 확인)"
               : (inferredFromSecondary
                 ? primaryName + " 실행 (" + servo + primaryCh + servoAngle + " · " + secondaryCh + " 시점에서 1초 역산)"
                 : primaryName + " 실행 (" + servo + primaryCh + servoAngle + ")"),
@@ -564,6 +567,15 @@
       const estimated = Number(estimatedSpeedMps);
       return isFinite(estimated) ? Math.max(0, estimated) : NaN;
     }
+    // Limits of the speed estimate. The first set fits small rockets. A vehicle that climbs higher than 500 m needs the
+    // second one: ARAEA-I reaches 132 m/s2 and 308 m/s in the PDR and loses speed faster through drag and airbrake.
+    const REPORT_SPEED_LIMITS = Object.freeze({
+      low:{accel:30, speed:120, energyFactor:1.30, poweredLead:5, lead:3, poweredRate:45, rise:28, fall:35},
+      high:{accel:150, speed:420, energyFactor:2, poweredLead:25, lead:8, poweredRate:160, rise:28, fall:90}
+    });
+    function getReportSpeedLimits(apogeeAltitudeM){
+      return Number(apogeeAltitudeM) > 500 ? REPORT_SPEED_LIMITS.high : REPORT_SPEED_LIMITS.low;
+    }
     function updateReportVerticalSpeedMps(
       previousSpeedMps,
       verticalAccelMps2,
@@ -576,14 +588,15 @@
         : 0;
       const dt = Math.max(0.001, Math.min(0.05, Number(dtSec) || 0.01));
       const settings = options || {};
+      const limits = getReportSpeedLimits(settings.apogeeAltitudeM);
       const powered = !!settings.powered;
       const coastingAscent = !!settings.coastingAscent && previous > 0;
       const established = !!settings.established;
-      const accel = clampLocal(Number(verticalAccelMps2) || 0, -30, 30);
+      const accel = clampLocal(Number(verticalAccelMps2) || 0, -limits.accel, limits.accel);
       let candidate = previous + (accel * dt);
       const barometric = Number(barometricSpeedMps);
       if(isFinite(barometric)){
-        let target = clampLocal(barometric, -120, 120);
+        let target = clampLocal(barometric, -limits.speed, limits.speed);
         const currentAltitudeM = Number(settings.currentAltitudeM);
         const apogeeAltitudeM = Number(settings.apogeeAltitudeM);
         if(
@@ -594,21 +607,20 @@
           isFinite(apogeeAltitudeM) &&
           apogeeAltitudeM > currentAltitudeM
         ){
-          // A model rocket cannot retain more vertical kinetic energy than its
+          // A rocket cannot retain more vertical kinetic energy than its
           // remaining climb can absorb. The margin covers aerodynamic drag,
           // pressure lag, and thrust that is still active.
           const remainingHeightM = Math.max(0, apogeeAltitudeM - currentAltitudeM);
-          const energyFactor = 1.30;
           const energyMarginMps = 4.0;
           const energyLimitMps =
-            (Math.sqrt(2 * GYRO_IMU_GRAVITY_MPS2 * remainingHeightM) * energyFactor) +
+            (Math.sqrt(2 * GYRO_IMU_GRAVITY_MPS2 * remainingHeightM) * limits.energyFactor) +
             energyMarginMps;
           target = Math.min(target, energyLimitMps);
         }
         const correctionAlpha = 1 - Math.exp(-dt / 0.32);
         candidate += (target - candidate) * correctionAlpha;
         if(established){
-          const leadLimitMps = powered ? 5 : 3;
+          const leadLimitMps = powered ? limits.poweredLead : limits.lead;
           candidate = clampLocal(
             candidate,
             target - leadLimitMps,
@@ -626,8 +638,8 @@
           previous - (GYRO_IMU_GRAVITY_MPS2 * dt)
         );
       }
-      const riseRateMps2 = coastingAscent ? 0 : (powered ? 45 : 28);
-      const fallRateMps2 = powered ? 45 : 35;
+      const riseRateMps2 = coastingAscent ? 0 : (powered ? limits.poweredRate : limits.rise);
+      const fallRateMps2 = powered ? limits.poweredRate : limits.fall;
       return previous + clampLocal(
         candidate - previous,
         -fallRateMps2 * dt,
@@ -682,7 +694,8 @@
         previousDeploymentState = deploymentState;
         previousDeploymentFlags = deploymentFlags;
       });
-      if(!stageSeparationEvent && ejectionEvent){
+      const singleStage = isSingleStageMission();
+      if(!stageSeparationEvent && ejectionEvent && !singleStage){
         const inferredElapsedSec = ejectionEvent.point.elapsedSec - 1;
         let inferredIndex = 0;
         let inferredDistance = Infinity;
@@ -731,7 +744,6 @@
         "ESTIMATED_SPEED_MPS", "SPEED_SOURCE",
         "GPS_RANGE_ENVELOPE_M", "MODEL_RANGE_LIMIT_M", "EVENT"
       ]];
-      const singleStage = isSingleStageMission();
       points.forEach((point)=>{
         const pointIndex = point.pointIndex;
         const estimatedSpeedMps = Number(rawTrajectorySpeedMps[pointIndex]);
@@ -942,6 +954,13 @@
     function reportStepSec(point, previous){
       return Math.max(0.001, Math.min(0.05, point.elapsedSec - previous.elapsedSec));
     }
+    // Runs the calculation in steps of at most 50 ms, so that a recording with fewer samples is not integrated over a
+    // part of its time only. Half a second is the longest gap that is filled.
+    function forReportSteps(point, previous, run){
+      const gapSec = Math.max(0.001, Math.min(0.5, point.elapsedSec - previous.elapsedSec));
+      const steps = Math.max(1, Math.ceil((gapSec / 0.05) - 1e-6));
+      for(let step = 0; step < steps; step++) run(gapSec / steps);
+    }
     function findReportApogee(rawPoints){
       const apogee = {index:0, altitudeM:-Infinity};
       rawPoints.forEach((point, index)=>{
@@ -1069,20 +1088,18 @@
             ? FLIGHT_PHASES.POWERED_FLIGHT
             : (index < apogee.index ? FLIGHT_PHASES.COASTING : FLIGHT_PHASES.DESCENT);
         }
-        speedMps = updateReportVerticalSpeedMps(
-          speedMps,
-          0,
-          Number(verticalSpeeds[point.sourceIndex]),
-          reportStepSec(point, rawPoints[index - 1]),
-          {
-            powered:phaseName === FLIGHT_PHASES.POWERED_FLIGHT,
-            coastingAscent:phaseName === FLIGHT_PHASES.COASTING,
-            established:index >= 4,
-            currentAltitudeM:point.altitudeM,
-            apogeeAltitudeM:apogee.altitudeM,
-            hasFutureApogee:index < apogee.index
-          }
-        );
+        const baroSpeedMps = Number(verticalSpeeds[point.sourceIndex]);
+        const options = {
+          powered:phaseName === FLIGHT_PHASES.POWERED_FLIGHT,
+          coastingAscent:phaseName === FLIGHT_PHASES.COASTING,
+          established:index >= 4,
+          currentAltitudeM:point.altitudeM,
+          apogeeAltitudeM:apogee.altitudeM,
+          hasFutureApogee:index < apogee.index
+        };
+        forReportSteps(point, rawPoints[index - 1], (dt)=>{
+          speedMps = updateReportVerticalSpeedMps(speedMps, 0, baroSpeedMps, dt, options);
+        });
         point.verticalSpeedMps = phaseName === FLIGHT_PHASES.LANDED ? 0 : speedMps;
       });
     }
@@ -1267,17 +1284,16 @@
         : null;
     }
     // Recorded phase, or one derived from the launch age and the smoothed height change.
-    function readReportPointPhase(motion, point, previous, dt, launchAgeSec){
-      const rawVerticalSpeed = (point.altitudeM - previous.altitudeM) / dt;
+    function readReportPointPhase(motion, point, rawVerticalSpeed, dt, launchAgeSec, speedLimit){
       motion.heightTrendMps += (
-        clampLocal(rawVerticalSpeed, -120, 120) - motion.heightTrendMps
+        clampLocal(rawVerticalSpeed, -speedLimit, speedLimit) - motion.heightTrendMps
       ) * (1 - Math.exp(-dt / 0.24));
       const recordedPhase = FLIGHT_PHASE_CODE_NAMES[point.flightPhaseCode];
       if(recordedPhase) return recordedPhase;
       if(launchAgeSec < 2.2) return FLIGHT_PHASES.POWERED_FLIGHT;
       return motion.heightTrendMps >= -0.5 ? FLIGHT_PHASES.COASTING : FLIGHT_PHASES.DESCENT;
     }
-    function updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt){
+    function updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt, accelUpLimit){
       let accelX = 0;
       let accelZ = 0;
       let accelUp = 0;
@@ -1296,7 +1312,6 @@
         accelX *= accelScale;
         accelZ *= accelScale;
       }
-      const accelUpLimit = Math.min(30, GYRO_FUSION_ACCEL_CLAMP_MPS2);
       const dynamics = GYRO_LOCAL_PHASE_DYNAMICS[phaseName] || GYRO_LOCAL_PHASE_DYNAMICS.COASTING;
       const accelAlpha = 1 - Math.exp(-dt / dynamics.accelTau);
       motion.accelX += (accelX - motion.accelX) * accelAlpha;
@@ -1393,26 +1408,30 @@
         eastM:0, northM:0, positionSource:"IMU_LOCAL", horizontalSpeedMps:0, verticalSpeedMps:0
       });
       const apogeePoint = Object.assign({elapsedSec:rawPoints[apogee.index].elapsedSec}, apogee);
+      const limits = getReportSpeedLimits(apogee.altitudeM);
       for(let index = 1; index < rawPoints.length; index++){
         const point = rawPoints[index];
         const previous = rawPoints[index - 1];
-        const dt = reportStepSec(point, previous);
         const launchAgeSec = Math.max(0, point.elapsedSec - frame.elapsedSec);
         const accelNormG = Math.hypot(point.ax, point.ay, point.az);
-        motion.quat = stepReportAttitude(motion.quat, point, dt);
-        const phaseName = readReportPointPhase(motion, point, previous, dt, launchAgeSec);
-        updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt);
-        updateReportBurnout(motion, phaseName, accelNormG, launchAgeSec, dt);
-        if(phaseName === FLIGHT_PHASES.PRE_FLIGHT){
-          motion.velocityX = 0;
-          motion.velocityZ = 0;
-          motion.verticalSpeedMps = 0;
-          point.horizontalRangeLimitM = NaN;
-        }else{
-          point.horizontalRangeLimitM = moveReportVehicle(motion, frame, apogeePoint, {
-            point, index, phaseName, launchAgeSec, dt, baroSpeedMps:Number(verticalSpeeds[point.sourceIndex])
-          });
-        }
+        const rawVerticalSpeed = (point.altitudeM - previous.altitudeM) / Math.max(0.001, point.elapsedSec - previous.elapsedSec);
+        const baroSpeedMps = Number(verticalSpeeds[point.sourceIndex]);
+        forReportSteps(point, previous, (dt)=>{
+          motion.quat = stepReportAttitude(motion.quat, point, dt);
+          const phaseName = readReportPointPhase(motion, point, rawVerticalSpeed, dt, launchAgeSec, limits.speed);
+          updateReportAcceleration(motion, frame, point, phaseName, accelNormG, dt, limits.accel);
+          updateReportBurnout(motion, phaseName, accelNormG, launchAgeSec, dt);
+          if(phaseName === FLIGHT_PHASES.PRE_FLIGHT){
+            motion.velocityX = 0;
+            motion.velocityZ = 0;
+            motion.verticalSpeedMps = 0;
+            point.horizontalRangeLimitM = NaN;
+          }else{
+            point.horizontalRangeLimitM = moveReportVehicle(motion, frame, apogeePoint, {
+              point, index, phaseName, launchAgeSec, dt, baroSpeedMps
+            });
+          }
+        });
         point.eastM = motion.positionX;
         point.northM = motion.positionZ;
         point.positionSource = "IMU_LOCAL";
@@ -1656,7 +1675,7 @@
         drawMarker(
           stageSeparationEvent.point,
           "#2563eb",
-          "STAGE SEP  T+" + stageSeparationTPlusSec.toFixed(3) + " s · " +
+          (isSingleStageMission() ? "DROGUE EJECTION  T+" : "STAGE SEP  T+") + stageSeparationTPlusSec.toFixed(3) + " s · " +
             stageSeparationEvent.point.altitudeM.toFixed(1) + " m" + inferredSuffix,
           projected.x > width * 0.72,
           -18

@@ -26,6 +26,24 @@ run('simEnabled=true');record({connected:true,rate:60,volts:4.1});assert.equal(r
 for(let i=0;i<20;i++)record({connected:true,rate:60,arm:0},50);assert.ok(run('statusTrend.samples.length')<=3);
 for(let i=0;i<800;i++)record({connected:true,rate:60+i%5,arm:i<760?0:1});
 assert.ok(run('statusTrend.samples.length')<=601);assert.equal(run('getStatusChartWindow(statusTrend.samples,now)',{now}),300000);assert.equal(rows('arm')['켜진 시각'],'20초 전');
+// ARM: the switch and the lock are told apart, and every state in which ARM counts as on keeps its warning.
+{
+ const shell=fs.readFileSync('scripts/flash7-shell.js','utf8');vm.runInContext(shell.match(/^    function readArmDisplay\([\s\S]*?^    \}\n/m)[0],c);
+ for(const [data,text,on,physical]of [[null,'--',false,null],[{},'--',false,null],[{sp:1,al:0,s:1},'ON',true,true],[{sp:0,al:0,s:0},'OFF',false,false],
+  [{sp:1,al:1,s:1},'ON (LOCK ON)',true,true],[{sp:0,al:1,s:1},'OFF (LOCK ON)',true,false],[{sp:null,al:true,swOn:true},'-- (LOCK ON)',true,null],[{al:1,s:1},'-- (LOCK ON)',true,null],
+  [{al:0,s:1},'ON',true,true],[{s:0},'OFF',false,false],[{sp:false,al:false,swOn:false},'OFF',false,false],[{sp:0,s:1},'OFF (BOARD ON)',true,false],[{physical_arm:1,s:0},'ON',true,true],[{sp:'x',s:1},'ON',true,true]]){
+  const arm=plain(run('readArmDisplay(data)',{data}));assert.deepEqual([arm.text,arm.on,arm.physical],[text,on,physical],JSON.stringify(data));
+  record({connected:true,arm:arm.physical==null?NaN:+arm.physical,flags:{armText:arm.text,armLock:arm.lock,armOn:arm.on}});const d=card('arm');
+  assert.equal(d.value,text);assert.equal(d.tone,on?'warn':'');assert.equal(d.text.includes('기체에 가까이 가지 마세요.'),on,'whenever ARM is on, and only then: '+d.text);assert.equal(rows('arm')['ARM 잠금'],arm.lock==null?undefined:arm.lock?'켜짐':'꺼짐');
+ }
+ assert.match(shell,/setValue\("Arm", arm\.text, arm\.on \? "warn" : ""\)/);
+ assert.match(fs.readFileSync('scripts/flash7-telemetry.js','utf8'),/sp:arm\.physical,\s+al:arm\.lock,/,'a directly connected board passes both');
+ // The lock hides the switch for a while: that is not a change of the switch.
+ const arms=(...values)=>{run('statusTrend.samples.length=0');for(const value of values)record({connected:true,arm:value},1000);return rows('arm');};
+ assert.equal(arms(1,1,1,NaN,NaN,1,1)['켜진 시각'],undefined);
+ assert.equal(arms(0,0,1,1,NaN,1)['켜진 시각'],'3초 전');
+ assert.equal(arms(1,NaN,NaN,0,0)['꺼진 시각'],'1초 전');
+}
 // Gaps break the line instead of being bridged.
 const runs=plain(run('getStatusChartRuns(list,"rate")',{list:[{t:0,rate:1},{t:500,rate:2},{t:1000,rate:null},{t:1500,rate:3},{t:9000,rate:4}]}));assert.deepEqual(runs.map(r=>r.length),[2,1,1]);
 // The scale encloses the data with a few round values and does not magnify noise.

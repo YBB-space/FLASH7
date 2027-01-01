@@ -42,7 +42,8 @@
           }
           return;
         }
-        onIncomingSample(data, "WIFI");
+        // The source may have been switched while the board was answering.
+        if(!simEnabled && !serialEnabled && !isReplayDataSourceActive) onIncomingSample(data, "WIFI");
       }finally{
         isUpdating = false;
         updateDataStartedMs = 0;

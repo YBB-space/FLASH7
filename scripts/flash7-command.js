@@ -174,15 +174,26 @@
       if(simEnabled || !isSingleStageMission()) return "";
       if(/^\/(force_)?ignite\b/.test(path)) return isFlashLinkGroundUi() || isFlashLinkGroundModeSelected() ? "ignite" : "";
       if(!isVehicleCommitted()) return "";
+      // A board that starts again in flight misses its ejections. A locked board can only be freed by a restart.
+      if(/^\/?reset\b/i.test(path)) return lockoutLatched ? "" : "reboot";
+      if(/^\/identity\/reset\b/.test(path)) return "reboot";
       if(/^\/pyro_test\b/.test(path)) return "pyro";
-      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|mission_\w+)=/.test(path)) return "settings";
+      // The bundled firmware opens the recovery bays with servos: moving one would be an ejection by hand.
+      if(/^\/servo\?/.test(path)) return "servo";
+      if(/^\/set\?/.test(path) && /[?&](ign_ms|cd_ms|daq_seq_pyro|op_mode|flash_link_role|mission_\w+)=/.test(path)) return "settings";
+      // A new zero or pressure reference changes the altitude that decides about the ejections.
+      if(/^\/(gyro_zero|baro_reference)\b/.test(path)) return "settings";
+      if(/^\/storage\/spi_flash\/init\b/.test(path)) return "storage";
       if(/^\/firmware\//.test(path)) return "update";
       return "";
     }
     const COMMAND_REFUSAL_TEXTS = Object.freeze({
       ignite:"무선 연결에서는 강제 점화를 할 수 없습니다\n모터는 별도 점화기로 점화합니다. 점화 채널을 시험하려면 파이로 제어에서 CH1을 고르세요.",
+      reboot:"지금은 보드를 재부팅할 수 없습니다\n비행 중에 재부팅되면 사출을 놓칠 수 있습니다. 미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       pyro:"지금은 파이로 시험을 할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 시험하세요.",
+      servo:"지금은 서보를 움직일 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       settings:"지금은 보드 설정을 바꿀 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 저장하세요.",
+      storage:"지금은 저장공간을 비울 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요.",
       update:"지금은 펌웨어를 업데이트할 수 없습니다\n미션 대기, 시퀀스, 비행이 끝난 뒤에 다시 시도하세요."
     });
     // True when the command must not go out; the operator is told why.
@@ -191,6 +202,13 @@
       if(!refusal) return false;
       showToast(COMMAND_REFUSAL_TEXTS[refusal], "error", {key:"command-refused-" + refusal, duration:6000});
       addLogLine("Command not sent :: " + path + " :: " + refusal, "SAFE");
+      return true;
+    }
+
+    // Requests that write to the board without sendCommand. A connected board must not change because of a simulation.
+    function refuseInSimulation(what){ // with its object particle: "미션 저장을"
+      if(!simEnabled) return false;
+      showToast("시뮬레이션 중에는 바꿀 수 없습니다\n시뮬레이션을 끈 뒤 " + what + " 다시 하세요.", "notice", {key:"simulation-board-write"});
       return true;
     }
 
@@ -284,14 +302,20 @@
         httpResult
       };
     }
-    // Pyro outputs and their settings. Over USB the board refuses them on a line of its own, after the write has
-    // succeeded; `ok` without `refused` only says that the command was sent.
-    async function sendPyroCommand(path, logIt){
-      const answer = !simEnabled && serialEnabled && serialConnected
-        ? createSerialAckWaiter((evt)=>evt.kind === "err"
-          ? /PYRO/i.test(evt.message) : /PYRO_TEST|DAQ_SEQ_PYRO=/.test(evt.message), 1500)
-        : null;
-      const result = await sendCommand({http:path, ser:path}, logIt);
+    // Over USB the board refuses a command on a line of its own, after the write has succeeded. Waits a moment for
+    // the answer that starts with `name`; `ok` without `refused` only says that the command was sent.
+    function sendAnsweredCommand(command, name, logIt){
+      const words = new RegExp("^(" + name + "|FLASH_LINK_COMMAND)", "i");
+      return sendCommandAwaitingAnswer(command, (evt)=>words.test(evt.message), logIt);
+    }
+    // Pyro outputs and their settings.
+    function sendPyroCommand(path, logIt){
+      return sendCommandAwaitingAnswer({http:path, ser:path}, (evt)=>evt.kind === "err"
+        ? /PYRO/i.test(evt.message) : /PYRO_TEST|DAQ_SEQ_PYRO=/.test(evt.message), logIt);
+    }
+    async function sendCommandAwaitingAnswer(command, isAnswer, logIt){
+      const answer = !simEnabled && serialEnabled && serialConnected ? createSerialAckWaiter(isAnswer, 1500) : null;
+      const result = await sendCommand(command, logIt);
       if(answer && !result.serialOk) cancelSerialAckWaiter(answer, "SERIAL_WRITE_FAIL");
       const reply = answer ? await answer.promise : null;
       if(reply && reply.kind === "err") return {ok:false, refused:true, reason:reply.message};
@@ -391,7 +415,7 @@
       addLogLine("  SPI Flash: /storage/spi_flash/status /storage/spi_flash/init", "HELP");
       addLogLine("  Shortcuts: FORCE, COUNTDOWN, ABORT, IGNITE, SEQUENCE_END", "HELP");
       addLogLine("  Params: PRECOUNT <uw> <ms>, RS <0|1>, IGS <0|1>, SAFE <0|1>, ARMLOCK <0|1>", "HELP");
-      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-4> <0-360>, PYRO <1-3> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
+      addLogLine("  Timing: IGNMS <ms>, CDMS <ms>, LAUNCHER <UP|DOWN|STOP>, SERVO <1-5> <0-180>, PYRO <1-3> <10-30000ms>, SPI_STATUS, SPI_INIT", "HELP");
     }
 
     function buildTerminalCommand(rawInput){

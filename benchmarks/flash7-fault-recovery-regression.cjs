@@ -62,8 +62,9 @@ async function commandResults(){
    t:(key,p)=>key+(p&&p.from!=null?' '+p.from+'>'+p.to:'')+(p&&p.reason?' '+p.reason:''),safetyLineSuffix:()=>'',noticeReason:r=>'why '+r,
    showToast:(text,kind)=>toasts.push([text,kind]),addLogLine:(text,tag)=>logs.push(tag),saveSettings(){},applySettingsToUI(){},acknowledgeWelcomeMissionLocalSave:()=>false,
    userWaitingLocal:false,lockoutLatched:false,localTplusActive:false,sequenceActive:true,currentSt:1,buttons:0,getCountdownDurationMs:()=>10000,setButtonsFromState:()=>{c.buttons++;},
-   sendCommand:async command=>{sent.push(command.http);return result;},...extra});
-  vm.runInContext(pick('flash7-command.js',['wasRefusalExplained'])+pick('flash7-interactions.js',['startBoardCountdown','prepareBoardCountdown'])+
+   simEnabled:false,serialEnabled:false,serialConnected:false,
+   sendCommand:async command=>{sent.push(command.http);return result||{};},...extra});
+  vm.runInContext(pick('flash7-command.js',['wasRefusalExplained','sendAnsweredCommand','sendCommandAwaitingAnswer'])+pick('flash7-interactions.js',['startBoardCountdown','prepareBoardCountdown'])+
    pick('flash7-bootstrap.js',['reportBoardSettingNotSaved','saveBoardTime','saveBoardSwitch'])+pick('ui/mobile/layout.js',['pauseSequenceFromMobileCard']),c);return c;
  };
  const start=async result=>{const c=make(result);await c.startBoardCountdown();assert.deepEqual(c.sent,['/countdown_start'],'sent once');return plain([c.toasts,c.logs]);};
@@ -97,6 +98,71 @@ async function commandResults(){
  const prepare=async(result,waiting=true)=>{const c=make(result,{userWaitingLocal:waiting});await c.prepareBoardCountdown();return plain([c.toasts,c.sent]);};
  assert.deepEqual(await prepare({ok:true}),[[['preSequenceToast','warn']],['/precount?uw=1&cd=10000']]);
  assert.deepEqual((await prepare({ok:false}))[0],[['precountFailedToast','error']]);assert.deepEqual((await prepare({ok:false},false))[0],[],'a closed window needs no advice');
+}
+
+// Over USB the board answers on a line of its own: a refusal must not look like a start.
+async function boardAnswers(){
+ const run=async(body,{reply,sent={ok:true,serialOk:true},usb=true,sim=false}={})=>{
+  const toasts=[],notes=[],c=vm.createContext({serialAckWaiters:[],serialEnabled:usb,serialConnected:usb,simEnabled:sim,toasts,notes,reportSilentException(){},setTimeout:f=>setImmediate(f),clearTimeout:clearImmediate,
+   suppressCountdownToastUntil:0,t:(key,p)=>key+(p&&p.reason?' '+p.reason:''),safetyLineSuffix:()=>'',noticeReason:r=>'why '+r,addLogLine(){},showToast:(text,kind)=>toasts.push([text.split('\n')[0],kind])});
+  vm.runInContext(pick('flash7-transport.js',['removeSerialAckWaiter','settleSerialAckWaiter','cancelSerialAckWaiter','createSerialAckWaiter','dispatchSerialAck'])+
+   pick('flash7-command.js',['wasRefusalExplained','sendAnsweredCommand','sendCommandAwaitingAnswer'])+pick('flash7-interactions.js',['startBoardCountdown']),c);
+  c.sendCommand=async()=>{if(reply)Promise.resolve().then(()=>c.dispatchSerialAck(...reply));return sent;};
+  const result=await vm.runInContext(body,c);assert.equal(c.serialAckWaiters.length,0,'no waiter outlives its command');return[result&&[result.ok,result.refused,result.reason],plain(toasts)];
+ };
+ const standby="sendAnsweredCommand({http:'/mission_standby',ser:'/mission_standby'},'MISSION_STANDBY',true)";
+ assert.deepEqual((await run(standby,{reply:['err','MISSION_STANDBY ARM_RELEASED_SAFE_MODE']}))[0],[false,true,'MISSION_STANDBY ARM_RELEASED_SAFE_MODE']);
+ assert.deepEqual((await run(standby,{reply:['ack','MISSION_STANDBY ignition=wired launch_gate=arm+motion']}))[0],[true,false,'']);
+ assert.deepEqual((await run(standby,{reply:['err','PYRO BAD_ARGUMENT']}))[0],[true,false,''],'the error of another command is no refusal');
+ assert.deepEqual((await run(standby))[0],[true,false,''],'without an answer it only counts as sent');
+ assert.deepEqual((await run(standby,{usb:false,sent:{ok:false,httpResult:{status:409,reason:'ARM_RELEASED_SAFE_MODE'}}}))[0],[false,true,'ARM_RELEASED_SAFE_MODE'],'over Wi-Fi the reason comes with the reply');
+ assert.deepEqual((await run(standby,{sim:true,sent:{ok:true,reason:'SIM'}}))[0],[true,false,'SIM']);
+ const start='startBoardCountdown()';
+ assert.deepEqual((await run(start,{reply:['err','COUNTDOWN SAFETY_MODE']}))[1],[['countdownStartRefusedToast why COUNTDOWN SAFETY_MODE','error']]);
+ assert.deepEqual((await run(start,{reply:['ack','COUNTDOWN_STARTED']}))[1],[['countdownRequestedToast','ignite']]);
+ const views=read('flash7-views.js');
+ for(const name of ['MISSION_STANDBY','MISSION_FORCE_TIMED'])assert.ok(views.includes('"'+name+'", true)'),name+' waits for the answer of the board');
+}
+
+// A board stays connected while the simulation or a replay runs. Neither may change the other.
+async function separateSources(){
+ const telemetry=read('flash7-telemetry.js');
+ assert.match(telemetry,/else if\(isReplaySample \|\| \(simEnabled && !src\.startsWith\("SIM"\)\)\)\{[^}]*return;/,'samples of the board stay out of the simulation');
+ assert.match(telemetry,/if\(!isReplaySample\) abortCountdownOnIgniterLoss\(/,'an old countdown sends no stop command');
+ const poll=async change=>{const taken=[],c=vm.createContext({Date,isReplayDataSourceActive:false,simEnabled:false,serialEnabled:false,wsConnected:false,wsLastMsgMs:0,WS_FRESH_MS:1800,isUpdating:false,updateDataStartedMs:0,
+   UPDATE_DATA_GUARD_TIMEOUT_MS:5500,UPDATE_DATA_SOFT_TIMEOUT_MS:1400,onIncomingSample:(_data,src)=>taken.push(src)});
+  c.fetchJsonWithFallback=async()=>{Object.assign(c,change);return{};};vm.runInContext(pick('flash7-polling.js',['updateData']),c);await c.updateData();assert.equal(c.isUpdating,false);return taken;};
+ assert.deepEqual(await poll({}),['WIFI']);for(const key of ['simEnabled','serialEnabled','isReplayDataSourceActive'])assert.deepEqual(await poll({[key]:true}),[],'a late answer is dropped after '+key);
+ const c=vm.createContext({simEnabled:true,toasts:[],showToast:text=>c.toasts.push(text)});
+ vm.runInContext(pick('flash7-command.js',['refuseInSimulation'])+pick('flash7-hardware.js',['sendGyroZeroCommand','sendCalibrationCommand']),c);
+ assert.deepEqual([(await c.sendGyroZeroCommand('/x')).reason,(await c.sendCalibrationCommand('/x','X')).reason],['SIM','SIM'],'a simulation calibrates no board');
+ assert.equal(c.refuseInSimulation('미션 저장'),true);assert.equal(c.toasts.length,1);c.simEnabled=false;assert.equal(c.refuseInSimulation('미션 저장'),false);assert.equal(c.toasts.length,1);
+ assert.match(pick('flash7-mission.js',['saveMissionProfileToBoard']),/^[^\n]*\n\s*if\(refuseInSimulation\(/);assert.match(pick('flash7-views.js',['changeFlashLinkBinding']),/refuseInSimulation\(/);
+ // Recorded flights are fed to a board on USB only for missions that do not fire ejection charges.
+ const lines=[],f=vm.createContext({serialConnected:true,serialTxEnabled:true,single:true,isSingleStageMission:()=>f.single,serialWriteLine:async line=>{lines.push(line);return true;}});
+ vm.runInContext(pick('flash7-transport.js',['canFeedReplayToBoard','sendBoardMissionSimControl']),f);
+ assert.equal(await f.sendBoardMissionSimControl(true),false);assert.deepEqual(lines,[]);f.single=false;assert.equal(await f.sendBoardMissionSimControl(true),true);assert.deepEqual(lines,['/mission_sim?on=1']);
+ assert.match(pick('flash7-transport.js',['sendBoardMissionSimSample']),/if\(!canFeedReplayToBoard\(\)\) return false;/);
+ // Mission actions run by the app reach the simulated board only, also those still waiting when a replay starts.
+ const acts=(simEnabled,isReplay)=>{const sent=[],m=vm.createContext({simEnabled,replayMissionRuntime:{},normalizePyroChannel:v=>v,mapServoUiToHwChannel:v=>v,clampServoAngle:v=>v,setServoUiAngle(){},playTone(){},setTimeout(){},
+   SERVO_CHANNELS:[1,2,3,4,5],addLogLine(){},sendCommand:cmd=>sent.push(cmd.http)});vm.runInContext(pick('flash7-charts-replay.js',['replayMissionExecuteAction']),m);
+  for(const type of ['servo','pyro','buzzer','find_buzzer','notone'])m.replayMissionExecuteAction({blockIndex:0,isReplay,then:{type,channel:2,angle:90}});return sent.length;};
+ assert.deepEqual([acts(true,false),acts(true,true),acts(false,false),acts(false,true)],[5,0,0,0]);
+ // These requests do not pass sendCommand, so each asks for itself before it writes to the board.
+ assert.match(pick('flash7-storage.js',['resetSpiFlashStorage']),/^[^\n]*\n\s*if\(refuseStorageReset\(\)\) return false;/);assert.match(pick('flash7-storage.js',['refuseStorageReset']),/refuseInSimulation\([^)]*\) \|\| refuseCommand\("\/storage\/spi_flash\/init"\)/);
+ assert.match(pick('flash7-hardware.js',['runIntelligentCalibration']),/^[^\n]*\n\s*if\(refuseCommand\("\/baro_reference"\)\) return;/);assert.match(pick('flash7-bootstrap.js',['executeGyroZero']),/^[^\n]*\n[^\n]*refuseCommand\("\/gyro_zero"\)\) return;/);
+ // A download that stops early is no finished download.
+ const load=async size=>{const files=[],kinds=[],d=vm.createContext({document:{getElementById:()=>null},isFlashLinkGroundModeSelected:()=>false,canUseSerialForSpiFlash:()=>false,requestStorageHttp:async()=>({size}),
+   downloadBlobAsFile:blob=>files.push(blob.size),showToast:(_text,kind)=>kinds.push(kind),noticeReason:r=>r,fetchSpiFlashStatus:async()=>null});
+  vm.runInContext(pick('flash7-storage.js',['downloadSpiFlashDump']),d);return[await d.downloadSpiFlashDump({name:'F1',offset:0,bytes:1000}),files,kinds];};
+ assert.deepEqual([await load(1080),await load(300)],[[true,[1080],['success']],[false,[],['error']]]);
+ // The launch conditions count until the last confirmation.
+ const begin=async blocked=>{const sent=[],m=vm.createContext({el:{},setOverlayVisible(){},ensureFlightLoggingForMission:async()=>true,missionStandbyUnsafeStageIds:()=>[],getLaunchGuard:()=>({blocked}),showLaunchGuardToast(){},
+   sendAnsweredCommand:async cmd=>{sent.push(cmd.http);return{ok:false,refused:true,reason:'BUSY'};},wasRefusalExplained:()=>true});
+  vm.runInContext(pick('flash7-views.js',['confirmMissionStandbyFromUi']),m);await m.confirmMissionStandbyFromUi();return sent;};
+ assert.deepEqual([await begin(true),await begin(false)],[[],['/mission_standby']]);
+ // The launcher must not move while any pyro output is on.
+ assert.match(pick('flash7-views.js',['canOperateLauncher']),/Number\(latestTelemetry\.rly\) > 0/);
 }
 
 // Commands that do not arrive are a link problem, not an error of the screen.
@@ -176,6 +242,6 @@ function recordedEjection(){
 }
 
 (async()=>{
- packetNumbers();alarmNumbers();oneWebSocket();await commandResults();await undeliveredCommands();launcherWatch();damagedRecording();recordedEjection();
- console.log('FLASH7 fault recovery: PASS (board restarts, one WebSocket, command results, undelivered commands, launcher without attitude data, damaged recordings, recorded ejection)');
+ packetNumbers();alarmNumbers();oneWebSocket();await commandResults();await boardAnswers();await separateSources();await undeliveredCommands();launcherWatch();damagedRecording();recordedEjection();
+ console.log('FLASH7 fault recovery: PASS (board restarts, one WebSocket, command results, answers of the board, simulation and replay apart from the board, undelivered commands, launcher without attitude data, damaged recordings, recorded ejection)');
 })().catch(error=>{console.error(error);process.exitCode=1;});
