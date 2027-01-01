@@ -577,21 +577,6 @@ assert.match(
   "end marker must include final altitude"
 );
 
-assert.match(
-  reportSource,
-  /t\("hdrAltitudeM"\),\s*"FLIGHT_ACCEL_G",\s*"SPEED_MPS"/,
-  "FLIGHT_RECORD must export actual scalar speed"
-);
-assert.match(
-  reportSource,
-  /"BARO_ALTITUDE_RAW_M",\s*"ALTITUDE_CORRECTED_M"/,
-  "RAW flight sheet must keep measured and corrected altitude separate"
-);
-assert.match(
-  reportSource,
-  /elapsedSec - launchElapsedSec/,
-  "FLIGHT_RECORD elapsed time must be relative to firmware T+"
-);
 assert.doesNotMatch(
   protocolSource,
   /\n\s*speed_mps:finiteOrNull\(16\)/,
@@ -629,19 +614,6 @@ assert.match(
   replaySource,
   /actual_speed_source:\(encodedActualSpeed & 0x8000\) \? "APP_DERIVED" : ""/,
   "app V6 stored speed must retain derived provenance"
-);
-assert.doesNotMatch(
-  replaySource.slice(
-    replaySource.indexOf("speedMps: replayFindHeaderIndex"),
-    replaySource.indexOf("verticalSpeedMps: replayFindHeaderIndex")
-  ),
-  /verticalvelocity|velocityzms/,
-  "imported vertical-speed columns must not be treated as scalar vehicle speed"
-);
-assert.match(
-  reportSource,
-  /launchElapsedSec,\s*altitudeSeries\.fastSpeedMps\s*\)/,
-  "legacy trajectory speed must receive the fast barometric correction component"
 );
 assert.doesNotMatch(
   reportSource,

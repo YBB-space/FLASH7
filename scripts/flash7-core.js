@@ -3304,300 +3304,219 @@ function requestMobileMockup3dMesh(){
       );
     }
 
-    function updateGyroPathFusion(data, nowMs, chartSample){
-      const now = nowMs || Date.now();
-      const canonicalSample = chartSample && typeof chartSample === "object"
-        ? chartSample
-        : null;
-      const previousMs = gyroPathState.fusionLastMs;
-      let dtSec = previousMs > 0 ? (now - previousMs) / 1000 : 0;
-      if(!isFinite(dtSec) || dtSec <= 0) dtSec = 0;
-      else if(dtSec > 2) dtSec = 0;
-      else dtSec = Math.min(dtSec, GYRO_FUSION_MAX_DT_SEC);
+    /* Position of the vehicle from attitude, acceleration, barometer and GPS. All steps below work on the active
+     * gyroPathState; updateGyroPathFusion runs them in order for every telemetry sample. */
+    function getGyroFusionStepSec(previousMs, now){
+      const dtSec = previousMs > 0 ? (now - previousMs) / 1000 : 0;
+      // After a gap of more than 2 s the motion in between is unknown: start again from the new sample.
+      if(!isFinite(dtSec) || dtSec <= 0 || dtSec > 2) return 0;
+      return Math.min(dtSec, GYRO_FUSION_MAX_DT_SEC);
+    }
+    function readGyroFusionPhase(data, canonicalSample){
       const stateValue = Number(data && (data.st != null ? data.st : (data.state ?? currentSt)));
       const firmwarePhaseInfo = readFirmwareFlightPhase(data);
-      let phase = canonicalSample && canonicalSample.phase
-        ? canonicalSample.phase
-        : (firmwarePhaseInfo && firmwarePhaseInfo.phase
-        ? firmwarePhaseInfo.phase
-        : (derivedFlightPhase && derivedFlightPhase.phase
-          ? derivedFlightPhase.phase
-          : FLIGHT_PHASES.PRE_FLIGHT));
-      const altitudeLaunchActive = isGyroAltitudeLaunchActive(
-        stateValue,
-        phase);
-      if(phase === FLIGHT_PHASES.PRE_FLIGHT && altitudeLaunchActive){
-        phase = FLIGHT_PHASES.POWERED_FLIGHT;
-      }
-      gyroPathState.fusionLastMs = now;
-      const geo = getGyroFusionGeo(data);
+      const phase = (canonicalSample && canonicalSample.phase) ||
+        (firmwarePhaseInfo && firmwarePhaseInfo.phase) ||
+        (derivedFlightPhase && derivedFlightPhase.phase) ||
+        FLIGHT_PHASES.PRE_FLIGHT;
+      return phase === FLIGHT_PHASES.PRE_FLIGHT && isGyroAltitudeLaunchActive(stateValue, phase)
+        ? FLIGHT_PHASES.POWERED_FLIGHT
+        : phase;
+    }
+    // The altitude chart's value first, then the barometer, then the GPS altitude.
+    function feedGyroFusionAltitude(data, geo, canonicalSample, now, phase){
       const chartAltitudeM = Number(canonicalSample && canonicalSample.altitudeM);
-      let baroAltitudeM = isFinite(chartAltitudeM)
-        ? chartAltitudeM
-        : readGyroFusionBaroAltitude(data);
-      if(!isFinite(baroAltitudeM) && geo && isFinite(geo.alt)) baroAltitudeM = geo.alt;
-      const chartVerticalSpeedMps = Number(
-        canonicalSample && canonicalSample.verticalSpeedMps
-      );
-      const telemetryVerticalSpeedMps = isFinite(chartVerticalSpeedMps)
-        ? chartVerticalSpeedMps
-        : readTelemetryVerticalSpeedMps(data);
-      const baroUpdated = updateGyroFusionBaro(
-        baroAltitudeM,
-        telemetryVerticalSpeedMps,
+      const hasChartAltitude = isFinite(chartAltitudeM);
+      let altitudeM = hasChartAltitude ? chartAltitudeM : readGyroFusionBaroAltitude(data);
+      if(!isFinite(altitudeM) && geo && isFinite(geo.alt)) altitudeM = geo.alt;
+      const chartVerticalSpeedMps = Number(canonicalSample && canonicalSample.verticalSpeedMps);
+      return updateGyroFusionBaro(
+        altitudeM,
+        isFinite(chartVerticalSpeedMps) ? chartVerticalSpeedMps : readTelemetryVerticalSpeedMps(data),
         now,
         phase,
-        {
-          relativeAltitude:isFinite(chartAltitudeM),
-          syncPosition:isFinite(chartAltitudeM)
-        }
+        {relativeAltitude:hasChartAltitude, syncPosition:hasChartAltitude}
       );
-      const hasBaro =
-        gyroPathState.fusionBaroValidMs > 0 &&
-        (Date.now() - gyroPathState.fusionBaroValidMs) <= GYRO_FUSION_BARO_STALE_MS;
-
-      if(!gyroPathState.fusionReady){
-        gyroPathState.fusionReady = isFinite(gyroPathState.fusionBaroAltM);
-      }
-      if(!gyroPathState.fusionReady) return false;
-      const dynamics = GYRO_LOCAL_PHASE_DYNAMICS[phase] ||
-        GYRO_LOCAL_PHASE_DYNAMICS.PRE_FLIGHT;
-      const previousPhase = gyroPathState.fusionPhase;
-      const enteringFlight =
-        previousPhase === FLIGHT_PHASES.PRE_FLIGHT &&
-        phase !== FLIGHT_PHASES.PRE_FLIGHT;
-      if(phase === FLIGHT_PHASES.PRE_FLIGHT){
-        gyroPathState.fusionPoweredStartMs = 0;
+    }
+    // Launch point and launch rail. Returns how much sideways motion is allowed: none on the rail, all of it later.
+    function updateGyroFusionLaunchRail(phase, now){
+      if(phase !== FLIGHT_PHASES.POWERED_FLIGHT){
+        if(phase === FLIGHT_PHASES.PRE_FLIGHT) gyroPathState.fusionPoweredStartMs = 0;
         gyroPathState.fusionRailLocked = false;
-      }else if(
-        phase === FLIGHT_PHASES.POWERED_FLIGHT &&
-        (previousPhase !== FLIGHT_PHASES.POWERED_FLIGHT ||
-         !(gyroPathState.fusionPoweredStartMs > 0))
-      ){
+        return 1;
+      }
+      if(gyroPathState.fusionPhase !== FLIGHT_PHASES.POWERED_FLIGHT || !(gyroPathState.fusionPoweredStartMs > 0)){
         gyroPathState.fusionPoweredStartMs = now;
         gyroPathState.fusionLaunchAnchorX = gyroPathState.fusionPosX;
         gyroPathState.fusionLaunchAnchorZ = gyroPathState.fusionPosZ;
-        gyroPathState.fusionRailLocked = true;
-      }else if(phase !== FLIGHT_PHASES.POWERED_FLIGHT){
-        gyroPathState.fusionRailLocked = false;
       }
-      let poweredHorizontalAcceptance = 1;
-      let poweredAgeSec = 0;
-      if(phase === FLIGHT_PHASES.POWERED_FLIGHT){
-        poweredAgeSec = Math.max(
-          0,
-          (now - gyroPathState.fusionPoweredStartMs) / 1000
-        );
-        const launchAltitudeM = Math.max(0, gyroPathState.fusionPosY);
-        poweredHorizontalAcceptance = getModelRocketLaunchHorizontalAcceptance(
-          poweredAgeSec,
-          launchAltitudeM
-        );
-        gyroPathState.fusionRailLocked =
-          launchAltitudeM < GYRO_FUSION_RAIL_LENGTH_M && poweredAgeSec < 0.6;
-        if(gyroPathState.fusionRailLocked) poweredHorizontalAcceptance = 0;
-      }
-
-      const ax = Number(data && data.ax);
-      const ay = Number(data && data.ay);
-      const az = Number(data && data.az);
-      const accelNormG = Math.hypot(ax, ay, az);
-      let measuredAccelX = 0;
-      let measuredAccelZ = 0;
-      if(phase !== FLIGHT_PHASES.LANDED &&
-         gyroAttitudeReady && isFinite(accelNormG) && accelNormG >= 0.03 && accelNormG <= 25){
-        // Sensor X/Y/Z maps to render-local X/-Z/Y. Rotate the full specific
-        // force vector into the launch frame; horizontal axes need no gravity
-        // subtraction. The raw attitude is intentional: the UI zero button is
-        // a display calibration and must not bend the physical trajectory.
-        const worldAcceleration = gyroFusionWorldAccelerationFromImu(
-          ax,
-          ay,
-          az,
-          gyroAttitudeQuat,
-        );
-        if(worldAcceleration){
-          measuredAccelX = worldAcceleration.x;
-          measuredAccelZ = worldAcceleration.z;
-        }
-      }
-
+      const poweredAgeSec = Math.max(0, (now - gyroPathState.fusionPoweredStartMs) / 1000);
+      const launchAltitudeM = Math.max(0, gyroPathState.fusionPosY);
+      gyroPathState.fusionRailLocked =
+        launchAltitudeM < GYRO_FUSION_RAIL_LENGTH_M && poweredAgeSec < 0.6;
+      return gyroPathState.fusionRailLocked
+        ? 0
+        : getModelRocketLaunchHorizontalAcceptance(poweredAgeSec, launchAltitudeM);
+    }
+    function holdGyroFusionOnRail(){
+      gyroPathState.fusionPosX = gyroPathState.fusionLaunchAnchorX;
+      gyroPathState.fusionPosZ = gyroPathState.fusionLaunchAnchorZ;
+      gyroPathState.fusionVelX = 0;
+      gyroPathState.fusionVelZ = 0;
+    }
+    function measureGyroFusionAcceleration(data, phase, accelNormG){
+      if(phase === FLIGHT_PHASES.LANDED || !gyroAttitudeReady ||
+         !isFinite(accelNormG) || accelNormG < 0.03 || accelNormG > 25) return {x:0, z:0};
+      // Sensor X/Y/Z maps to render-local X/-Z/Y. Rotate the full specific
+      // force vector into the launch frame; horizontal axes need no gravity
+      // subtraction. The raw attitude is intentional: the UI zero button is
+      // a display calibration and must not bend the physical trajectory.
+      return gyroFusionWorldAccelerationFromImu(
+        Number(data && data.ax),
+        Number(data && data.ay),
+        Number(data && data.az),
+        gyroAttitudeQuat
+      ) || {x:0, z:0};
+    }
+    // Removes the offset learned on the pad, sensor noise and impossible peaks.
+    function cleanGyroFusionAcceleration(measured, phase, dtSec){
       if(phase === FLIGHT_PHASES.PRE_FLIGHT){
         const biasAlpha = dtSec > 0 ? 1 - Math.exp(-dtSec / 0.8) : 0.04;
-        gyroPathState.fusionAccelBiasX +=
-          (measuredAccelX - gyroPathState.fusionAccelBiasX) * biasAlpha;
-        gyroPathState.fusionAccelBiasZ +=
-          (measuredAccelZ - gyroPathState.fusionAccelBiasZ) * biasAlpha;
+        gyroPathState.fusionAccelBiasX += (measured.x - gyroPathState.fusionAccelBiasX) * biasAlpha;
+        gyroPathState.fusionAccelBiasZ += (measured.z - gyroPathState.fusionAccelBiasZ) * biasAlpha;
       }
-      measuredAccelX -= gyroPathState.fusionAccelBiasX;
-      measuredAccelZ -= gyroPathState.fusionAccelBiasZ;
-      if(Math.abs(measuredAccelX) < GYRO_FUSION_ACCEL_DEADBAND_MPS2) measuredAccelX = 0;
-      if(Math.abs(measuredAccelZ) < GYRO_FUSION_ACCEL_DEADBAND_MPS2) measuredAccelZ = 0;
-      const measuredMagnitude = Math.hypot(measuredAccelX, measuredAccelZ);
-      if(measuredMagnitude > GYRO_FUSION_ACCEL_CLAMP_MPS2){
-        const accelScale = GYRO_FUSION_ACCEL_CLAMP_MPS2 / measuredMagnitude;
-        measuredAccelX *= accelScale;
-        measuredAccelZ *= accelScale;
+      let x = measured.x - gyroPathState.fusionAccelBiasX;
+      let z = measured.z - gyroPathState.fusionAccelBiasZ;
+      if(Math.abs(x) < GYRO_FUSION_ACCEL_DEADBAND_MPS2) x = 0;
+      if(Math.abs(z) < GYRO_FUSION_ACCEL_DEADBAND_MPS2) z = 0;
+      const magnitude = Math.hypot(x, z);
+      if(magnitude > GYRO_FUSION_ACCEL_CLAMP_MPS2){
+        const scale = GYRO_FUSION_ACCEL_CLAMP_MPS2 / magnitude;
+        x *= scale;
+        z *= scale;
       }
-      if(dtSec > 0){
-        gyroPathState.fusionLocalVelX +=
-          measuredAccelX * poweredHorizontalAcceptance * dtSec;
-        gyroPathState.fusionLocalVelZ +=
-          measuredAccelZ * poweredHorizontalAcceptance * dtSec;
-        const localVelocityLimit = GYRO_FUSION_MAX_SPEED_MPS * 1.4;
-        const localSpeed = Math.hypot(
-          gyroPathState.fusionLocalVelX,
-          gyroPathState.fusionLocalVelZ
-        );
-        if(localSpeed > localVelocityLimit){
-          const scale = localVelocityLimit / localSpeed;
-          gyroPathState.fusionLocalVelX *= scale;
-          gyroPathState.fusionLocalVelZ *= scale;
-        }
+      return {x, z};
+    }
+    // Speed in the launch frame, before it is turned to the GPS heading.
+    function integrateGyroFusionLocalSpeed(acceleration, horizontalAcceptance, dtSec){
+      if(!(dtSec > 0)) return;
+      gyroPathState.fusionLocalVelX += acceleration.x * horizontalAcceptance * dtSec;
+      gyroPathState.fusionLocalVelZ += acceleration.z * horizontalAcceptance * dtSec;
+      const speedLimit = GYRO_FUSION_MAX_SPEED_MPS * 1.4;
+      const speed = Math.hypot(gyroPathState.fusionLocalVelX, gyroPathState.fusionLocalVelZ);
+      if(speed > speedLimit){
+        const scale = speedLimit / speed;
+        gyroPathState.fusionLocalVelX *= scale;
+        gyroPathState.fusionLocalVelZ *= scale;
       }
-      if(gyroPathState.fusionImuYawReady){
-        const aligned = rotateGyroFusionHorizontal(
-          measuredAccelX,
-          measuredAccelZ,
-          gyroPathState.fusionImuYawOffsetRad
-        );
-        measuredAccelX = aligned.x;
-        measuredAccelZ = aligned.z;
-      }
+    }
+    function smoothGyroFusionAcceleration(acceleration, dtSec, accelTau){
+      const {x, z} = gyroPathState.fusionImuYawReady
+        ? rotateGyroFusionHorizontal(acceleration.x, acceleration.z, gyroPathState.fusionImuYawOffsetRad)
+        : acceleration;
       if(!gyroPathState.fusionAccelReady){
-        gyroPathState.fusionAccelX = measuredAccelX;
-        gyroPathState.fusionAccelZ = measuredAccelZ;
+        gyroPathState.fusionAccelX = x;
+        gyroPathState.fusionAccelZ = z;
         gyroPathState.fusionAccelReady = true;
-      }else{
-        const accelAlpha = dtSec > 0
-          ? 1 - Math.exp(-dtSec / dynamics.accelTau)
-          : 0.04;
-        gyroPathState.fusionAccelX +=
-          (measuredAccelX - gyroPathState.fusionAccelX) * accelAlpha;
-        gyroPathState.fusionAccelZ +=
-          (measuredAccelZ - gyroPathState.fusionAccelZ) * accelAlpha;
+        return;
       }
-
-      if(enteringFlight){
-        const gpsFresh = gyroPathState.fusionGpsValidMs > 0 &&
-          (Date.now() - gyroPathState.fusionGpsValidMs) <= GYRO_FUSION_GPS_STALE_MS;
-        if(!gpsFresh){
-          gyroPathState.fusionVelX = 0;
-          gyroPathState.fusionVelZ = 0;
-        }
-        gyroPathState.fusionLocalVelX = 0;
-        gyroPathState.fusionLocalVelZ = 0;
-        gyroPathState.fusionFlightTracking = true;
-      }
-      gyroPathState.fusionPhase = phase;
-
-      if(phase === FLIGHT_PHASES.PRE_FLIGHT){
-        gyroPathState.fusionFlightTracking = false;
-        gyroPathState.fusionPosX = 0;
-        gyroPathState.fusionPosZ = 0;
+      const alpha = dtSec > 0 ? 1 - Math.exp(-dtSec / accelTau) : 0.04;
+      gyroPathState.fusionAccelX += (x - gyroPathState.fusionAccelX) * alpha;
+      gyroPathState.fusionAccelZ += (z - gyroPathState.fusionAccelZ) * alpha;
+    }
+    function isGyroFusionGpsFresh(){
+      return gyroPathState.fusionGpsValidMs > 0 &&
+        (Date.now() - gyroPathState.fusionGpsValidMs) <= GYRO_FUSION_GPS_STALE_MS;
+    }
+    function startGyroFusionFlight(){
+      if(!isGyroFusionGpsFresh()){
         gyroPathState.fusionVelX = 0;
         gyroPathState.fusionVelZ = 0;
-        gyroPathState.fusionPosY = 0;
-        gyroPathState.fusionVelY = 0;
-        gyroPathState.fusionBaroVelMps = 0;
-        gyroPathState.filteredY = 0;
-        gyroPathState.fusionApogeeAltitudeM = 0;
-        gyroPathState.fusionApogeeMs = 0;
-        gyroPathState.fusionGpsRangeEnvelopeM = NaN;
-      }else if(dtSec > 0){
-        if(
-          !isFinite(gyroPathState.fusionApogeeAltitudeM) ||
-          gyroPathState.fusionPosY >= gyroPathState.fusionApogeeAltitudeM
-        ){
-          gyroPathState.fusionApogeeAltitudeM = Math.max(
-            0,
-            gyroPathState.fusionPosY
-          );
-          gyroPathState.fusionApogeeMs = now;
-        }
-        const timeSinceApogeeSec = gyroPathState.fusionApogeeMs > 0
+      }
+      gyroPathState.fusionLocalVelX = 0;
+      gyroPathState.fusionLocalVelZ = 0;
+      gyroPathState.fusionFlightTracking = true;
+    }
+    function holdGyroFusionOnPad(){
+      gyroPathState.fusionFlightTracking = false;
+      gyroPathState.fusionPosX = 0;
+      gyroPathState.fusionPosZ = 0;
+      gyroPathState.fusionVelX = 0;
+      gyroPathState.fusionVelZ = 0;
+      gyroPathState.fusionPosY = 0;
+      gyroPathState.fusionVelY = 0;
+      gyroPathState.fusionBaroVelMps = 0;
+      gyroPathState.filteredY = 0;
+      gyroPathState.fusionApogeeAltitudeM = 0;
+      gyroPathState.fusionApogeeMs = 0;
+      gyroPathState.fusionGpsRangeEnvelopeM = NaN;
+    }
+    // Keeps the highest point and returns the distance from the launch point the vehicle can have reached by now.
+    function updateGyroFusionRangeLimit(phase, now){
+      if(
+        !isFinite(gyroPathState.fusionApogeeAltitudeM) ||
+        gyroPathState.fusionPosY >= gyroPathState.fusionApogeeAltitudeM
+      ){
+        gyroPathState.fusionApogeeAltitudeM = Math.max(0, gyroPathState.fusionPosY);
+        gyroPathState.fusionApogeeMs = now;
+      }
+      return getModelRocketHorizontalRangeLimitM({
+        phase,
+        altitudeM:Math.max(0, gyroPathState.fusionPosY),
+        apogeeAltitudeM:gyroPathState.fusionApogeeAltitudeM,
+        timeSinceApogeeSec:gyroPathState.fusionApogeeMs > 0
           ? Math.max(0, (now - gyroPathState.fusionApogeeMs) / 1000)
-          : 0;
-        const horizontalRangeLimitM = getModelRocketHorizontalRangeLimitM({
-          phase,
-          altitudeM:Math.max(0, gyroPathState.fusionPosY),
-          apogeeAltitudeM:gyroPathState.fusionApogeeAltitudeM,
-          timeSinceApogeeSec,
-          gpsRangeEnvelopeM:gyroPathState.fusionGpsRangeEnvelopeM,
-          gpsAccuracyM:gyroPathState.fusionGpsAccuracyM
-        });
-        if(gyroPathState.fusionRailLocked){
-          gyroPathState.fusionPosX = gyroPathState.fusionLaunchAnchorX;
-          gyroPathState.fusionPosZ = gyroPathState.fusionLaunchAnchorZ;
-          gyroPathState.fusionVelX = 0;
-          gyroPathState.fusionVelZ = 0;
-        }
-        const steps = Math.max(1, Math.ceil(dtSec / GYRO_FUSION_STEP_SEC));
-        const stepDt = dtSec / steps;
-        for(let step=0;step<steps;step++){
-          let rocketAxisWorld = gyroAttitudeReady
-            ? quatRotateVector(gyroAttitudeQuat, [0, 1, 0])
-            : [0, 1, 0];
-          if(gyroPathState.fusionImuYawReady){
-            const alignedAxis = rotateGyroFusionHorizontal(
-              rocketAxisWorld[0],
-              rocketAxisWorld[2],
-              gyroPathState.fusionImuYawOffsetRad
-            );
-            rocketAxisWorld = [alignedAxis.x, rocketAxisWorld[1], alignedAxis.z];
-          }
-          const horizontalMotion = updateModelRocketHorizontalMotion(
-            {
-              velocityX:gyroPathState.fusionVelX,
-              velocityZ:gyroPathState.fusionVelZ,
-              positionX:gyroPathState.fusionPosX,
-              positionZ:gyroPathState.fusionPosZ
-            },
-            {
-              dtSec:stepDt,
-              phase,
-              verticalSpeedMps:gyroPathState.fusionVelY,
-              axisX:rocketAxisWorld[0],
-              axisZ:rocketAxisWorld[2],
-              axisUp:rocketAxisWorld[1],
-              accelX:gyroPathState.fusionAccelX,
-              accelZ:gyroPathState.fusionAccelZ,
-              horizontalAcceptance:gyroPathState.fusionRailLocked
-                ? 0
-                : poweredHorizontalAcceptance,
-              horizontalRangeLimitM,
-              horizontalRangeTargetM:gyroPathState.fusionGpsRangeEnvelopeM,
-              rangeCorrectionAlpha:1 - Math.exp(-stepDt / 0.9),
-              anchorX:gyroPathState.fusionLaunchAnchorX,
-              anchorZ:gyroPathState.fusionLaunchAnchorZ
-            }
-          );
-          gyroPathState.fusionVelX = horizontalMotion.velocityX;
-          gyroPathState.fusionVelZ = horizontalMotion.velocityZ;
-          gyroPathState.fusionPosX = horizontalMotion.positionX;
-          gyroPathState.fusionPosZ = horizontalMotion.positionZ;
-        }
-        predictGyroFusionCovariance(dtSec, dynamics.processNoise);
-        if(phase === FLIGHT_PHASES.LANDED){
-          gyroPathState.fusionVelX = 0;
-          gyroPathState.fusionVelZ = 0;
-        }
-      }
-
-      updateGyroFusionGps(
-        geo,
-        data,
-        now,
-        phase !== FLIGHT_PHASES.PRE_FLIGHT && !gyroPathState.fusionRailLocked,
-        phase
-      );
-      if(gyroPathState.fusionRailLocked){
-        gyroPathState.fusionPosX = gyroPathState.fusionLaunchAnchorX;
-        gyroPathState.fusionPosZ = gyroPathState.fusionLaunchAnchorZ;
-        gyroPathState.fusionVelX = 0;
-        gyroPathState.fusionVelZ = 0;
-      }
-
+          : 0,
+        gpsRangeEnvelopeM:gyroPathState.fusionGpsRangeEnvelopeM,
+        gpsAccuracyM:gyroPathState.fusionGpsAccuracyM
+      });
+    }
+    function getGyroFusionVehicleAxis(){
+      const axis = gyroAttitudeReady
+        ? quatRotateVector(gyroAttitudeQuat, [0, 1, 0])
+        : [0, 1, 0];
+      if(!gyroPathState.fusionImuYawReady) return axis;
+      const aligned = rotateGyroFusionHorizontal(axis[0], axis[2], gyroPathState.fusionImuYawOffsetRad);
+      return [aligned.x, axis[1], aligned.z];
+    }
+    function advanceGyroFusionPosition(phase, now, dtSec, horizontalAcceptance, processNoise){
+      const horizontalRangeLimitM = updateGyroFusionRangeLimit(phase, now);
+      if(gyroPathState.fusionRailLocked) holdGyroFusionOnRail();
+      const steps = Math.max(1, Math.ceil(dtSec / GYRO_FUSION_STEP_SEC));
+      const stepDt = dtSec / steps;
+      const [axisX, axisUp, axisZ] = getGyroFusionVehicleAxis();
+      const input = {
+        dtSec:stepDt,
+        phase,
+        verticalSpeedMps:gyroPathState.fusionVelY,
+        axisX,
+        axisZ,
+        axisUp,
+        accelX:gyroPathState.fusionAccelX,
+        accelZ:gyroPathState.fusionAccelZ,
+        horizontalAcceptance,
+        horizontalRangeLimitM,
+        horizontalRangeTargetM:gyroPathState.fusionGpsRangeEnvelopeM,
+        rangeCorrectionAlpha:1 - Math.exp(-stepDt / 0.9),
+        anchorX:gyroPathState.fusionLaunchAnchorX,
+        anchorZ:gyroPathState.fusionLaunchAnchorZ
+      };
+      let motion = {
+        velocityX:gyroPathState.fusionVelX,
+        velocityZ:gyroPathState.fusionVelZ,
+        positionX:gyroPathState.fusionPosX,
+        positionZ:gyroPathState.fusionPosZ
+      };
+      for(let step = 0; step < steps; step++) motion = updateModelRocketHorizontalMotion(motion, input);
+      const landed = phase === FLIGHT_PHASES.LANDED;
+      gyroPathState.fusionVelX = landed ? 0 : motion.velocityX;
+      gyroPathState.fusionVelZ = landed ? 0 : motion.velocityZ;
+      gyroPathState.fusionPosX = motion.positionX;
+      gyroPathState.fusionPosZ = motion.positionZ;
+      predictGyroFusionCovariance(dtSec, processNoise);
+    }
+    // After the landing a vehicle that stays still is held where it came to rest.
+    function settleGyroFusionAfterLanding(data, phase, now, dtSec, accelNormG){
       const gyroRateDps = Math.hypot(
         Number(data && data.gx) || 0,
         Number(data && data.gy) || 0,
@@ -3610,32 +3529,26 @@ function requestMobileMockup3dMesh(){
       const motionAlpha = dtSec > 0 ? 1 - Math.exp(-dtSec / 0.3) : 0.05;
       gyroPathState.fusionMotionScore +=
         (motionMeasurement - gyroPathState.fusionMotionScore) * motionAlpha;
-      if(phase === FLIGHT_PHASES.LANDED && gyroPathState.fusionMotionScore < 0.42){
-        if(!gyroPathState.fusionStationarySinceMs){
-          gyroPathState.fusionStationarySinceMs = now;
-          gyroPathState.fusionAnchorX = gyroPathState.fusionPosX;
-          gyroPathState.fusionAnchorZ = gyroPathState.fusionPosZ;
-        }
-        const stationaryAgeMs = now - gyroPathState.fusionStationarySinceMs;
-        gyroPathState.fusionVelX *= Math.exp(-Math.max(0, dtSec) * 7);
-        gyroPathState.fusionVelZ *= Math.exp(-Math.max(0, dtSec) * 7);
-        if(stationaryAgeMs >= GYRO_FUSION_STATIONARY_HOLD_MS){
-          gyroPathState.fusionStationaryLocked = true;
-          const capture = dtSec > 0 ? 1 - Math.exp(-dtSec * 8) : 0.2;
-          gyroPathState.fusionPosX +=
-            (gyroPathState.fusionAnchorX - gyroPathState.fusionPosX) * capture;
-          gyroPathState.fusionPosZ +=
-            (gyroPathState.fusionAnchorZ - gyroPathState.fusionPosZ) * capture;
-        }
-      }else{
+      if(phase !== FLIGHT_PHASES.LANDED || !(gyroPathState.fusionMotionScore < 0.42)){
         gyroPathState.fusionStationarySinceMs = 0;
         gyroPathState.fusionStationaryLocked = false;
+        return;
       }
-
-      const horizontalDistance = Math.hypot(
-        gyroPathState.fusionPosX,
-        gyroPathState.fusionPosZ
-      );
+      if(!gyroPathState.fusionStationarySinceMs){
+        gyroPathState.fusionStationarySinceMs = now;
+        gyroPathState.fusionAnchorX = gyroPathState.fusionPosX;
+        gyroPathState.fusionAnchorZ = gyroPathState.fusionPosZ;
+      }
+      gyroPathState.fusionVelX *= Math.exp(-dtSec * 7);
+      gyroPathState.fusionVelZ *= Math.exp(-dtSec * 7);
+      if(now - gyroPathState.fusionStationarySinceMs < GYRO_FUSION_STATIONARY_HOLD_MS) return;
+      gyroPathState.fusionStationaryLocked = true;
+      const capture = dtSec > 0 ? 1 - Math.exp(-dtSec * 8) : 0.2;
+      gyroPathState.fusionPosX += (gyroPathState.fusionAnchorX - gyroPathState.fusionPosX) * capture;
+      gyroPathState.fusionPosZ += (gyroPathState.fusionAnchorZ - gyroPathState.fusionPosZ) * capture;
+    }
+    function limitGyroFusionPosition(){
+      const horizontalDistance = Math.hypot(gyroPathState.fusionPosX, gyroPathState.fusionPosZ);
       if(horizontalDistance > GYRO_FUSION_RANGE_LIMIT_M){
         const scale = GYRO_FUSION_RANGE_LIMIT_M / horizontalDistance;
         gyroPathState.fusionPosX *= scale;
@@ -3646,12 +3559,8 @@ function requestMobileMockup3dMesh(){
         GYRO_FUSION_ALT_MIN_M,
         GYRO_FUSION_ALT_MAX_M
       );
-      gyroPathState.source = "fusion";
-      const gpsFresh = gyroPathState.fusionGpsValidMs > 0 &&
-        (Date.now() - gyroPathState.fusionGpsValidMs) <= GYRO_FUSION_GPS_STALE_MS;
-      if(!hasBaro && !gpsFresh) return false;
-      if(!baroUpdated && !gpsFresh && dtSec <= 0 && gyroPathState.points.length > 0) return false;
-
+    }
+    function pushGyroFusionPoint(phase, now){
       const horizontalPathAlpha = phase === FLIGHT_PHASES.POWERED_FLIGHT
         ? 0.26
         : (phase === FLIGHT_PHASES.COASTING
@@ -3677,6 +3586,51 @@ function requestMobileMockup3dMesh(){
           altDeadbandM:0.01
         }
       );
+    }
+
+    function updateGyroPathFusion(data, nowMs, chartSample){
+      const now = nowMs || Date.now();
+      const canonicalSample = chartSample && typeof chartSample === "object"
+        ? chartSample
+        : null;
+      const dtSec = getGyroFusionStepSec(gyroPathState.fusionLastMs, now);
+      const phase = readGyroFusionPhase(data, canonicalSample);
+      const onPad = phase === FLIGHT_PHASES.PRE_FLIGHT;
+      gyroPathState.fusionLastMs = now;
+      const geo = getGyroFusionGeo(data);
+      const baroUpdated = feedGyroFusionAltitude(data, geo, canonicalSample, now, phase);
+      const hasBaro =
+        gyroPathState.fusionBaroValidMs > 0 &&
+        (Date.now() - gyroPathState.fusionBaroValidMs) <= GYRO_FUSION_BARO_STALE_MS;
+      if(!gyroPathState.fusionReady){
+        gyroPathState.fusionReady = isFinite(gyroPathState.fusionBaroAltM);
+      }
+      if(!gyroPathState.fusionReady) return false;
+
+      const dynamics = GYRO_LOCAL_PHASE_DYNAMICS[phase] || GYRO_LOCAL_PHASE_DYNAMICS.PRE_FLIGHT;
+      const enteringFlight = !onPad && gyroPathState.fusionPhase === FLIGHT_PHASES.PRE_FLIGHT;
+      const horizontalAcceptance = updateGyroFusionLaunchRail(phase, now);
+      const accelNormG = Math.hypot(Number(data && data.ax), Number(data && data.ay), Number(data && data.az));
+      const acceleration = cleanGyroFusionAcceleration(
+        measureGyroFusionAcceleration(data, phase, accelNormG), phase, dtSec
+      );
+      integrateGyroFusionLocalSpeed(acceleration, horizontalAcceptance, dtSec);
+      smoothGyroFusionAcceleration(acceleration, dtSec, dynamics.accelTau);
+      if(enteringFlight) startGyroFusionFlight();
+      gyroPathState.fusionPhase = phase;
+
+      if(onPad) holdGyroFusionOnPad();
+      else if(dtSec > 0) advanceGyroFusionPosition(phase, now, dtSec, horizontalAcceptance, dynamics.processNoise);
+      updateGyroFusionGps(geo, data, now, !onPad && !gyroPathState.fusionRailLocked, phase);
+      if(gyroPathState.fusionRailLocked) holdGyroFusionOnRail();
+      settleGyroFusionAfterLanding(data, phase, now, dtSec, accelNormG);
+      limitGyroFusionPosition();
+      gyroPathState.source = "fusion";
+
+      const gpsFresh = isGyroFusionGpsFresh();
+      if(!hasBaro && !gpsFresh) return false;
+      if(!baroUpdated && !gpsFresh && dtSec <= 0 && gyroPathState.points.length > 0) return false;
+      return pushGyroFusionPoint(phase, now);
     }
 
     function updateGyroAttitudeEstimate(axRaw, ayRaw, azRaw, gxRaw, gyRaw, gzRaw, nowMs){
@@ -4192,150 +4146,153 @@ function requestMobileMockup3dMesh(){
       }
     }
 
-    function prepareGyroRenderFrame(){
-      const gl = gyroGl.gl;
-      const previewMode = getGyroPreviewMode();
-      const showWorldDecor = (previewMode === "3d");
+    /* One 3D frame, prepared in steps: what is shown, the paths, the vehicles, the aim, the camera. Every step works
+     * from the results of the earlier ones, and prepareGyroRenderFrame hands the whole frame to drawGyroRenderFrame. */
+    const GYRO_COMPACT_LENS_SHIFT = -0.14;
+
+    function readGyroRenderScene(){
+      const showWorldDecor = getGyroPreviewMode() === "3d";
       if(showWorldDecor) ensureGyroTerrain();
       const terrainVisible = showWorldDecor && isGyroTerrainVisible();
       syncGyroTerrainCredit(terrainVisible);
-      const launchPadActive=gyroRocketMeshKey==="araea_i"&&useGyroLaunchPadScene();
-      const onLaunchRail=launchPadActive&&simState.railExitMs==null;
+      const launchPadActive = gyroRocketMeshKey === "araea_i" && useGyroLaunchPadScene();
       const separation = Math.max(0, Math.min(1, cameraStageSeparationProgress));
-      const dualStagePathActive = showWorldDecor && (
+      const classes = el.gyro3dViewport && el.gyro3dViewport.classList;
+      return {
+        showWorldDecor,
+        terrainVisible,
+        launchPadActive,
+        onLaunchRail:launchPadActive && simState.railExitMs == null,
+        separation,
+        focusEase:1 - Math.pow(1 - separation, 4),
+        inExpanded:isGyroViewportExpanded(),
+        inCameraPreview:!!(classes &&
+          classes.contains("is-camera-preview-mounted") &&
+          !classes.contains("is-camera-gyro-plus-mounted"))
+      };
+    }
+    function prepareGyroRenderPaths(scene){
+      const dualStage = scene.showWorldDecor && (
         cameraStageSeparationLatched ||
         cameraStageSeparationManualAt > 0 ||
-        separation > 0.001
+        scene.separation > 0.001
       );
-      if(dualStagePathActive) ensureSecondaryGyroPathFromPrimary();
-      const sharedScaleY = dualStagePathActive
-        ? getGyroSharedRenderScaleY([
-            gyroStagePathStates[1],
-            gyroStagePathStates[2]
-          ])
+      if(dualStage) ensureSecondaryGyroPathFromPrimary();
+      const sharedScaleY = dualStage
+        ? getGyroSharedRenderScaleY([gyroStagePathStates[1], gyroStagePathStates[2]])
         : NaN;
-      const pathRender = getGyroPathRenderData({
-        pathState:gyroStagePathStates[1],
-        sharedScaleY
-      });
-      const secondStagePathRender = dualStagePathActive
-        ? getGyroPathRenderData({
-            pathState:gyroStagePathStates[2],
-            sharedScaleY
-          })
+      const pathRender = getGyroPathRenderData({pathState:gyroStagePathStates[1], sharedScaleY});
+      const secondStagePathRender = dualStage
+        ? getGyroPathRenderData({pathState:gyroStagePathStates[2], sharedScaleY})
         : null;
-      if(showWorldDecor&&rebaseGyroSceneUnits(gyroPathState.renderScaleY))resizeGyroGl();
-      const simpleRocketPos = {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.34, z:0};
-      const inExpanded = isGyroViewportExpanded();
-      const inCameraPreview = !!(el.gyro3dViewport &&
-        el.gyro3dViewport.classList.contains("is-camera-preview-mounted") &&
-        !el.gyro3dViewport.classList.contains("is-camera-gyro-plus-mounted"));
-      let primaryUiQuat=stageTelemetryModeActive?gyroStagePathStates[1].uiAttitudeQuat:null;
-      let secondaryUiQuat=stageTelemetryModeActive?gyroStagePathStates[2].uiAttitudeQuat:null;
-      if(launchPadActive){
-        positionGyroLaunchPadPath(pathRender,gyroPathState.renderScaleY);
-        primaryUiQuat=simState.flightStartMs==null
-          ? getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg,GYRO_LAUNCH_RAIL.headingDeg,0)
-          : getGyroLaunchVehicleQuat(simState.pitchDeg,simState.yawDeg,simState.rollDeg);
+      if(scene.showWorldDecor && rebaseGyroSceneUnits(gyroPathState.renderScaleY)) resizeGyroGl();
+      return {pathRender, secondStagePathRender};
+    }
+    // Attitudes of both stages, always in the vehicle/UI axis convention.
+    // attitudeQuat remains reserved for IMU/world trajectory calculations.
+    function getGyroRenderAttitudes(scene, {pathRender, secondStagePathRender}){
+      const scaleY = gyroPathState.renderScaleY;
+      let primary = stageTelemetryModeActive ? gyroStagePathStates[1].uiAttitudeQuat : null;
+      let secondary = stageTelemetryModeActive ? gyroStagePathStates[2].uiAttitudeQuat : null;
+      if(scene.launchPadActive){
+        positionGyroLaunchPadPath(pathRender, scaleY);
+        primary = simState.flightStartMs == null
+          ? getGyroLaunchVehicleQuat(GYRO_LAUNCH_RAIL.pitchDeg, GYRO_LAUNCH_RAIL.headingDeg, 0)
+          : getGyroLaunchVehicleQuat(simState.pitchDeg, simState.yawDeg, simState.rollDeg);
       }
-      if(showWorldDecor){
-        const renderNow=Date.now();
-        const motionEpoch=gyroRocketMeshKey+(launchPadActive?":launch-pad":"");
-        primaryUiQuat=applyGyroSceneMotion(1,pathRender,gyroPathState.renderScaleY,primaryUiQuat||getGyroRocketModelQuat(),motionEpoch,renderNow);
-        if(secondStagePathRender)secondaryUiQuat=applyGyroSceneMotion(2,secondStagePathRender,gyroPathState.renderScaleY,secondaryUiQuat||primaryUiQuat,gyroRocketMeshKey,renderNow);
-        if(onLaunchRail)primaryUiQuat=constrainGyroLaunchRailFrame(pathRender,primaryUiQuat,true);
+      if(scene.showWorldDecor){
+        const now = Date.now();
+        const motionEpoch = gyroRocketMeshKey + (scene.launchPadActive ? ":launch-pad" : "");
+        primary = applyGyroSceneMotion(1, pathRender, scaleY, primary || getGyroRocketModelQuat(), motionEpoch, now);
+        if(secondStagePathRender){
+          secondary = applyGyroSceneMotion(2, secondStagePathRender, scaleY, secondary || primary, gyroRocketMeshKey, now);
+        }
+        if(scene.onLaunchRail) primary = constrainGyroLaunchRailFrame(pathRender, primary, true);
       }
-      const rocketDisplayScale = showWorldDecor
-        ? getGyroSceneRocketScale(gyroPathState.renderScaleY)
-        : GYRO_ROCKET_SCALE * (inCameraPreview ? 1.2 : 1);
-      const worldRocketLift = showWorldDecor
-        ? getGyroSceneVehicleLift(rocketDisplayScale,Math.min(pathRender.current.y,secondStagePathRender ? secondStagePathRender.current.y : pathRender.current.y),gyroPathState.renderScaleY)
+      primary = primary || getGyroRocketModelQuat();
+      return {primary, secondary:secondary || primary};
+    }
+    function placeGyroRenderVehicles(scene, paths){
+      const {pathRender, secondStagePathRender} = paths;
+      const attitudes = getGyroRenderAttitudes(scene, paths);
+      const scaleY = gyroPathState.renderScaleY;
+      const rocketDisplayScale = scene.showWorldDecor
+        ? getGyroSceneRocketScale(scaleY)
+        : GYRO_ROCKET_SCALE * (scene.inCameraPreview ? 1.2 : 1);
+      const second = secondStagePathRender && secondStagePathRender.current;
+      const lift = scene.showWorldDecor
+        ? getGyroSceneVehicleLift(rocketDisplayScale, Math.min(pathRender.current.y, second ? second.y : pathRender.current.y), scaleY)
         : 0;
-      const rocketRenderPos = showWorldDecor
-        ? {x:pathRender.current.x, y:pathRender.current.y + worldRocketLift, z:pathRender.current.z}
-        : simpleRocketPos;
-      const cameraFocusEase = 1 - Math.pow(1 - separation, 4);
-      // Model rendering must always use the same vehicle/UI axis convention.
-      // attitudeQuat remains reserved for IMU/world trajectory calculations.
-      const rocketRotation = quatToMat4(
-        primaryUiQuat || getGyroRocketModelQuat()
-      );
-      const recoveryFrame = getGyroRecoveryFrame(rocketRenderPos, primaryUiQuat || getGyroRocketModelQuat(), gyroSceneView.metersPerUnit);
-      syncGyroRecoveryNote(showWorldDecor && !!recoveryFrame);
-      const secondStageRotation = quatToMat4(
-        secondaryUiQuat || primaryUiQuat || getGyroRocketModelQuat()
-      );
-      const secondStageRenderPos = secondStagePathRender
-        ? {
-            x:secondStagePathRender.current.x,
-            y:secondStagePathRender.current.y + worldRocketLift,
-            z:secondStagePathRender.current.z
-          }
-        : rocketRenderPos;
+      const lifted = (point)=>({x:point.x, y:point.y + lift, z:point.z});
+      const rocketRenderPos = scene.showWorldDecor
+        ? lifted(pathRender.current)
+        : {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.34, z:0};
+      const recoveryFrame = getGyroRecoveryFrame(rocketRenderPos, attitudes.primary, gyroSceneView.metersPerUnit);
+      syncGyroRecoveryNote(scene.showWorldDecor && !!recoveryFrame);
       if(secondStagePathRender){
-        pathRender.cameraDistance = Math.max(
-          pathRender.cameraDistance,
-          secondStagePathRender.cameraDistance
-        );
+        pathRender.cameraDistance = Math.max(pathRender.cameraDistance, secondStagePathRender.cameraDistance);
       }
-      const stages = gyroGl.solid.rocketStages;
-      const fullVisualCenter = gyroGl.solid.rocketVisualCenter || [0,0,0];
-      const stage1VisualCenter = stages && stages.stage1 && stages.stage1.visualCenter
-        ? stages.stage1.visualCenter
-        : fullVisualCenter;
-      const focusCenter = [
-        fullVisualCenter[0] + ((stage1VisualCenter[0] - fullVisualCenter[0]) * cameraFocusEase),
-        fullVisualCenter[1] + ((stage1VisualCenter[1] - fullVisualCenter[1]) * cameraFocusEase),
-        fullVisualCenter[2] + ((stage1VisualCenter[2] - fullVisualCenter[2]) * cameraFocusEase)
-      ];
-      const visualCenterOffset = mat4TransformVec4(
-        rocketRotation,
-        focusCenter[0] * rocketDisplayScale,
-        focusCenter[1] * rocketDisplayScale,
-        focusCenter[2] * rocketDisplayScale,
-        0
-      );
-      const rocketLookTarget = {
-        x:(secondStagePathRender
-          ? ((rocketRenderPos.x + secondStageRenderPos.x) * 0.5)
-          : rocketRenderPos.x) + visualCenterOffset[0],
-        y:(secondStagePathRender
-          ? ((rocketRenderPos.y + secondStageRenderPos.y) * 0.5)
-          : rocketRenderPos.y) + visualCenterOffset[1],
-        z:(secondStagePathRender
-          ? ((rocketRenderPos.z + secondStageRenderPos.z) * 0.5)
-          : rocketRenderPos.z) + visualCenterOffset[2]
+      return {
+        attitudeQuat:attitudes.primary,
+        rocketDisplayScale,
+        rocketLength:GYRO_ROCKET_TARGET_LENGTH * rocketDisplayScale,
+        rocketRenderPos,
+        rocketRotation:quatToMat4(attitudes.primary),
+        recoveryFrame,
+        secondStageRotation:quatToMat4(attitudes.secondary),
+        secondStageRenderPos:second ? lifted(second) : rocketRenderPos
       };
-      let lookTargetSource = (inCameraPreview || showWorldDecor)
-        ? {
-            x:onLaunchRail ? rocketRenderPos.x : rocketLookTarget.x,
-            y:rocketLookTarget.y + (inCameraPreview ? GYRO_CAMERA_PREVIEW_TARGET_Y_OFFSET : 0),
-            z:onLaunchRail ? rocketRenderPos.z : rocketLookTarget.z
-          }
-        : {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.46, z:0};
-      if(recoveryFrame && showWorldDecor && !inCameraPreview){
-        const [x,y,z] = recoveryFrame.framing.offsetM.map((value)=>value / recoveryFrame.units);
-        lookTargetSource = {x:lookTargetSource.x + x, y:lookTargetSource.y + y, z:lookTargetSource.z + z};
+    }
+    // The point the camera looks at to show the vehicle; between both stages after a separation.
+    function getGyroVehicleLookTarget(scene, vehicles){
+      if(!scene.inCameraPreview && !scene.showWorldDecor) return {x:0, y:GYRO_WORLD_ALTITUDE_BASE + 0.46, z:0};
+      const {rocketDisplayScale, rocketRenderPos, secondStageRenderPos, recoveryFrame} = vehicles;
+      const stages = gyroGl.solid.rocketStages;
+      const fullCenter = gyroGl.solid.rocketVisualCenter || [0,0,0];
+      const stage1Center = (stages && stages.stage1 && stages.stage1.visualCenter) || fullCenter;
+      const focusCenter = fullCenter.map((value, axis)=>
+        (value + ((stage1Center[axis] - value) * scene.focusEase)) * rocketDisplayScale
+      );
+      const offset = mat4TransformVec4(vehicles.rocketRotation, focusCenter[0], focusCenter[1], focusCenter[2], 0);
+      const middle = (axis)=>secondStageRenderPos === rocketRenderPos
+        ? rocketRenderPos[axis]
+        : (rocketRenderPos[axis] + secondStageRenderPos[axis]) * 0.5;
+      const target = {
+        x:scene.onLaunchRail ? rocketRenderPos.x : middle("x") + offset[0],
+        y:middle("y") + offset[1] + (scene.inCameraPreview ? GYRO_CAMERA_PREVIEW_TARGET_Y_OFFSET : 0),
+        z:scene.onLaunchRail ? rocketRenderPos.z : middle("z") + offset[2]
+      };
+      if(recoveryFrame && scene.showWorldDecor && !scene.inCameraPreview){
+        const [x, y, z] = recoveryFrame.framing.offsetM.map((value)=>value / recoveryFrame.units);
+        return {x:target.x + x, y:target.y + y, z:target.z + z};
       }
-      const vehicleLookTarget = lookTargetSource;
-      const rocketLength = GYRO_ROCKET_TARGET_LENGTH * rocketDisplayScale;
-      const compactScene = !inCameraPreview && gyroGl.canvas.clientHeight < 320;
-      gyroGl.proj[9] = compactScene&&gyroGl.projectionMode!=="orthographic" ? -0.14 : 0;
-      gyroGl.proj[13] = compactScene&&gyroGl.projectionMode==="orthographic" ? -0.14 : 0;
-      const frameReference=secondStagePathRender||(launchPadActive?{bounds:getGyroLaunchPadFrameBounds(gyroPathState.renderScaleY)}:null);
-      const sceneFrame = getGyroSceneFlightFrame(pathRender, frameReference, rocketLength, gyroGl.width / gyroGl.height);
-      gyroSceneView.flightFrameDistance = sceneFrame.distance;
-      if(!inCameraPreview){
-        if(gyroSceneView.mode === "flight" && showWorldDecor) lookTargetSource = sceneFrame.target;
-        if(gyroSceneView.mode === "free") lookTargetSource = gyroSceneView.anchor;
+      return target;
+    }
+    // Chooses between the vehicle, the whole flight and a fixed point, and fits the projection to the viewport.
+    function aimGyroRenderScene(scene, paths, vehicles, vehicleTarget){
+      const compact = !scene.inCameraPreview && gyroGl.canvas.clientHeight < 320;
+      const orthographic = gyroGl.projectionMode === "orthographic";
+      gyroGl.proj[9] = compact && !orthographic ? GYRO_COMPACT_LENS_SHIFT : 0;
+      gyroGl.proj[13] = compact && orthographic ? GYRO_COMPACT_LENS_SHIFT : 0;
+      const frameReference = paths.secondStagePathRender ||
+        (scene.launchPadActive ? {bounds:getGyroLaunchPadFrameBounds(gyroPathState.renderScaleY)} : null);
+      const flightFrame = getGyroSceneFlightFrame(
+        paths.pathRender, frameReference, vehicles.rocketLength, gyroGl.width / gyroGl.height
+      );
+      gyroSceneView.flightFrameDistance = flightFrame.distance;
+      let target = vehicleTarget;
+      if(!scene.inCameraPreview){
+        if(gyroSceneView.mode === "flight" && scene.showWorldDecor) target = flightFrame.target;
+        if(gyroSceneView.mode === "free") target = gyroSceneView.anchor;
       }
-      if(inExpanded){
+      if(scene.inExpanded){
         updateGyroExpandedViewportBounds();
         resizeGyroGl();
       }
-      const darkTheme = document.documentElement.getAttribute("data-theme") === "dark";
-      const environmentPalette = getGyroSceneEnvironmentPalette(darkTheme);
-      const renderStyle = darkTheme ? {
+      return {target, compact, flightDistance:flightFrame.distance};
+    }
+    function getGyroRenderStyle(scene, darkTheme, environmentPalette){
+      const style = darkTheme ? {
         fogColor:[0.035,0.055,0.09],
         fogNear:4.8,
         fogFar:34,
@@ -4350,168 +4307,239 @@ function requestMobileMockup3dMesh(){
         lightDir:[0.25,0.92,0.24],
         clear:[0.84,0.89,0.95,0.98]
       };
-      if(showWorldDecor){
-        renderStyle.ambient = darkTheme ? 0.74 : 0.69;
-        renderStyle.lightDir = [0.58,0.66,-0.48];
-        renderStyle.colorLift = darkTheme ? 0.11 : 0.075;
-        renderStyle.sheen = darkTheme ? 0.22 : 0.18;
-        renderStyle.materialDetail = 1;
-        renderStyle.fogColor = environmentPalette.horizon;
-        renderStyle.clear = [...renderStyle.fogColor, 1];
-        renderStyle.fogNear = terrainVisible ? 42 : 5;
-        renderStyle.fogFar = terrainVisible ? 220 : 28;
+      if(scene.showWorldDecor) Object.assign(style, {
+        ambient:darkTheme ? 0.74 : 0.69,
+        lightDir:[0.58,0.66,-0.48],
+        colorLift:darkTheme ? 0.11 : 0.075,
+        sheen:darkTheme ? 0.22 : 0.18,
+        materialDetail:1,
+        fogColor:environmentPalette.horizon,
+        clear:[...environmentPalette.horizon, 1],
+        fogNear:scene.terrainVisible ? 42 : 5,
+        fogFar:scene.terrainVisible ? 220 : 28
+      });
+      if(scene.inCameraPreview) Object.assign(style, {
+        clear:[0.01,0.018,0.03,0.03],
+        ambient:0.74,
+        lightDir:[-0.32,0.88,0.36],
+        colorLift:0.10,
+        sheen:0.18,
+        materialDetail:1
+      });
+      return style;
+    }
+    // Distance at which the vehicle, or the whole flight, fills the view.
+    function getGyroAutoDistance(scene, vehicles, aim){
+      if(scene.inCameraPreview){
+        return (scene.showWorldDecor ? 1.2 : GYRO_CAMERA_PREVIEW_DISTANCE) - (0.18 * scene.focusEase);
       }
-      if(inCameraPreview){
-        renderStyle.clear = [0.01,0.018,0.03,0.03];
-        renderStyle.ambient = 0.74;
-        renderStyle.lightDir = [-0.32,0.88,0.36];
-        renderStyle.colorLift = 0.10;
-        renderStyle.sheen = 0.18;
-        renderStyle.materialDetail = 1;
-      }
-
-      const manualZoomActive = Date.now() < Number(gyroCameraState.manualZoomUntilMs || 0);
-      if((!inExpanded || gyroSceneView.userAdjusted) && gyroSceneView.autoFrame && !manualZoomActive){
-        const panDamp = showWorldDecor ? 0.88 : 0.82;
-        const viewHeight = Math.max(rocketLength * (compactScene ? 1.6 : 2.8),
-          recoveryFrame ? recoveryFrame.framing.extentM / recoveryFrame.units * (compactScene ? 1.2 : 1.45) : 0) *
-          (showWorldDecor && !inCameraPreview ? getGyroSteepViewFactor(getGyroCameraPitchDeg(), rocketRenderPos.y * getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit)) : 1);
-        const vehicleDistance = viewHeight /
-          (2 * Math.tan((showWorldDecor ? GYRO_SCENE_FOV_DEG : GYRO_FOV_DEG) * DEG_TO_RAD * 0.5) * Math.min(1, gyroGl.width / gyroGl.height));
-        const autoDistance = inCameraPreview
-          ? ((showWorldDecor ? 1.2 : GYRO_CAMERA_PREVIEW_DISTANCE) - (0.18 * cameraFocusEase))
-          : (showWorldDecor
-              ? (gyroSceneView.mode === "flight" ? sceneFrame.distance : vehicleDistance)
-              : (GYRO_CAMERA_DEFAULT.distance + 0.34));
-        const distanceEase = showWorldDecor ? 0.1 : 0.16;
+      if(!scene.showWorldDecor) return GYRO_CAMERA_DEFAULT.distance + 0.34;
+      if(gyroSceneView.mode === "flight") return aim.flightDistance;
+      const {recoveryFrame, rocketRenderPos, rocketLength} = vehicles;
+      const altitudeM = rocketRenderPos.y * getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit);
+      const viewHeight = Math.max(
+        rocketLength * (aim.compact ? 1.6 : 2.8),
+        recoveryFrame ? recoveryFrame.framing.extentM / recoveryFrame.units * (aim.compact ? 1.2 : 1.45) : 0
+      ) * getGyroSteepViewFactor(getGyroCameraPitchDeg(), altitudeM);
+      return viewHeight /
+        (2 * Math.tan(GYRO_SCENE_FOV_DEG * DEG_TO_RAD * 0.5) * Math.min(1, gyroGl.width / gyroGl.height));
+    }
+    function updateGyroCameraDistance(scene, vehicles, aim){
+      const camera = gyroCameraState;
+      const manualZoomActive = Date.now() < Number(camera.manualZoomUntilMs || 0);
+      if((!scene.inExpanded || gyroSceneView.userAdjusted) && gyroSceneView.autoFrame && !manualZoomActive){
+        const autoDistance = getGyroAutoDistance(scene, vehicles, aim);
         if(gyroSceneView.mode !== "free"){
-          gyroCameraState.panX *= panDamp;
-          gyroCameraState.panY *= panDamp;
-          gyroCameraState.panZ *= panDamp;
+          const panDamp = scene.showWorldDecor ? 0.88 : 0.82;
+          camera.panX *= panDamp;
+          camera.panY *= panDamp;
+          camera.panZ *= panDamp;
         }
-        gyroCameraState.desiredDistance += (autoDistance - gyroCameraState.desiredDistance) * distanceEase;
+        camera.desiredDistance += (autoDistance - camera.desiredDistance) * (scene.showWorldDecor ? 0.1 : 0.16);
       }
-      const cameraMinDistance = getGyroCameraMinDistance();
-      gyroCameraState.desiredDistance = clampLocal(gyroCameraState.desiredDistance, cameraMinDistance, getGyroCameraMaxDistance());
-      const cameraDistanceSmooth = (inCameraPreview && separation > 0) ? 0.24 : GYRO_CAMERA_DISTANCE_SMOOTH;
-      gyroCameraState.distance += (gyroCameraState.desiredDistance - gyroCameraState.distance) * cameraDistanceSmooth;
-      if(gyroGl.projectionMode==="orthographic"){
-        resizeGyroGl();gyroGl.proj[13]=compactScene?-.14:0;
+      camera.desiredDistance = clampLocal(camera.desiredDistance, getGyroCameraMinDistance(), getGyroCameraMaxDistance());
+      const smooth = (scene.inCameraPreview && scene.separation > 0) ? 0.24 : GYRO_CAMERA_DISTANCE_SMOOTH;
+      camera.distance += (camera.desiredDistance - camera.distance) * smooth;
+      if(gyroGl.projectionMode === "orthographic"){
+        resizeGyroGl();
+        gyroGl.proj[13] = aim.compact ? GYRO_COMPACT_LENS_SHIFT : 0;
       }
-
-      const targetX = lookTargetSource.x + gyroCameraState.panX;
-      const targetY = showWorldDecor
-        ? Math.max(getGyroSceneCameraFloor(), lookTargetSource.y + gyroCameraState.panY)
-        : lookTargetSource.y + gyroCameraState.panY;
-      const targetZ = lookTargetSource.z + gyroCameraState.panZ;
-      const targetSmooth = (showWorldDecor&&gyroSceneView.mode==="vehicle")||(inCameraPreview && separation > 0)
+    }
+    function updateGyroCameraTarget(scene, lookTarget){
+      const followsVehicle = scene.showWorldDecor && gyroSceneView.mode === "vehicle";
+      const targetY = lookTarget.y + gyroCameraState.panY;
+      const smooth = followsVehicle || (scene.inCameraPreview && scene.separation > 0)
         ? 1
-        : (inCameraPreview ? 0.36 : (showWorldDecor ? 0.34 : GYRO_CAMERA_TARGET_SMOOTH));
-      updateGyroSceneCameraTarget({x:targetX,y:targetY,z:targetZ},targetSmooth,showWorldDecor&&gyroSceneView.mode==="vehicle");
-      if(showWorldDecor) gyroCameraState.targetY = Math.max(getGyroSceneCameraFloor(), gyroCameraState.targetY);
+        : (scene.inCameraPreview ? 0.36 : (scene.showWorldDecor ? 0.34 : GYRO_CAMERA_TARGET_SMOOTH));
+      updateGyroSceneCameraTarget({
+        x:lookTarget.x + gyroCameraState.panX,
+        y:scene.showWorldDecor ? Math.max(getGyroSceneCameraFloor(), targetY) : targetY,
+        z:lookTarget.z + gyroCameraState.panZ
+      }, smooth, followsVehicle);
+      if(scene.showWorldDecor) gyroCameraState.targetY = Math.max(getGyroSceneCameraFloor(), gyroCameraState.targetY);
+    }
+    // The camera orbiting the current target, before anything moves it.
+    function getGyroOrbitCamera(scene){
+      const {orbitDir} = getGyroCameraBasis();
+      const distance = scene.showWorldDecor
+        ? getGyroSceneEyeDistance(gyroCameraState.distance, gyroGl.projectionMode, gyroSceneView.metersPerUnit)
+        : gyroCameraState.distance;
+      const center = [gyroCameraState.targetX, gyroCameraState.targetY, gyroCameraState.targetZ];
+      return {center, eye:center.map((value, axis)=>value + (orbitDir[axis] * distance))};
+    }
+    // Keeps the eye above the floor and the terrain, and carries the view over when the focus changes.
+    function settleGyroOrbitCamera(scene, camera, vehicleTarget){
+      const sceneUnits = gyroSceneView.metersPerUnit;
+      let {eye, center} = camera;
+      if(scene.showWorldDecor && !scene.inCameraPreview){
+        const floor = scene.terrainVisible ? getGyroTerrainEyeFloor(eye, sceneUnits) : getGyroSceneCameraFloor();
+        eye = groundGyroSceneEye(eye, center, floor, getGyroCameraMinDistance());
+        ({eye, center} = applyGyroFocusBlend({eye, center}, vehicleTarget, getGyroSceneMetersPerUnit(sceneUnits)));
+      }
+      if(scene.terrainVisible) eye = liftGyroEyeAboveTerrain(eye, sceneUnits);
+      return {eye, center};
+    }
+    function withGyroCameraView({eye, center, up}){
+      const view = mat4LookAt(eye, center, up || [0,1,0]);
+      return {eye, center, view, viewProj:mat4Mul(gyroGl.proj, view)};
+    }
+    // Middle of the projected points in clip space; null when none of them can be seen.
+    function getGyroProjectedCenter(samples, mvp){
+      let minX = Infinity, minY = Infinity;
+      let maxX = -Infinity, maxY = -Infinity;
+      for(let i = 0; i + 2 < samples.length; i += 3){
+        const clip = mat4TransformVec4(mvp, samples[i], samples[i + 1], samples[i + 2], 1);
+        if(!isFinite(clip[3]) || clip[3] <= 1e-5) continue;
+        const x = clip[0] / clip[3];
+        const y = clip[1] / clip[3];
+        if(!isFinite(x) || !isFinite(y)) continue;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      }
+      return isFinite(minX) && isFinite(minY) ? [(minX + maxX) * 0.5, (minY + maxY) * 0.5] : null;
+    }
+    // The small preview keeps the first stage in its middle while the stages move apart.
+    function centerGyroPreviewStage(scene, camera, rocketModel){
+      const stages = gyroGl.solid.rocketStages;
+      const samples = stages && stages.stage1 && stages.stage1.focusSamples;
+      if(!scene.inCameraPreview || !(scene.separation > 0.001) || !samples || samples.length < 3) return camera;
+      const projected = getGyroProjectedCenter(samples, mat4Mul(camera.viewProj, rocketModel));
+      if(!projected) return camera;
+      const strength = 0.82 * scene.focusEase;
+      const depth = gyroGl.projectionMode === "orthographic" ? 1 : gyroCameraState.distance;
+      const correction = (value, projectionScale)=>clampLocal(
+        value * (depth / Math.max(1e-5, projectionScale)) * strength, -0.08, 0.08
+      );
+      const right = correction(projected[0], gyroGl.proj[0]);
+      const up = correction(projected[1], gyroGl.proj[5]);
+      const {view} = camera;
+      gyroCameraState.targetX += (view[0] * right) + (view[1] * up);
+      gyroCameraState.targetY += (view[4] * right) + (view[5] * up);
+      gyroCameraState.targetZ += (view[8] * right) + (view[9] * up);
+      return withGyroCameraView(getGyroOrbitCamera(scene));
+    }
+    // Steps the automatic views; seen from the ground or from the vehicle, their camera replaces the orbiting one.
+    function applyGyroStandingView(scene, vehicles, camera, vehicleTarget, welcomeEntry){
+      const normalProjection = gyroGl.proj;
+      gyroSceneView.lensFovDeg = 0;
+      if(!scene.showWorldDecor || scene.inCameraPreview){
+        syncGyroGroundVeil(0);
+        return camera;
+      }
+      const {recoveryFrame, rocketRenderPos} = vehicles;
+      const {eye, center} = camera;
+      const units = getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit);
+      const east = -rocketRenderPos.x * units;
+      const north = rocketRenderPos.z * units;
+      const altM = rocketRenderPos.y * units;
+      const heightAt = scene.terrainVisible ? gyroTerrainState.mesh.heightAt : null;
+      const readRecoveryTimes = ()=>recoveryFrame ? getGyroRecoveryTimes() : null;
+      if(!welcomeEntry) stepGyroAutoView(altM, altM - (heightAt ? heightAt(east, north) : 0), readRecoveryTimes());
+      const stand = stepGyroGroundView(
+        {east, north, altM}, [center[0] - eye[0], eye[2] - center[2]], heightAt,
+        gyroSceneView.mode === "vehicle" && !welcomeEntry
+      );
+      if(!stand) return camera;
 
+      const aspect = gyroGl.width / gyroGl.height;
+      let standing;
+      if(stand.onboard){
+        const body = recoveryFrame
+          ? {center:recoveryFrame.pose.aft.center.map((value)=>value / units), quaternion:recoveryFrame.pose.aft.quaternion}
+          : {center:[rocketRenderPos.x, rocketRenderPos.y, rocketRenderPos.z], quaternion:vehicles.attitudeQuat};
+        standing = getGyroOnboardCamera(stand.onboard, body, readRecoveryTimes(), units, aspect, gyroGl.far);
+      }else{
+        const extent = Math.max(vehicles.rocketLength, recoveryFrame ? recoveryFrame.framing.extentM / units : 0);
+        standing = getGyroGroundCamera(stand, vehicleTarget, units, extent, !!recoveryFrame, aspect, gyroGl.near, gyroGl.far);
+      }
+      const standingEye = scene.terrainVisible ? liftGyroEyeAboveTerrain(standing.eye, units) : standing.eye;
+      // An onboard camera keeps its direction when the ground lifts it; the one on the ground keeps its target.
+      const standingCenter = stand.onboard
+        ? standing.center.map((value, axis)=>value + standingEye[axis] - standing.eye[axis])
+        : standing.center;
+      gyroSceneView.lensFovDeg = standing.fovDeg;
+      gyroGl.proj = standing.projection;
+      gyroGl.proj[9] = normalProjection[9];
+      return withGyroCameraView({eye:standingEye, center:standingCenter, up:standing.up});
+    }
+    function applyGyroWelcomeEntry(camera, welcomeEntry, progress, normalProjection){
+      if(!welcomeEntry || progress >= 1) return camera;
+      const {eye, center, view, projection} = getWelcomeVehicleEntryCamera(
+        welcomeEntry.camera, camera.eye, camera.center, normalProjection,
+        welcomeEntry.from, gyroGl.canvas.getBoundingClientRect(), progress
+      );
+      gyroGl.proj = projection;
+      return {eye, center, view, viewProj:mat4Mul(gyroGl.proj, view)};
+    }
+
+    function prepareGyroRenderFrame(){
+      const scene = readGyroRenderScene();
+      const paths = prepareGyroRenderPaths(scene);
+      const vehicles = placeGyroRenderVehicles(scene, paths);
+      const {rocketDisplayScale, rocketRenderPos, rocketRotation} = vehicles;
+      const vehicleTarget = getGyroVehicleLookTarget(scene, vehicles);
+      const aim = aimGyroRenderScene(scene, paths, vehicles, vehicleTarget);
+      const darkTheme = document.documentElement.getAttribute("data-theme") === "dark";
+      const environmentPalette = getGyroSceneEnvironmentPalette(darkTheme);
+
+      updateGyroCameraDistance(scene, vehicles, aim);
+      updateGyroCameraTarget(scene, aim.target);
       const rocketModel = mat4Mul(
         mat4Translate(rocketRenderPos.x, rocketRenderPos.y, rocketRenderPos.z),
         mat4Mul(rocketRotation, mat4Scale(rocketDisplayScale, rocketDisplayScale, rocketDisplayScale))
       );
-      const basis = getGyroCameraBasis();
-      const eyeDistance=showWorldDecor?getGyroSceneEyeDistance(gyroCameraState.distance,gyroGl.projectionMode,gyroSceneView.metersPerUnit):gyroCameraState.distance;
-      let eye = [
-        gyroCameraState.targetX + (basis.orbitDir[0] * eyeDistance),
-        gyroCameraState.targetY + (basis.orbitDir[1] * eyeDistance),
-        gyroCameraState.targetZ + (basis.orbitDir[2] * eyeDistance)
-      ];
-      let center = [gyroCameraState.targetX, gyroCameraState.targetY, gyroCameraState.targetZ];
-      if(showWorldDecor && !inCameraPreview){
-        eye=groundGyroSceneEye(eye,center,terrainVisible ? getGyroTerrainEyeFloor(eye,gyroSceneView.metersPerUnit) : getGyroSceneCameraFloor(),getGyroCameraMinDistance());
-        ({eye,center}=applyGyroFocusBlend({eye,center},vehicleLookTarget,getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit)));
-      }
-      if(terrainVisible) eye=liftGyroEyeAboveTerrain(eye,gyroSceneView.metersPerUnit);
-      let view = mat4LookAt(eye, center, [0,1,0]);
-      let viewProj = mat4Mul(gyroGl.proj, view);
-      const stage1FocusSamples = stages && stages.stage1 && stages.stage1.focusSamples;
-      if(inCameraPreview && separation > 0.001 && stage1FocusSamples && stage1FocusSamples.length >= 3){
-        const stage1Mvp = mat4Mul(viewProj, rocketModel);
-        let minNdcX = Infinity, minNdcY = Infinity;
-        let maxNdcX = -Infinity, maxNdcY = -Infinity;
-        for(let i=0;i+2<stage1FocusSamples.length;i+=3){
-          const clip = mat4TransformVec4(
-            stage1Mvp,
-            stage1FocusSamples[i],
-            stage1FocusSamples[i + 1],
-            stage1FocusSamples[i + 2],
-            1
-          );
-          if(!isFinite(clip[3]) || clip[3] <= 1e-5) continue;
-          const ndcX = clip[0] / clip[3];
-          const ndcY = clip[1] / clip[3];
-          if(!isFinite(ndcX) || !isFinite(ndcY)) continue;
-          minNdcX = Math.min(minNdcX, ndcX); maxNdcX = Math.max(maxNdcX, ndcX);
-          minNdcY = Math.min(minNdcY, ndcY); maxNdcY = Math.max(maxNdcY, ndcY);
-        }
-        if(isFinite(minNdcX) && isFinite(minNdcY)){
-          const projectedCenterX = (minNdcX + maxNdcX) * 0.5;
-          const projectedCenterY = (minNdcY + maxNdcY) * 0.5;
-          const correctionStrength = 0.82 * cameraFocusEase;
-          const halfWidthAtTarget = (gyroGl.projectionMode==="orthographic"?1:gyroCameraState.distance) / Math.max(1e-5, gyroGl.proj[0]);
-          const halfHeightAtTarget = (gyroGl.projectionMode==="orthographic"?1:gyroCameraState.distance) / Math.max(1e-5, gyroGl.proj[5]);
-          const correctionX = clampLocal(projectedCenterX * halfWidthAtTarget * correctionStrength, -0.08, 0.08);
-          const correctionY = clampLocal(projectedCenterY * halfHeightAtTarget * correctionStrength, -0.08, 0.08);
-          const cameraRight = [view[0], view[4], view[8]];
-          const cameraUp = [view[1], view[5], view[9]];
-          gyroCameraState.targetX += (cameraRight[0] * correctionX) + (cameraUp[0] * correctionY);
-          gyroCameraState.targetY += (cameraRight[1] * correctionX) + (cameraUp[1] * correctionY);
-          gyroCameraState.targetZ += (cameraRight[2] * correctionX) + (cameraUp[2] * correctionY);
-          center = [gyroCameraState.targetX, gyroCameraState.targetY, gyroCameraState.targetZ];
-          eye = [
-            center[0] + (basis.orbitDir[0] * eyeDistance),
-            center[1] + (basis.orbitDir[1] * eyeDistance),
-            center[2] + (basis.orbitDir[2] * eyeDistance)
-          ];
-          view = mat4LookAt(eye, center, [0,1,0]);
-          viewProj = mat4Mul(gyroGl.proj, view);
-        }
-      }
-      const welcomeEntry=separation<=0.001 ? welcomeVehicleTransition : null;
-      const entryProgress=welcomeEntry
-        ? clampLocal((performance.now()-welcomeEntry.startedAt)/welcomeEntry.duration,0,1) : 1;
-      // The home studio dissolves into the world while the vehicle itself stays fully lit.
-      const entryReveal=smoothGyroStep(0,.9,entryProgress);
-      const normalProjection=gyroGl.proj;
-      gyroSceneView.lensFovDeg=0;
-      if(showWorldDecor && !inCameraPreview){
-        const units=getGyroSceneMetersPerUnit(gyroSceneView.metersPerUnit),altM=rocketRenderPos.y*units,heightAt=terrainVisible?gyroTerrainState.mesh.heightAt:null;
-        if(!welcomeEntry) stepGyroAutoView(altM,altM-(heightAt?heightAt(-rocketRenderPos.x*units,rocketRenderPos.z*units):0),recoveryFrame ? getGyroRecoveryTimes() : null);
-        const stand=stepGyroGroundView({east:-rocketRenderPos.x*units,north:rocketRenderPos.z*units,altM},
-          [center[0]-eye[0],eye[2]-center[2]],heightAt,gyroSceneView.mode==="vehicle" && !welcomeEntry);
-        if(stand){
-          const extent=Math.max(rocketLength,recoveryFrame ? recoveryFrame.framing.extentM/units : 0);
-          const body=recoveryFrame ? {center:recoveryFrame.pose.aft.center.map(value=>value/units),quaternion:recoveryFrame.pose.aft.quaternion}
-            : {center:[rocketRenderPos.x,rocketRenderPos.y,rocketRenderPos.z],quaternion:primaryUiQuat || getGyroRocketModelQuat()};
-          const camera=stand.onboard ? getGyroOnboardCamera(stand.onboard,body,recoveryFrame ? getGyroRecoveryTimes() : null,units,gyroGl.width/gyroGl.height,gyroGl.far)
-            : getGyroGroundCamera(stand,vehicleLookTarget,units,extent,!!recoveryFrame,gyroGl.width/gyroGl.height,gyroGl.near,gyroGl.far);
-          eye=terrainVisible ? liftGyroEyeAboveTerrain(camera.eye,units) : camera.eye;
-          // An onboard camera keeps its direction when the ground lifts it; the one on the ground keeps its target.
-          center=stand.onboard ? camera.center.map((value,i)=>value+eye[i]-camera.eye[i]) : camera.center;
-          view=mat4LookAt(eye,center,camera.up || [0,1,0]);gyroSceneView.lensFovDeg=camera.fovDeg;
-          gyroGl.proj=camera.projection;gyroGl.proj[9]=normalProjection[9];
-          viewProj=mat4Mul(gyroGl.proj,view);
-        }
-      }else syncGyroGroundVeil(0);
-      if(welcomeEntry && entryProgress<1){
-        const camera=getWelcomeVehicleEntryCamera(welcomeEntry.camera,eye,center,normalProjection,
-          welcomeEntry.from,gyroGl.canvas.getBoundingClientRect(),entryProgress);
-        ({eye,center,view}=camera);
-        gyroGl.proj=camera.projection;
-        viewProj=mat4Mul(gyroGl.proj,view);
-      }
+      let camera = withGyroCameraView(settleGyroOrbitCamera(scene, getGyroOrbitCamera(scene), vehicleTarget));
+      camera = centerGyroPreviewStage(scene, camera, rocketModel);
+
+      const normalProjection = gyroGl.proj;
+      const welcomeEntry = scene.separation <= 0.001 ? welcomeVehicleTransition : null;
+      const entryProgress = welcomeEntry
+        ? clampLocal((performance.now() - welcomeEntry.startedAt) / welcomeEntry.duration, 0, 1)
+        : 1;
+      camera = applyGyroStandingView(scene, vehicles, camera, vehicleTarget, welcomeEntry);
+      camera = applyGyroWelcomeEntry(camera, welcomeEntry, entryProgress, normalProjection);
       return {
-      gl, showWorldDecor, terrainVisible, launchPadActive, separation,
-      pathRender, secondStagePathRender, inCameraPreview, rocketDisplayScale, rocketRenderPos,
-      rocketRotation, recoveryFrame, secondStageRotation, secondStageRenderPos, stages,
-      environmentPalette, renderStyle, rocketModel, eye, view,
-      viewProj, welcomeEntry, entryReveal, normalProjection
-    };
+        gl:gyroGl.gl,
+        showWorldDecor:scene.showWorldDecor,
+        terrainVisible:scene.terrainVisible,
+        launchPadActive:scene.launchPadActive,
+        separation:scene.separation,
+        inCameraPreview:scene.inCameraPreview,
+        pathRender:paths.pathRender,
+        secondStagePathRender:paths.secondStagePathRender,
+        rocketDisplayScale, rocketRenderPos, rocketRotation, rocketModel,
+        recoveryFrame:vehicles.recoveryFrame,
+        secondStageRotation:vehicles.secondStageRotation,
+        secondStageRenderPos:vehicles.secondStageRenderPos,
+        stages:gyroGl.solid.rocketStages,
+        environmentPalette,
+        renderStyle:getGyroRenderStyle(scene, darkTheme, environmentPalette),
+        eye:camera.eye, view:camera.view, viewProj:camera.viewProj,
+        welcomeEntry,
+        // The home studio dissolves into the world while the vehicle itself stays fully lit.
+        entryReveal:smoothGyroStep(0, .9, entryProgress),
+        normalProjection
+      };
     }
 
     function drawGyroRenderFrame({

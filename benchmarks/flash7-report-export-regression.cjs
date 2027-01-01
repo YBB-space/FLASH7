@@ -1,0 +1,225 @@
+/* Report export: runs the whole flight and DAQ export with the file writers replaced, and reads the sheets. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const read = (file)=>fs.readFileSync(path.join(__dirname, "..", "scripts", file), "utf8");
+const coreSource = read("flash7-core.js");
+const reportSource = read("flash7-report.js");
+const replaySource = read("flash7-charts-replay.js");
+const functionOf = (source, name)=>source.match(new RegExp("^    function " + name + "\\([\\s\\S]*?^    \\}\\n", "m"))[0];
+const coreConstants = [...coreSource.matchAll(/^    const ((?:GYRO_(?:FUSION|LOCAL|IMU|ABSOLUTE)|DEG_TO)\w*) = [\s\S]*?;$/gm)].map((match)=>match[0]);
+
+const CLOCK = Date.parse("2026-12-01T03:04:05Z");
+const saved = [];
+const notices = [];
+class FixedDate extends Date {
+  constructor(...args){ super(...(args.length ? args : [CLOCK])); }
+  static now(){ return CLOCK; }
+}
+class FakeBlob {
+  constructor(parts, options){ this.content = parts[0]; this.type = options.type; }
+}
+const context = vm.createContext({
+  Date:FixedDate, Blob:FakeBlob, Uint8Array, console,
+  document:{createElement:()=>({getContext:()=>null})},
+  el:{missionTestCount:{value:" 7 "}, missionMotorDia:{value:"38"}, missionMotorLen:{value:"240"}, missionGrainMass:{value:"320"}, missionVendor:{value:" ALTIS "}},
+  currentLang:"ko", currentDataOrigin:"real", selectedMotorName:"TEST MOTOR/1", eventLog:[{time:"12:00", tag:"INFO", message:"ready"}],
+  logData:[], isReplayScreenActive:false, replayState:{samples:[]}, firstSampleMs:null,
+  ignitionAnalysis:{windowStartMs:null, windowEndMs:null, thresholdMs:null, lastAboveMs:null, delaySec:null, durationSec:null},
+  FLIGHT_PHASES:Object.fromEntries(["PRE_FLIGHT", "POWERED_FLIGHT", "COASTING", "DESCENT", "LANDED"].map((name)=>[name, name])),
+  FLIGHT_PHASE_CODE_NAMES:["PRE_FLIGHT", "POWERED_FLIGHT", "COASTING", "DESCENT", "LANDED"],
+  DROGUE_EJECTION_LABEL:"Drogue 사출", MAIN_EJECTION_LABEL:"Main 사출", ARAEA_PYRO:{drogue:2, main:3}, IGN_PRESSURE_BURN_THRESHOLD_MPA:.5,
+  t:(key)=>key,
+  isFlightModeUi:()=>false,
+  isSingleStageMission:()=>true,
+  missionAlarmSignalsPrimaryDeployment:()=>false,
+  missionAlarmSignalsSecondaryDeployment:()=>false,
+  getStorageExportDigits:()=>3,
+  dataOriginLabel:(origin)=>origin,
+  calcAscentAccelG:(ax, ay, az)=>Math.abs(Math.hypot(ax, ay, az) - 1),
+  addLogLine:()=>{},
+  showToast:(text, kind)=>notices.push([kind, text])
+});
+vm.runInContext([
+  ...coreConstants,
+  ...["clampLocal", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
+  ...["normalizeDecimalDigits", "roundFixedNumber"].map((name)=>functionOf(read("flash7-shell.js"), name)),
+  coreSource.slice(coreSource.indexOf("function getModelRocketHorizontalRangeLimitM"), coreSource.indexOf("const SIM_SAMPLE_HZ")),
+  replaySource.slice(replaySource.indexOf("function isotonicAltitudeRegression")),
+  reportSource
+].join("\n"), context);
+Object.assign(context, {
+  buildXlsxBytes:(sheets, chart)=>({sheets, chart}),
+  buildDocxBytes:(report)=>({report}),
+  buildZip:(files)=>({files}),
+  markReportExported:()=>{},
+  buildFlightTelemetryChartImages:(times, charts)=>charts.map(()=>({pngBytes:new Uint8Array(1)})),
+  downloadBlobAsFile:(blob, filename)=>saved.push({filename, type:blob.type, content:blob.content})
+});
+const run = (format, rows, changes = {})=>{
+  saved.length = 0;
+  notices.length = 0;
+  Object.assign(context, {logData:rows, isFlightModeUi:()=>false, isSingleStageMission:()=>true, ignitionAnalysis:{}, firstSampleMs:null}, changes);
+  context.exportFlightReport(format);
+  // Values made inside the other context keep their own prototypes; compare them as plain data.
+  return saved.length ? JSON.parse(JSON.stringify(saved[0], (key, value)=>ArrayBuffer.isView(value) ? "bytes" : value)) : null;
+};
+
+/* One flight: 2 s on the pad, 2 s of thrust, coasting, descent and, if asked for, the landing. Launch at 12 s. */
+function makeFlight({landing = true, tilt = 0, gps = false} = {}){
+  const rows = [];
+  let height = 0;
+  let speed = 0;
+  for(let index = 0; ; index++){
+    const sec = index * .05 - 2;
+    const flying = sec >= 0;
+    const burning = flying && sec < 2;
+    if(flying) speed = Math.max(-20, speed + (burning ? 50 : -10) * .05);
+    height = Math.max(0, height + speed * .05);
+    const down = flying && sec > 3 && height <= 0;
+    const phase = !flying ? 0 : burning ? 1 : down ? 4 : speed > 0 ? 2 : 3;
+    const force = phase === 0 || phase === 4 ? 1 : burning ? 6 : .4;
+    rows.push({
+      time:new Date(CLOCK - 60000 + index * 50).toISOString(), elapsed:10000 + index * 50, origin:"real",
+      alt_m:height, p:.1013 - height * 1.1e-5, flight_phase_code:phase, st:flying ? 3 : 1, td:flying ? sec * 1000 : 0,
+      ax:force * Math.sin(tilt), ay:0, az:force * Math.cos(tilt), gx:1, gy:2, gz:3,
+      deployment_state:phase >= 3 ? 2 : 0, deployment_flags:0,
+      ...(gps ? {gps_lat:34.9 + Math.floor(index / 20) * 1e-5, gps_lon:127.8, gps_alt:50, gps_age_ms:(index % 20) * 50} : {})
+    });
+    if(phase === 4 || (!landing && sec > 12)) break;
+  }
+  const last = rows[rows.length - 1];
+  for(let index = 1; landing && index < 80; index++) rows.push({...last, elapsed:last.elapsed + index * 50, time:new Date(Date.parse(last.time) + index * 50).toISOString()});
+  return rows;
+}
+const sheet = (file, name)=>file.content.sheets.find((entry)=>entry.name === name).rows;
+const infoText = (file)=>sheet(file, "INFO").map((row)=>row.cells[0]).join("\n");
+
+// Flight workbook: five sheets, every row as wide as its header, time counted from the launch.
+const flight = makeFlight();
+const launch = flight.find((row)=>row.flight_phase_code === 1);
+const workbook = run("xlsx", flight);
+assert.match(workbook.filename, /^ALTIS_FLASH_FLIGHT_AVIONICS_T7_\d{8}_\d{6}_data\.xlsx$/);
+assert.match(workbook.type, /spreadsheetml/);
+assert.deepEqual(workbook.content.sheets.map((entry)=>entry.name), ["INFO", "FLIGHT_RECORD", "TRAJECTORY_3D", "EVENT", "RAW"]);
+const [flightHeader, ...flightRows] = sheet(workbook, "FLIGHT_RECORD");
+const [rawHeader, ...rawRows] = sheet(workbook, "RAW");
+assert.deepEqual(flightHeader.slice(0, 8), ["hdrElapsedMs", "hdrFlightPhase", "hdrAltitudeM", "FLIGHT_ACCEL_G", "SPEED_MPS", "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis"]);
+assert.ok(flightRows.every((row)=>row.length === flightHeader.length) && rawRows.every((row)=>row.length === rawHeader.length));
+assert.equal(flightRows.length, rawRows.length);
+rawRows.forEach((raw, index)=>{
+  const elapsedMs = raw[rawHeader.indexOf("hdrElapsedMs")];
+  assert.equal(flightRows[index][0], Number(((elapsedMs - launch.elapsed) / 1000).toFixed(3)), "the time column counts from the launch");
+});
+const atSec = (sec)=>flightRows.find((row)=>Math.abs(row[0] - sec) < .026);
+assert.deepEqual([atSec(1)[1], atSec(4)[1], flightRows.at(-1)[1]], ["추력 비행", "코스팅", "착지"]);
+assert.ok(atSec(1)[4] > 20, "the speed column holds the calculated vehicle speed");
+assert.ok(atSec(1)[5] === "" && Math.max(...flightRows.map((row)=>Number(row[5]))) > 15, "the descent speed starts after apogee");
+assert.deepEqual([rawHeader.indexOf("BARO_ALTITUDE_RAW_M"), rawHeader.indexOf("ALTITUDE_CORRECTED_M")], [6, 7]);
+assert.ok(rawRows.every((row)=>typeof row[6] === "number" && typeof row[7] === "number"), "measured and corrected altitude stay separate");
+assert.match(infoText(workbook), /기록 범위: T\+0 → LANDED/);
+assert.match(infoText(workbook), /Drogue 사출 시점 \(CH2\): T\+\d/);
+const {chart} = workbook.content;
+assert.deepEqual([chart.sheetName, chart.startRow, chart.endRow, chart.xLabelCol], ["FLIGHT_RECORD", 2, flightRows.length + 1, "H"]);
+assert.ok(flightRows.some((row)=>row[7] !== ""), "column H holds the axis labels");
+assert.deepEqual(notices.map(([kind])=>kind), ["success"]);
+
+const clock = (launchSec, row)=>context.createReportFlightClock({rows:[{elapsed:11000}], launchTimeMs:CLOCK}, launchSec)(row);
+assert.deepEqual([clock(12, {elapsed:13000}), clock(null, {elapsed:13000}), clock(12, {elapsed:null, time:new Date(CLOCK + 500).toISOString()})], [1, 2, .5]);
+
+// The trajectory gets the launch time and the quickly following barometric speed, not the smoothed one.
+const buildTrajectory = context.buildFlightTrajectory3dArtifact;
+let trajectoryInput = null;
+context.buildFlightTrajectory3dArtifact = (...args)=>{ trajectoryInput = args; return buildTrajectory(...args); };
+run("xlsx", flight);
+context.buildFlightTrajectory3dArtifact = buildTrajectory;
+const altitudeSeries = context.buildReportAltitudeSeries(trajectoryInput[0]);
+assert.equal(trajectoryInput[3], launch.elapsed / 1000);
+assert.deepEqual(Array.from(trajectoryInput[4]), Array.from(altitudeSeries.fastSpeedMps));
+assert.notDeepEqual(Array.from(altitudeSeries.fastSpeedMps), Array.from(altitudeSeries.speedMps));
+
+// Without a landing the last row ends the report, and the user is told.
+const unfinished = run("xlsx", makeFlight({landing:false}));
+assert.match(infoText(unfinished), /LAST SAMPLE/);
+assert.deepEqual(notices.map(([kind])=>kind), ["notice", "success"]);
+
+// The sensor trajectory rises straight, leans with the vehicle, and never takes its shape from the GPS.
+const track = (rows)=>{
+  const points = rows.map((row, index)=>({...row, pointIndex:index, sourceIndex:index, elapsedSec:row.elapsed / 1000, altitudeM:row.alt_m,
+    lat:row.gps_lat ?? NaN, lon:row.gps_lon ?? NaN, gpsAgeMs:row.gps_age_ms ?? NaN, gpsMeasurementElapsedSec:row.elapsed / 1000, gpsAccuracyM:NaN,
+    flightPhaseCode:row.flight_phase_code}));
+  const result = context.reconstructReportTrajectory({sourceRows:rows, verticalSpeeds:rows.map(()=>NaN), rawPoints:points, baseLat:NaN, baseLon:NaN});
+  return {result, points, rangeM:Math.max(...points.map((point)=>Math.hypot(point.eastM, point.northM)))};
+};
+const inFlight = flight.filter((row)=>row.flight_phase_code > 0);
+const straight = track(inFlight.map((row)=>({...row, gx:0, gy:0, gz:0})));
+const leaning = track(inFlight.map((row)=>({...row, gx:0, gy:row.elapsed < 13500 ? 8 : 0, gz:0})));
+assert.equal(straight.result.positionMode, "IMU_LOCAL");
+assert.ok(straight.rangeM < 1e-6, "no sideways motion without a lean");
+assert.ok(leaning.rangeM > 2, "a leaning vehicle moves sideways");
+const pushed = track(inFlight.map((row)=>({...row, ax:row.flight_phase_code === 1 && row.elapsed > 12400 ? 1 : 0, gx:0, gy:row.elapsed < 13500 ? 8 : 0, gz:0})));
+assert.notEqual(pushed.rangeM, leaning.rangeM, "a sideways force during the burn changes the path");
+const burnout = {burnout:false, lowThrustSec:0};
+const weak = (sec, accelG, phase = "POWERED_FLIGHT")=>{ context.updateReportBurnout(burnout, phase, accelG, sec, .05); return burnout.burnout; };
+assert.deepEqual([weak(1, .5), weak(1.05, .5), weak(1.1, 5), weak(1.15, .5), weak(1.2, .5), weak(1.25, .5)], [false, false, false, false, false, true], "burnout needs 0.12 s of low force in a row");
+const withGps = track(makeFlight({gps:true}).filter((row)=>row.flight_phase_code > 0));
+assert.equal(withGps.result.gpsAvailable, true);
+assert.ok(withGps.points.every((point)=>point.positionSource === "IMU_LOCAL"));
+assert.equal(withGps.points.at(-1).verticalSpeedMps, 0, "no vertical speed after the landing");
+
+// Word report.
+const word = run("docx", flight);
+assert.match(word.filename, /\.docx$/);
+const {report} = word.content;
+assert.equal(report.chartImages.length, 2);
+assert.ok(report.eventRows.length >= 7 && report.overviewRows.length === 7);
+assert.deepEqual(report.eventRows[0], ["Sequence (T+)", "이벤트", "비고"]);
+assert.deepEqual(report.eventRows[1], sheet(workbook, "EVENT")[1].slice(1, 4), "the first event follows the heading");
+assert.deepEqual(report.overviewRows[5], ["데이터 기록", "정상"]);
+assert.deepEqual([report.separationName, report.ejectionName], ["Drogue 사출", "Main 사출"]);
+assert.match(run("docx", flight, {isSingleStageMission:()=>false}).content.report.title, /FIRST STAGE REPORT$/);
+
+// Nothing to save: a notice and no file.
+assert.equal(run("xlsx", []), null);
+assert.match(notices[0][1], /저장할 데이터가 없습니다/);
+assert.equal(run("xlsx", flight.slice(0, 20), {isFlightModeUi:()=>true}), null);
+assert.match(notices[0][1], /비행이 시작된 시점을 찾지 못했습니다/);
+
+// DAQ: the burn from 1.0 s to 3.0 s after the first sample; thrust 10 kgf, 20 kgf at its middle.
+const daqStartMs = CLOCK - 60000;
+const daqRows = Array.from({length:41}, (_, index)=>{
+  const sec = index / 10;
+  const burning = sec >= 1 && sec <= 3;
+  return {time:new Date(daqStartMs + sec * 1000).toISOString(), elapsed:sec * 1000, origin:"real", t:burning ? (sec === 2 ? 20 : 10) : 0, p:burning ? 2 : 0};
+});
+const burn = {windowStartMs:daqStartMs + 1000, windowEndMs:daqStartMs + 3000, thresholdMs:daqStartMs + 1000, lastAboveMs:daqStartMs + 3000, delaySec:.25, durationSec:2};
+const archive = run("xlsx", daqRows, {ignitionAnalysis:burn, firstSampleMs:daqStartMs});
+const baseName = archive.filename.replace(/\.zip$/, "");
+assert.match(baseName, /^ALTIS_FLASH_DAQ_TEST_MOTOR1_T7_/);
+assert.deepEqual(archive.content.files.map((file)=>file.name), [baseName + ".xlsx", baseName + ".eng"]);
+const daqBook = {content:archive.content.files[0].dataBytes};
+const summary = sheet(daqBook, "IGN_SUMMARY");
+assert.deepEqual(summary[1].slice(2, 5), [1, .25, 2]);
+assert.deepEqual(summary[1].slice(6, 8), [Number((220 / 21).toFixed(3)), 20], "average and maximum thrust of the burn");
+assert.equal(summary[0].length, summary[1].length);
+assert.deepEqual([summary.length, summary[4][0], summary.at(-1)[0]], [4 + 21, 0, 2], "one row per sample of the burn");
+const daqRaw = sheet(daqBook, "RAW");
+assert.ok(daqRaw.every((row)=>row.length === daqRaw[0].length));
+assert.equal(daqRaw.slice(1).filter((row)=>row.at(-1) === 1).length, 21);
+assert.deepEqual([daqBook.content.chart.startRow, daqBook.content.chart.endRow], [5, summary.length]);
+let engRows = null;
+const buildEngText = context.buildEngText;
+context.buildEngText = (rows, ...rest)=>{ engRows = rows; return buildEngText(rows, ...rest); };
+run("xlsx", daqRows, {ignitionAnalysis:burn, firstSampleMs:daqStartMs});
+assert.deepEqual([engRows.length, engRows[0][0], engRows.at(-1)[0]], [21, 0, 2], "the thrust curve holds the burn only");
+assert.ok(Math.abs(engRows[10][1] - 20 * 9.80665) < 1e-9, "the thrust curve is in newtons");
+const noBurn = run("xlsx", daqRows);
+assert.equal(engRows.length, daqRows.length, "without a detected burn the curve keeps every sample");
+context.buildEngText = buildEngText;
+assert.equal(noBurn.content.files[0].dataBytes.sheets[1].rows.length, 5, "an empty row stands in for a missing burn");
+assert.equal(run("docx", daqRows), null);
+assert.match(notices[0][1], /Word 보고서를 만들 수 없습니다/);
+
+console.log("Report export regression: PASS (flight workbook, Word report, sensor trajectory, DAQ archive)");

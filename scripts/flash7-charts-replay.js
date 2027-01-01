@@ -3391,7 +3391,7 @@
       const v = Number(value);
       if(!isFinite(v)) return NaN;
       const h = String(headerNorm || "");
-      if(h.includes("pressurev") || h === "pv"){
+      if(h === "pressure_v" || h === "압력_v" || h === "pv"){
         return pressureVoltToMpa(v);
       }
       if(h.includes("pressurepa")){
@@ -3444,222 +3444,206 @@
       return isFinite(parsed) ? parsed : null;
     }
 
+    // Accepted column names of a replay file, the preferred name first.
+    const REPLAY_COLUMN_NAMES = Object.freeze({
+      timeIso:["time_iso", "시간_iso", "timestamp", "datetime", "utc_time", "time_iso8601", "date", "datetimeutc"],
+      thrust:["thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t"],
+      pressure:[
+        "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "pv",
+        "airpressurepa", "airpressurekpa", "airpressurebar", "airpressure",
+        "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
+      ],
+      gpsLat:[
+        "gps_lat", "gpslat", "gpslatitude", "nav_lat", "latitude", "lat",
+        "gps_위도_deg", "위도_deg", "위도"
+      ],
+      gpsLon:[
+        "gps_lon", "gpslng", "gpslong", "gpslongitude", "nav_lon", "nav_lng", "longitude", "lon", "lng",
+        "gps_경도_deg", "경도_deg", "경도"
+      ],
+      gpsAlt:[
+        "gps_alt", "gpsalt", "gpsaltitude", "nav_alt", "altitude_gps_m",
+        "gps_고도_m", "고도_gps_m"
+      ],
+      altitudeM:[
+        "baro_altitude_raw_m", "altitude_m", "고도_m", "alt_m", "altitude", "alt", "gps_alt",
+        "altitude_msl", "altitudem", "고도m", "고도"
+      ],
+      altitudeCorrectedM:["altitude_corrected_m", "corrected_altitude_m", "보정고도_m"],
+      // Total speed only; a climb rate must not be read as the speed of the vehicle.
+      speedMps:[
+        "speed_mps", "속도_mps", "gps_speed_mps", "ground_speed_mps", "velocity_mps", "speed",
+        "velocity", "speedms", "speedmps", "totalvelocityms", "속도"
+      ],
+      verticalSpeedMps:[
+        "vertical_speed_mps", "verticalspeedmps", "altitude_speed_mps", "altitudespeedmps",
+        "verticalvelocity", "verticalvelocityms", "velocityzms",
+        "climb_rate_mps", "climbratemps", "상승속도_mps", "고도속도_mps"
+      ],
+      accelX:["accel_x_g", "가속도_x_g", "ax", "accel_x", "accelerationxms2", "accelerationx"],
+      accelY:["accel_y_g", "가속도_y_g", "ay", "accel_y", "accelerationyms2", "accelerationy"],
+      accelZ:["accel_z_g", "가속도_z_g", "az", "accel_z", "accelerationzms2", "accelerationz", "accelerationtotalms2"],
+      gyroX:["gyro_x_dps", "자이로_x_dps", "gx", "gyro_x", "rotationratex", "rotationratexs", "rotationratexdegs", "rollratedegs", "rollrate"],
+      gyroY:["gyro_y_dps", "자이로_y_dps", "gy", "gyro_y", "rotationratey", "rotationrateys", "rotationrateydegs", "pitchratedegs", "pitchrate"],
+      gyroZ:["gyro_z_dps", "자이로_z_dps", "gz", "gyro_z", "rotationratez", "rotationratezs", "rotationratezdegs", "yawratedegs", "yawrate"],
+      loopMs:["loop_ms", "루프_ms", "lt"],
+      hz:["hx_hz", "hz"],
+      cpuUs:["cpu_us", "cpu", "ct"],
+      sw:["switch", "스위치", "s"],
+      swPhysical:["arm_physical", "armphysical", "physical_arm", "sp"],
+      armLock:["arm_lock", "armlock", "al"],
+      ic:["ign_ok", "점화_정상", "ic", "igniter"],
+      relay:["relay", "릴레이", "r"],
+      gs:["igs_mode", "igs_모드", "igs", "gs"],
+      state:["state", "상태", "st"],
+      flightPhase:["flight_phase", "flightphase", "비행상태"],
+      flightPhaseCode:["flight_phase_code", "flightphasecode"],
+      tdMs:["td_ms", "tdms", "td"],
+      elapsedMs:["elapsed_ms", "경과_ms", "elapsed"],
+      relTimeSec:[
+        "rel_time_s", "상대시간_s", "reltime", "time_axis", "time", "times", "timesec", "timesecs", "timesseconds",
+        "time_s", "time_sec", "time_seconds"
+      ]
+    });
+    // A file without any of these columns cannot be replayed.
+    const REPLAY_SIGNAL_COLUMNS = Object.freeze([
+      "thrust", "pressure", "timeIso", "relTimeSec", "elapsedMs", "altitudeM", "speedMps",
+      "accelX", "accelY", "accelZ", "gyroX", "gyroY", "gyroZ", "gpsLat", "gpsLon", "gpsAlt"
+    ]);
+    // Notes may stand above the table: its header is the first row with one of these names.
+    const REPLAY_HEADER_ROW_NAMES = Object.freeze([
+      "thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t",
+      "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "airpressurepa",
+      "airpressurekpa", "airpressurebar", "airpressure",
+      "pressurepa", "pressurekpa", "pressurebar", "pressure", "p",
+      "time_iso", "timestamp", "datetime", "time", "times", "timesec", "timesecs", "time_s", "time_sec",
+      "altitude_m", "altitudem", "altitude", "alt_m", "alt",
+      "baro_altitude_raw_m", "altitude_corrected_m"
+    ]);
+
+    function replayFindHeaderRow(rows){
+      const index = rows.slice(0, 12).findIndex((row)=>replayFindHeaderIndex(row || [], REPLAY_HEADER_ROW_NAMES) >= 0);
+      return Math.max(0, index);
+    }
+    // Reads the cells of a row by channel name. A missing column gives null, or the fallback for numbers.
+    function createReplayTable(headers){
+      const columns = {};
+      for(const key of Object.keys(REPLAY_COLUMN_NAMES)){
+        columns[key] = replayFindHeaderIndex(headers, REPLAY_COLUMN_NAMES[key]);
+      }
+      if(!REPLAY_SIGNAL_COLUMNS.some((key)=>columns[key] >= 0)){
+        throw new Error("리플레이 컬럼을 찾지 못했습니다. (추력/압력/시간/고도)");
+      }
+      const has = (key)=>columns[key] >= 0;
+      const cell = (row, key)=>has(key) ? row[columns[key]] : null;
+      // The header names the unit of these channels.
+      const headerOf = {};
+      for(const key of ["thrust", "pressure", "accelX", "accelY", "accelZ"]){
+        headerOf[key] = has(key) ? replayNormalizeHeader(headers[columns[key]]) : "";
+      }
+      return {
+        has,
+        cell,
+        headerOf,
+        number:(row, key, fallback)=>replayToNumber(cell(row, key), fallback),
+        binary:(row, key)=>replayToBinary(cell(row, key), 0)
+      };
+    }
+    // The measured values of a row, in the units of the app; null for a row without any.
+    function readReplayRowSignals(table, row){
+      const accelG = (key)=>replayConvertAccelToG(table.headerOf[key], table.number(row, key, NaN));
+      const signals = {
+        t:replayConvertThrustToKgf(table.headerOf.thrust, table.number(row, "thrust", NaN)),
+        p:replayConvertPressureToMpa(table.headerOf.pressure, table.number(row, "pressure", NaN)),
+        ax:accelG("accelX"),
+        ay:accelG("accelY"),
+        az:accelG("accelZ"),
+        gx:table.number(row, "gyroX", NaN),
+        gy:table.number(row, "gyroY", NaN),
+        gz:table.number(row, "gyroZ", NaN),
+        gpsLat:table.number(row, "gpsLat", null),
+        gpsLon:table.number(row, "gpsLon", null),
+        gpsAlt:table.number(row, "gpsAlt", null),
+        altitudeM:table.number(row, "altitudeM", null),
+        speedMps:table.number(row, "speedMps", null)
+      };
+      return Object.values(signals).some((value)=>value != null && isFinite(value)) ? signals : null;
+    }
+    // Time of a row: calendar time, elapsed ms, seconds, or the sample rate. It always runs forward.
+    function readReplayRowTimeMs(table, row, previousMs){
+      let tsMs = replayTimeCellToMs(table.cell(row, "timeIso"));
+      if(tsMs == null){
+        const elapsedMs = table.number(row, "elapsedMs", NaN);
+        if(isFinite(elapsedMs)) tsMs = elapsedMs;
+      }
+      if(tsMs == null){
+        const relativeSec = table.number(row, "relTimeSec", NaN);
+        if(isFinite(relativeSec)) tsMs = relativeSec * 1000;
+      }
+      if(tsMs == null && previousMs != null){
+        const hz = table.number(row, "hz", NaN);
+        if(isFinite(hz) && hz > 0) tsMs = previousMs + (1000 / hz);
+      }
+      if(tsMs == null) return previousMs == null ? 0 : (previousMs + 100);
+      return previousMs != null && tsMs <= previousMs ? previousMs + 1 : tsMs;
+    }
+    // lastFinite carries the last usable value of a channel over a gap in the file.
+    function buildReplaySample(table, row, signals, lastFinite){
+      const hold = (key)=>{
+        if(isFinite(signals[key])) lastFinite[key] = signals[key];
+        return lastFinite[key] ?? null;
+      };
+      const hasSpeed = signals.speedMps != null;
+      return {
+        t:hold("t"),
+        p:hold("p"),
+        gps_lat:signals.gpsLat,
+        gps_lon:signals.gpsLon,
+        gps_alt:signals.gpsAlt,
+        alt_m:signals.altitudeM,
+        altitude_corrected_m:table.number(row, "altitudeCorrectedM", null),
+        speed_mps:signals.speedMps,
+        actual_speed_recorded:hasSpeed ? 1 : 0,
+        actual_speed_source:hasSpeed ? "IMPORTED" : "",
+        vertical_speed_mps:table.number(row, "verticalSpeedMps", null),
+        ax:hold("ax"),
+        ay:hold("ay"),
+        az:hold("az"),
+        gx:hold("gx"),
+        gy:hold("gy"),
+        gz:hold("gz"),
+        lt:table.number(row, "loopMs", 0),
+        hz:table.number(row, "hz", 0),
+        ct:table.number(row, "cpuUs", 0),
+        s:table.binary(row, "sw"),
+        sp:table.has("swPhysical") ? table.binary(row, "swPhysical") : null,
+        al:table.has("armLock") ? table.binary(row, "armLock") : null,
+        ic:table.binary(row, "ic"),
+        r:table.number(row, "relay", 0),
+        gs:table.binary(row, "gs"),
+        st:table.number(row, "state", 0),
+        flight_phase:table.has("flightPhase") ? String(table.cell(row, "flightPhase") || "").trim().toUpperCase() : null,
+        flight_phase_code:table.number(row, "flightPhaseCode", null),
+        td:table.has("tdMs") ? table.number(row, "tdMs", 0) : null
+      };
+    }
+
     function replayBuildSamples(rows){
       if(!rows || !rows.length){
         throw new Error("시트에 데이터가 없습니다.");
       }
-
-      let headerRow = 0;
-      for(let i = 0; i < Math.min(rows.length, 12); i++){
-        const row = rows[i] || [];
-        const thrustIdx = replayFindHeaderIndex(row, [
-          "thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t"
-        ]);
-        const pressureIdx = replayFindHeaderIndex(row, [
-          "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "airpressurepa",
-          "airpressurekpa", "airpressurebar", "airpressure",
-          "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
-        ]);
-        const timeIdx = replayFindHeaderIndex(row, [
-          "time_iso", "timestamp", "datetime", "time", "times", "timesec", "timesecs", "time_s", "time_sec"
-        ]);
-        const altIdx = replayFindHeaderIndex(row, [
-          "altitude_m", "altitudem", "altitude", "alt_m", "alt",
-          "baro_altitude_raw_m", "altitude_corrected_m"
-        ]);
-        if(thrustIdx >= 0 || pressureIdx >= 0 || timeIdx >= 0 || altIdx >= 0){
-          headerRow = i;
-          break;
-        }
-      }
-
-      const headers = rows[headerRow] || [];
-      const col = {
-        timeIso: replayFindHeaderIndex(headers, [
-          "time_iso", "시간_iso", "timestamp", "datetime", "utc_time", "time_iso8601", "date", "datetimeutc"
-        ]),
-        thrust: replayFindHeaderIndex(headers, [
-          "thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t"
-        ]),
-        pressure: replayFindHeaderIndex(headers, [
-          "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "pv",
-          "airpressurepa", "airpressurekpa", "airpressurebar", "airpressure",
-          "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
-        ]),
-        gpsLat: replayFindHeaderIndex(headers, [
-          "gps_lat", "gpslat", "gpslatitude", "nav_lat", "latitude", "lat",
-          "gps_위도_deg", "위도_deg", "위도"
-        ]),
-        gpsLon: replayFindHeaderIndex(headers, [
-          "gps_lon", "gpslng", "gpslong", "gpslongitude", "nav_lon", "nav_lng", "longitude", "lon", "lng",
-          "gps_경도_deg", "경도_deg", "경도"
-        ]),
-        gpsAlt: replayFindHeaderIndex(headers, [
-          "gps_alt", "gpsalt", "gpsaltitude", "nav_alt", "altitude_gps_m",
-          "gps_고도_m", "고도_gps_m"
-        ]),
-        altitudeM: replayFindHeaderIndex(headers, [
-          "baro_altitude_raw_m", "altitude_m", "고도_m", "alt_m", "altitude", "alt", "gps_alt",
-          "altitude_msl", "altitudem", "고도m", "고도"
-        ]),
-        altitudeCorrectedM: replayFindHeaderIndex(headers, [
-          "altitude_corrected_m", "corrected_altitude_m", "보정고도_m"
-        ]),
-        speedMps: replayFindHeaderIndex(headers, [
-          "speed_mps", "속도_mps", "gps_speed_mps", "ground_speed_mps", "velocity_mps", "speed",
-          "velocity", "speedms", "speedmps", "totalvelocityms", "속도"
-        ]),
-        verticalSpeedMps: replayFindHeaderIndex(headers, [
-          "vertical_speed_mps", "verticalspeedmps", "altitude_speed_mps", "altitudespeedmps",
-          "verticalvelocity", "verticalvelocityms", "velocityzms",
-          "climb_rate_mps", "climbratemps", "상승속도_mps", "고도속도_mps"
-        ]),
-        accelX: replayFindHeaderIndex(headers, [
-          "accel_x_g", "가속도_x_g", "ax", "accel_x", "accelerationxms2", "accelerationx"
-        ]),
-        accelY: replayFindHeaderIndex(headers, [
-          "accel_y_g", "가속도_y_g", "ay", "accel_y", "accelerationyms2", "accelerationy"
-        ]),
-        accelZ: replayFindHeaderIndex(headers, [
-          "accel_z_g", "가속도_z_g", "az", "accel_z", "accelerationzms2", "accelerationz", "accelerationtotalms2"
-        ]),
-        gyroX: replayFindHeaderIndex(headers, [
-          "gyro_x_dps", "자이로_x_dps", "gx", "gyro_x", "rotationratex", "rotationratexs", "rotationratexdegs", "rollratedegs", "rollrate"
-        ]),
-        gyroY: replayFindHeaderIndex(headers, [
-          "gyro_y_dps", "자이로_y_dps", "gy", "gyro_y", "rotationratey", "rotationrateys", "rotationrateydegs", "pitchratedegs", "pitchrate"
-        ]),
-        gyroZ: replayFindHeaderIndex(headers, [
-          "gyro_z_dps", "자이로_z_dps", "gz", "gyro_z", "rotationratez", "rotationratezs", "rotationratezdegs", "yawratedegs", "yawrate"
-        ]),
-        loopMs: replayFindHeaderIndex(headers, ["loop_ms", "루프_ms", "lt"]),
-        hz: replayFindHeaderIndex(headers, ["hx_hz", "hz"]),
-        cpuUs: replayFindHeaderIndex(headers, ["cpu_us", "cpu", "ct"]),
-        sw: replayFindHeaderIndex(headers, ["switch", "스위치", "s"]),
-        swPhysical: replayFindHeaderIndex(headers, ["arm_physical", "armphysical", "physical_arm", "sp"]),
-        armLock: replayFindHeaderIndex(headers, ["arm_lock", "armlock", "al"]),
-        ic: replayFindHeaderIndex(headers, ["ign_ok", "점화_정상", "ic", "igniter"]),
-        relay: replayFindHeaderIndex(headers, ["relay", "릴레이", "r"]),
-        gs: replayFindHeaderIndex(headers, ["igs_mode", "igs_모드", "igs", "gs"]),
-        state: replayFindHeaderIndex(headers, ["state", "상태", "st"]),
-        flightPhase: replayFindHeaderIndex(headers, ["flight_phase", "flightphase", "비행상태"]),
-        flightPhaseCode: replayFindHeaderIndex(headers, ["flight_phase_code", "flightphasecode"]),
-        tdMs: replayFindHeaderIndex(headers, ["td_ms", "tdms", "td"]),
-        elapsedMs: replayFindHeaderIndex(headers, ["elapsed_ms", "경과_ms", "elapsed"]),
-        relTimeSec: replayFindHeaderIndex(headers, [
-          "rel_time_s", "상대시간_s", "reltime", "time_axis", "time", "times", "timesec", "timesecs", "timesseconds",
-          "time_s", "time_sec", "time_seconds"
-        ])
-      };
-
-      const hasFallbackSignal =
-        (col.timeIso >= 0 || col.relTimeSec >= 0 || col.elapsedMs >= 0) ||
-        (col.altitudeM >= 0 || col.speedMps >= 0) ||
-        (col.accelX >= 0 || col.accelY >= 0 || col.accelZ >= 0) ||
-        (col.gyroX >= 0 || col.gyroY >= 0 || col.gyroZ >= 0) ||
-        (col.gpsLat >= 0 || col.gpsLon >= 0 || col.gpsAlt >= 0);
-      if(col.thrust < 0 && col.pressure < 0 && !hasFallbackSignal){
-        throw new Error("리플레이 컬럼을 찾지 못했습니다. (추력/압력/시간/고도)");
-      }
-
-      const headerOf = (key)=>(col[key] >= 0) ? replayNormalizeHeader(headers[col[key]]) : "";
-      const thrustHeaderNorm = headerOf("thrust");
-      const pressureHeaderNorm = headerOf("pressure");
-      const accelXHeaderNorm = headerOf("accelX");
-      const accelYHeaderNorm = headerOf("accelY");
-      const accelZHeaderNorm = headerOf("accelZ");
-
+      const headerRow = replayFindHeaderRow(rows);
+      const table = createReplayTable(rows[headerRow] || []);
       const samples = [];
-      let prevTs = null;
-      // A gap in the file keeps the last usable value of that channel.
       const lastFinite = {};
-      const holdFinite = (key, value)=>{
-        if(isFinite(value)) lastFinite[key] = value;
-        return lastFinite[key] ?? null;
-      };
+      let previousMs = null;
       for(let r = headerRow + 1; r < rows.length; r++){
         const row = rows[r] || [];
-        if(!row.length) continue;
-        const cell = (key)=>col[key] >= 0 ? row[col[key]] : null;
-        const numberAt = (key, fallback)=>replayToNumber(cell(key), fallback);
-        const binaryAt = (key)=>replayToBinary(cell(key), 0);
-
-        const thrust = replayConvertThrustToKgf(thrustHeaderNorm, numberAt("thrust", NaN));
-        const pressure = replayConvertPressureToMpa(pressureHeaderNorm, numberAt("pressure", NaN));
-        const gpsLat = numberAt("gpsLat", null);
-        const gpsLon = numberAt("gpsLon", null);
-        const gpsAlt = numberAt("gpsAlt", null);
-        const altitudeM = numberAt("altitudeM", null);
-        const speedMps = numberAt("speedMps", null);
-        const accelX = replayConvertAccelToG(accelXHeaderNorm, numberAt("accelX", NaN));
-        const accelY = replayConvertAccelToG(accelYHeaderNorm, numberAt("accelY", NaN));
-        const accelZ = replayConvertAccelToG(accelZHeaderNorm, numberAt("accelZ", NaN));
-        const gyroX = numberAt("gyroX", NaN);
-        const gyroY = numberAt("gyroY", NaN);
-        const gyroZ = numberAt("gyroZ", NaN);
-        const hasPayload =
-          [thrust, pressure, accelX, accelY, accelZ, gyroX, gyroY, gyroZ].some(isFinite) ||
-          [gpsLat, gpsLon, gpsAlt, altitudeM, speedMps].some((value)=>value != null);
-        if(!hasPayload) continue;
-
-        let tsMs = replayTimeCellToMs(cell("timeIso"));
-        if(tsMs == null && col.elapsedMs >= 0){
-          const elapsed = replayToNumber(row[col.elapsedMs], NaN);
-          if(isFinite(elapsed)) tsMs = elapsed;
-        }
-        if(tsMs == null && col.relTimeSec >= 0){
-          const relSec = replayToNumber(row[col.relTimeSec], NaN);
-          if(isFinite(relSec)) tsMs = relSec * 1000;
-        }
-        if(tsMs == null && col.hz >= 0 && prevTs != null){
-          const hz = replayToNumber(row[col.hz], NaN);
-          if(isFinite(hz) && hz > 0) tsMs = prevTs + (1000 / hz);
-        }
-        if(tsMs == null){
-          tsMs = (prevTs == null) ? 0 : (prevTs + 100);
-        }
-        if(prevTs != null && tsMs <= prevTs){
-          tsMs = prevTs + 1;
-        }
-        prevTs = tsMs;
-
-        samples.push({
-          tsMs,
-          sample: {
-            t: holdFinite("t", thrust),
-            p: holdFinite("p", pressure),
-            gps_lat: gpsLat,
-            gps_lon: gpsLon,
-            gps_alt: gpsAlt,
-            alt_m: altitudeM,
-            altitude_corrected_m:numberAt("altitudeCorrectedM", null),
-            speed_mps: speedMps,
-            actual_speed_recorded:speedMps != null ? 1 : 0,
-            actual_speed_source:speedMps != null ? "IMPORTED" : "",
-            vertical_speed_mps: numberAt("verticalSpeedMps", null),
-            ax: holdFinite("ax", accelX),
-            ay: holdFinite("ay", accelY),
-            az: holdFinite("az", accelZ),
-            gx: holdFinite("gx", gyroX),
-            gy: holdFinite("gy", gyroY),
-            gz: holdFinite("gz", gyroZ),
-            lt: numberAt("loopMs", 0),
-            hz: numberAt("hz", 0),
-            ct: numberAt("cpuUs", 0),
-            s: binaryAt("sw"),
-            sp: col.swPhysical >= 0 ? binaryAt("swPhysical") : null,
-            al: col.armLock >= 0 ? binaryAt("armLock") : null,
-            ic: binaryAt("ic"),
-            r: numberAt("relay", 0),
-            gs: binaryAt("gs"),
-            st: numberAt("state", 0),
-            flight_phase:col.flightPhase >= 0 ? String(cell("flightPhase") || "").trim().toUpperCase() : null,
-            flight_phase_code:numberAt("flightPhaseCode", null),
-            td: col.tdMs >= 0 ? numberAt("tdMs", 0) : null
-          }
-        });
+        const signals = row.length ? readReplayRowSignals(table, row) : null;
+        if(!signals) continue;
+        previousMs = readReplayRowTimeMs(table, row, previousMs);
+        samples.push({tsMs:previousMs, sample:buildReplaySample(table, row, signals, lastFinite)});
       }
-
       if(!samples.length){
         throw new Error("리플레이 가능한 샘플이 없습니다.");
       }

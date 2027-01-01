@@ -11,17 +11,6 @@ const i18nSource = fs.readFileSync(
   "utf8"
 );
 
-assert.match(
-  reportSource,
-  /t\("hdrElapsedMs"\),\s*t\("hdrFlightPhase"\),\s*t\("hdrAltitudeM"\)/,
-  "FLIGHT_RECORD must place flight state immediately after elapsed time"
-);
-assert.match(
-  reportSource,
-  /xNum,\s*flightPhaseTextFromExportRow\(row,\s*currentLang\),/,
-  "FLIGHT_RECORD rows must contain the localized flight state"
-);
-assert.match(reportSource, /xLabelCol:"H"/);
 const chartStart = reportSource.indexOf("function buildAvionicsReportCharts");
 const chartContext = vm.createContext({
   buildFlightTelemetryChartImages:(times, charts)=>charts.map((chart)=>chart.series.map((item)=>item.values[0]))
