@@ -122,9 +122,21 @@ function boardSettings(){
 // What one received sample means, including fields that a board leaves out.
 function sampleFields(){
  const c=vm.createContext({latestTelemetry:null,parsePressureMpa:d=>d.p,reconcileBoardControlTelemetry:(_name,value)=>value});
- vm.runInContext(functions('flash7-telemetry.js',['optionalNumber','optionalFlag','resolveSampleTimeMs','readSensorFields','readSequenceFields','readBoardSwitches','formatSequenceClock']),c);
+ vm.runInContext(functions('flash7-telemetry.js',['optionalNumber','optionalFlag','resolveSampleTimeMs','readSensorFields','readSequenceFields','readBoardSwitches','formatSequenceClock','createBoardClock','followBoardClock'])+"const BOARD_CLOCK_JUMP_MS=5000;let simEnabled=false,log=0,boardClock=createBoardClock();const addLogLine=()=>{log++;};"+
+  'globalThis.fresh=()=>{simEnabled=false;log=0;boardClock=createBoardClock();};globalThis.sim=on=>{simEnabled=on;};globalThis.logs=()=>log;globalThis.offset=()=>boardClock.offsetMs;',c);
  assert.deepEqual([null,undefined,'x','5',0,NaN].map(c.optionalNumber),[null,null,null,5,0,null]);assert.deepEqual([null,0,'1',4].map(c.optionalFlag),[null,0,1,1]);
- assert.deepEqual([c.resolveSampleTimeMs({ut:5,_replayTsMs:9},false,77),c.resolveSampleTimeMs({ut:5,_replayTsMs:9},true,77),c.resolveSampleTimeMs({},false,77),c.resolveSampleTimeMs({ut:5},true,77)],[5,9,77,77]);
+ assert.deepEqual([[{ut:5,_replayTsMs:9},false],[{ut:5,_replayTsMs:9},true],[{},false],[{ut:5},true]].map(([d,replay])=>{c.fresh();return c.resolveSampleTimeMs(d,replay,77);}),[5,9,77,77]);
+ // [uptime, boot number, PC time]: the recorded time goes on when the board starts again.
+ const times=rows=>{c.fresh();return rows.map(([ut,boot_session,host])=>c.resolveSampleTimeMs({ut,boot_session},false,host));};
+ assert.deepEqual(times([[60000,7,1000],[60050,7,1050],[60040,7,1060],[300,8,4050],[350,8,4100]]),[60000,60050,60040,63030,63080],'a new boot number continues after the measured pause and a late copy is no restart');assert.equal(c.logs(),1);
+ assert.deepEqual(times([[60000,0,1000],[300,0,4000],[350,0,4050]]),[60000,63000,63050],'a board without a boot number shows it by its uptime');
+ assert.deepEqual(times([[3000,7,1000],[200,8,2000]]),[3000,4000],'an early restart is known by the boot number');
+ assert.deepEqual(times([[1000,0,1000],[1050,7,1050],[0,0,1100],[1150,7,1150]]),[1000,1050,1100,1150],'a boot number that appears late and a missing uptime change nothing');assert.equal(c.logs(),0);
+ assert.deepEqual(times([[1000,7,1000],[900000,7,1100],[1200,7,1200],[900200,7,1300]]),[1000,1100,1200,1300],'two clocks in turn do not add up');
+ assert.deepEqual(times([[1000,7,1000],[61000,7,61000]]),[1000,61000],'a long silence is not a restart');
+ assert.deepEqual(times([[0,0,5000],[40,0,5050],[90,0,5100]]),[5000,5050,5100],'the first uptime follows the PC clock');
+ c.fresh();c.resolveSampleTimeMs({ut:50000,boot_session:7},false,1000);c.sim(true);assert.equal(c.resolveSampleTimeMs({ut:49000},false,2000),51000);c.sim(false);
+ assert.equal(c.resolveSampleTimeMs({ut:52000,boot_session:7},false,3000),52000,'the simulation and the board share one recorded time');
  assert.deepEqual([c.readSensorFields({ax:1,accel_x:2}).ax,c.readSensorFields({accel_x:2}).ax,c.readSensorFields({}).az],[1,2,0]);
  assert.deepEqual(plain(c.readSequenceFields({state:2,td:'-300'})),{sequenceStateCode:2,sequenceTimeMs:-300,uw:0,ab:0,ar:null,gs:0,mode:-1});
  const on=c.readBoardSwitches({s:1,ic:1,r:3,sm:1,al:0});assert.deepEqual([on.swOn,on.icOn,on.relayMask,on.sm,on.armLockOn,on.physicalArmOn],[true,true,3,1,false,true]);

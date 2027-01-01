@@ -124,6 +124,7 @@ if (typeof window !== "undefined") {
     function createIgnitionAnalysis(startMs){
       return {
         hasData:false,
+        source:"", // of the delay and the burn time: live, sim or replay
         ignStartMs:(startMs != null && isFinite(Number(startMs))) ? Number(startMs) : null,
         thresholdMs:null,
         lastAboveMs:null,
@@ -5055,6 +5056,10 @@ function requestMobileMockup3dMesh(){
         valid:false,
         updatedAt:0,
         rxSeq:0,
+        rxAcceptedAt:0,
+        rxLowSeq:0,
+        rxLowCount:0,
+        bootSession:0,
         attitudeRevision:0,
         gyroAppliedRevision:0,
         data:null,
@@ -6505,7 +6510,8 @@ function requestMobileMockup3dMesh(){
           : `<span class="num">--</span><span class="unit">m/s</span>`;
       }
 
-      const delayMs = Number(data && (data.ignition_delay_ms ?? data.ignitionDelayMs));
+      const delayMs = data && Number(data.ignition_delay_valid ?? 1) !== 0
+        ? Number(data.ignition_delay_ms ?? data.ignitionDelayMs ?? NaN) : NaN;
       const delayText = isFinite(delayMs) && delayMs >= 0 ? (delayMs / 1000).toFixed(2) : "--";
       updateNumValue(el.quickMetricDelay, delayText, "S");
       updateNumValue(el.motorDelay, delayText, "S");
@@ -6634,6 +6640,19 @@ function requestMobileMockup3dMesh(){
       setAutomaticActiveStage(desired, reason);
     }
 
+    // A ground or vehicle board that starts again counts its packets from one. A late copy of an older packet also has a
+    // lower number, but newer packets keep arriving around it.
+    const STAGE_COUNTER_RESTART_SAMPLES = 3;
+    const STAGE_COUNTER_RESTART_MS = 1000;
+    function isStageCounterRestarted(state, rxSeq, bootSession, nowMs){
+      if(bootSession > 0 && state.bootSession > 0 && bootSession !== state.bootSession) return true;
+      if(rxSeq === state.rxLowSeq) return false;
+      state.rxLowCount = rxSeq > state.rxLowSeq ? state.rxLowCount + 1 : 1;
+      state.rxLowSeq = rxSeq;
+      return state.rxLowCount >= STAGE_COUNTER_RESTART_SAMPLES &&
+        nowMs - state.rxAcceptedAt >= STAGE_COUNTER_RESTART_MS;
+    }
+
     function recordStageTelemetrySample(stageId, sample, options){
       const state = stageTelemetryStore[stageId];
       if(!state || !sample || typeof sample !== "object") return;
@@ -6652,12 +6671,18 @@ function requestMobileMockup3dMesh(){
         Number(sample.flight_phase_code) === 0 && Number(sample.st) === 0;
       const isNewRadioSample = nextRxSeq === 0 || previousRxSeq === 0 ||
         (sequenceDelta > 0 && sequenceDelta < 0x80000000) || sequenceReset;
+      const bootSession = Math.max(0, Number(sample.boot_session) || 0);
       if(!isNewRadioSample){
         // The same relay snapshot can arrive again through a parallel/fallback
         // transport. Never let an older HTTP response overwrite a newer WS
         // attitude; that makes the gyro bounce backward and forward.
-        return;
+        if(nextRxSeq === previousRxSeq || !isStageCounterRestarted(state, nextRxSeq, bootSession, Date.now())) return;
+        addLogLine("Stage " + stageId + " packet numbers started again :: " + previousRxSeq + " -> " + nextRxSeq, "AIL");
       }
+      state.rxAcceptedAt = Date.now();
+      state.rxLowSeq = 0;
+      state.rxLowCount = 0;
+      if(bootSession > 0) state.bootSession = bootSession;
       if(sequenceReset){
         state.timeHistory.length = 0;
         state.altitudeHistory.length = 0;
@@ -6724,8 +6749,9 @@ function requestMobileMockup3dMesh(){
       if(isFinite(gforceG)) state.gforceG = Math.max(0, gforceG);
       const alarmTitle = String(sample.mission_alarm_title || "").trim();
       if(alarmTitle) state.lastEvent = localizeFirmwareMissionAlarm(alarmTitle, sample.mission_alarm_message).title;
+      const uptimeMs = sample.ut ?? sample.uptime_ms;
       const stageTimeMs = Number(
-        sample._replayTsMs ?? sample.ut ?? sample.uptime_ms ?? state.updatedAt
+        sample._replayTsMs ?? (uptimeMs != null ? Number(uptimeMs) + boardClock.offsetMs : state.updatedAt)
       );
       state.timeHistory.push(isFinite(stageTimeMs) ? stageTimeMs : state.updatedAt);
       state.altitudeHistory.push(isFinite(state.altitudeM) ? state.altitudeM : 0);
@@ -6768,10 +6794,9 @@ function requestMobileMockup3dMesh(){
         const primaryServoFailed = (deploymentFlags & (1 << 3)) !== 0;
         const separationConfirmed = (deploymentState >= 2 && !primaryServoFailed) ||
           missionAlarmSignalsPrimaryDeployment(sample);
-        const missionReset = nextRxSeq > 0 && previousRxSeq > 0 && nextRxSeq < previousRxSeq;
         const returnedToPreflight = wasDeploymentState >= 2 && deploymentState === 0 &&
           Number(sample.flight_phase_code) === 0 && Number(sample.st) === 0;
-        if(missionReset || returnedToPreflight){
+        if(sequenceReset || returnedToPreflight){
           setAutomaticActiveStage(1, "MISSION RESET");
           cameraHudStageSwitchLatched = false;
         }else if(separationConfirmed && !cameraHudStageSwitchLatched){
@@ -8366,6 +8391,15 @@ function requestMobileMockup3dMesh(){
           detail:"네트워크 또는 브라우저 부하가 높을 수 있습니다.\n잠시 대기하거나 연결을 다시 시도하세요."
         };
       }
+      if(c === "COMMAND_UNDELIVERED"){
+        return {
+          key:c,
+          severity:"warning",
+          title:"명령 전달 실패",
+          sub:"명령이 보드에 전달되지 않고 있습니다.",
+          detail:"통신 문제입니다.\n보드 전원과 USB 또는 Wi-Fi 연결을 확인한 뒤 다시 시도하세요."
+        };
+      }
       if(c === "INTERNAL_EXCEPTION"){
         return {
           key:c,
@@ -9315,8 +9349,9 @@ function requestMobileMockup3dMesh(){
         resetInspectionUI();
         if(wasEnabled){
           clearSequenceWaiting();
-          // A board that sends no voltage or temperature must not show the simulated ones.
+          // A board that sends no voltage, temperature or storage must not show the simulated ones.
           clearBoardReadings();
+          syncStoragePreview(null, true);
         }
         setBoardLinkDown();
         if(!silent) showToast(t("simDisabledToast"), "info", {key:"sim-toggle"});
@@ -10376,6 +10411,11 @@ function updateDaqMockUi(force){
         level: ALERT_LEVEL.WARNING,
         textKey: "alarmWsBackpressure",
         rateLimitMs: 15000
+      },
+      COMMAND_UNDELIVERED: {
+        level: ALERT_LEVEL.WARNING,
+        textKey: "alarmCommandUndelivered",
+        rateLimitMs: 10000
       },
       INTERNAL_EXCEPTION: {
         level: ALERT_LEVEL.WARNING,
@@ -13788,8 +13828,6 @@ function updateDaqMockUi(force){
     function updateQuickAuxLabels(){
       const inFlightMode = isFlightModeUi();
       const quickRelay2Item = el.quickRelay2 ? el.quickRelay2.closest(".item") : null;
-      const quickNull2Item = el.quickNull2Value ? el.quickNull2Value.closest(".item") : null;
-      const quickNull3Item = el.quickNull3Value ? el.quickNull3Value.closest(".item") : null;
       if(el.quickDelayLabel){
         el.quickDelayLabel.innerHTML = `<span class="label-icon"></span>${t("labelDelay")}`;
       }
@@ -13811,37 +13849,17 @@ function updateDaqMockUi(force){
       if(el.quickNullLabel){
         el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "FLASH MEMORY"}`;
       }
-      if(el.quickNull2Label){
-        el.quickNull2Label.innerHTML = `<span class="label-icon"></span>NULL`;
-      }
-      if(el.quickNull3Label){
-        el.quickNull3Label.innerHTML = `<span class="label-icon"></span>NULL`;
-      }
       if(quickRelay2Item){
         quickRelay2Item.classList.toggle("hidden", !inFlightMode);
-      }
-      if(quickNull2Item){
-        quickNull2Item.classList.remove("hidden");
-      }
-      if(quickNull3Item){
-        quickNull3Item.classList.toggle("hidden", inFlightMode);
       }
       if(inFlightMode){
         if(el.quickRelay2) el.quickRelay2.innerHTML = formatQuickGyroDeg(NaN);
         if(el.quickHxHz) el.quickHxHz.innerHTML = `<span class="num">--</span>`;
         if(el.quickNullValue) el.quickNullValue.innerHTML = formatQuickGyroDeg(NaN);
-        if(el.quickNull2Value) el.quickNull2Value.innerHTML = `<span class="num">null</span>`;
-        if(el.quickNull3Value) el.quickNull3Value.innerHTML = `<span class="num">null</span>`;
       }else{
         if(el.quickHxHz) el.quickHxHz.innerHTML = `<span class="num">--</span><span class="unit">Hz</span>`;
         if(el.quickNullValue){
           el.quickNullValue.innerHTML = `<span class="num">--</span>`;
-        }
-        if(el.quickNull2Value){
-          el.quickNull2Value.innerHTML = `<span class="num">null</span>`;
-        }
-        if(el.quickNull3Value){
-          el.quickNull3Value.innerHTML = `<span class="num">null</span>`;
         }
       }
     }
@@ -14302,7 +14320,7 @@ function updateDaqMockUi(force){
       }
 
       const result = await sendBoardActionHttp(path);
-      if(result.error) reportSilentException("servo-http", result.error);
+      if(result.error) reportSilentException("servo-http", result.error, "COMMAND_UNDELIVERED");
       if(!result.ok && serialReason){
         return { ok:false, reason:serialReason + " / " + result.reason };
       }
@@ -14573,8 +14591,6 @@ function updateDaqMockUi(force){
       if(el.quickRelay2) updateNumValue(el.quickRelay2, "--");
       if(el.quickHxHz) updateNumValue(el.quickHxHz, "--");
       if(el.quickNullValue) updateNumValue(el.quickNullValue, "--");
-      if(el.quickNull2Value) updateNumValue(el.quickNull2Value, "--");
-      if(el.quickNull3Value) updateNumValue(el.quickNull3Value, "--");
 
       if(el.thrustGauge) el.thrustGauge.style.setProperty("--gauge-pct", "0%");
       if(el.pressureGauge) el.pressureGauge.style.setProperty("--gauge-pct", "0%");
@@ -15062,7 +15078,8 @@ function updateDaqMockUi(force){
       }
     }
 
-    function reportSilentException(source, err){
+    // Three from one source within five seconds raise an alarm.
+    function reportSilentException(source, err, alarmCode){
       const src = String(source || "unknown");
       const now = Date.now();
       const msg = (err && err.message) ? err.message : String(err || "unknown");
@@ -15083,7 +15100,7 @@ function updateDaqMockUi(force){
 
       if(stat.count >= 3 && (now - stat.lastAlarmMs) >= 10000){
         stat.lastAlarmMs = now;
-        notifyAlarm("INTERNAL_EXCEPTION", {
+        notifyAlarm(alarmCode || "INTERNAL_EXCEPTION", {
           source: src,
           err: msg
         }, {force: true});
@@ -20262,9 +20279,21 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
       yawErrorDeg:heading===null?null:wrap(geo.bearingDeg-heading-yawOffset),pitchErrorDeg:pitch===null||elevation===null?null:elevation-pitch-pitchOffset,
       bearingUncertaintyDeg:Math.atan2((number(target.uncertaintyM)||30)+(number(observer.accuracyM)||30),Math.max(1,geo.distanceM))/rad};
   }
+  // ARAEA-I falls under the Drogue and, from the height where both RRC3+ open it, under the Main (PDR2 p.91, p.132-133).
+  // A canopy takes its planned speed while it opens; after that the measured speed counts, so a failed one shows.
+  const ARAEA_DESCENT=Object.freeze({drogueMps:24.8,mainAltitudeM:457.2,mainMps:6.1,drogueMaxMps:40,openingMs:5000});
+  // Time to the ground and the speed of the touchdown. Altitudes count from the launch point.
+  function descend(altitudeM,groundOffsetM,fallMps,plan){
+    const height=altitudeM-groundOffsetM;
+    if(!plan)return {etaSec:height/fallMps,touchdownMps:fallMps};
+    const split=Math.max(ARAEA_DESCENT.mainAltitudeM,groundOffsetM),above=Math.max(0,altitudeM-split),below=height-above;
+    const drogue=plan.drogueOpening?Math.max(fallMps,ARAEA_DESCENT.drogueMps):fallMps;
+    const main=above>0||plan.mainOpening?Math.min(fallMps,ARAEA_DESCENT.mainMps):fallMps;
+    return {etaSec:above/drogue+below/main,touchdownMps:below>0?main:drogue};
+  }
   function createEstimator(settings={}){
-    let options={groundOffsetM:0,terrainUncertaintyM:20,...settings},epoch=null,last=null,fix=null,velocityFix=null,velocity={east:0,north:0},velocityKnown=false,altitudes=[],vertical=null,airborne=false,groundSince=0,commanded=false,confirmed=false,rejected=false;
-    function reset(key){epoch=key;last=fix=velocityFix=null;velocity={east:0,north:0};velocityKnown=false;altitudes=[];vertical=null;airborne=false;groundSince=0;commanded=confirmed=rejected=false;}
+    let options={groundOffsetM:0,terrainUncertaintyM:20,...settings},epoch=null,last=null,fix=null,velocityFix=null,velocity={east:0,north:0},velocityKnown=false,altitudes=[],vertical=null,airborne=false,groundSince=0,fallSince=0,mainSince=0,commanded=false,confirmed=false,rejected=false;
+    function reset(key){epoch=key;last=fix=velocityFix=null;velocity={east:0,north:0};velocityKnown=false;altitudes=[];vertical=null;airborne=false;groundSince=fallSince=mainSince=0;commanded=confirmed=rejected=false;}
     function update(sample,now=Date.now()){
       if(!sample||!finite(sample.timestamp))return snapshot(now);
       const key=String(sample.epochId||'live')+':'+String(sample.stageId||1);
@@ -20287,6 +20316,10 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
           if(Math.abs(slope)<=1500)vertical=vertical===null?slope:vertical*.6+slope*.4;
         }else if(finite(sample.verticalSpeedMps)&&Math.abs(sample.verticalSpeedMps)<=1500)vertical=Number(sample.verticalSpeedMps);
       }else{last.altitudeM=null;vertical=null;altitudes=[];}
+      if(airborne&&vertical!==null&&vertical<-.5){
+        fallSince=fallSince||time;
+        mainSince=last.altitudeM>ARAEA_DESCENT.mainAltitudeM?0:mainSince||time;
+      }else fallSince=mainSince=0;
       rejected=false;
       const gps=sample.gps;
       if(gps&&gps.fix===true&&coordinates(gps.lat,gps.lon)&&finite(gps.ageMs)&&gps.ageMs>=0&&gps.ageMs<=5000){
@@ -20320,7 +20353,11 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
       const extrapolation=Math.min(5,gpsAge/1000),point=fix?moved(fix,velocityKnown?velocity.east*extrapolation:0,velocityKnown?velocity.north*extrapolation:0):null;
       const recent=altitudes.length>=4&&altitudes.at(-1).t-altitudes[0].t>=3000;
       const phase=String(last.phase||'').toUpperCase(),descending=vertical!==null&&vertical<-.5&&(airborne||/DESCENT|EJECTION/.test(phase));
-      const stable=recent&&vertical!==null&&vertical<=-2&&vertical>=-20&&altitudes.slice(-20).every((p,i,a)=>!i||p.h<=a[i-1].h+1.5);
+      // twoCanopies: a one-stage mission with the Drogue and the Main of ARAEA-I.
+      const opening=since=>!since||last.timestamp-since<ARAEA_DESCENT.openingMs;
+      const plan=last.twoCanopies?{drogueOpening:opening(fallSince),mainOpening:opening(mainSince)}:null;
+      const underDrogue=plan&&(last.altitudeM>ARAEA_DESCENT.mainAltitudeM||plan.mainOpening);
+      const stable=recent&&vertical!==null&&vertical<=-2&&vertical>=-(underDrogue?ARAEA_DESCENT.drogueMaxMps:20)&&!(plan&&plan.drogueOpening)&&altitudes.slice(-20).every((p,i,a)=>!i||p.h<=a[i-1].h+1.5);
       const chute=confirmed?'confirmed':commanded&&stable?'inferred':commanded?'commanded':'unknown';
       const currentAltitude=age<=5000&&last.altitudeM!==null&&vertical!==null?last.altitudeM+vertical*Math.min(age/1000,5):last.altitudeM;
       const currentHeight=currentAltitude===null?null:currentAltitude-options.groundOffsetM;
@@ -20329,15 +20366,15 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
       let landing=null;
       if(age<=5000&&gpsAge<=5000&&currentHeight!==null&&last.landed){landing={...point,etaSec:0,radiusM:Math.max(10,uncertainty),state:last.landed};}
       else if(age<=5000&&gpsAge<=5000&&descending&&recent&&currentHeight>0){
-        const eta=currentHeight/-vertical;
+        const {etaSec:eta,touchdownMps}=descend(currentAltitude,options.groundOffsetM,-vertical,plan);
         if(eta<=1800){const destination=moved(point,velocityKnown?velocity.east*eta:0,velocityKnown?velocity.north*eta:0);
-          landing={...destination,etaSec:eta,radiusM:Math.max(30,uncertainty+eta*(stable?2:6)+options.terrainUncertaintyM/Math.max(.5,-vertical)*(Math.hypot(velocity.east,velocity.north)+2)),state:stable&&velocityKnown?'descent':'provisional'};}
+          landing={...destination,etaSec:eta,radiusM:Math.max(30,uncertainty+eta*(stable?2:6)+options.terrainUncertaintyM/Math.max(.5,touchdownMps)*(Math.hypot(velocity.east,velocity.north)+2)),state:stable&&velocityKnown?'descent':'provisional'};}
       }
       return {status:age>5000?'stale':gpsAge>5000?'gps-stale':rejected?'gps-rejected':'tracking',sampleAgeMs:age,target,landing,chute,verticalSpeedMps:age<=5000?vertical:null,groundOffsetM:options.groundOffsetM,landed:last.landed,phase,velocityKnown,groundAssumption:'manual-relative-to-launch'};
     }
     return {update,snapshot,reset:()=>reset(null),configure(next){options={...options,...next};groundSince=0;}};
   }
-  const api={createEstimator,guidance,orientationAxis,bearingDistance,offset,moved,coordinates,wrap};
+  const api={ARAEA_DESCENT,createEstimator,guidance,orientationAxis,bearingDistance,offset,moved,coordinates,wrap};
   (root.Flash7=root.Flash7||{}).recovery=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:window);
 
@@ -21019,8 +21056,11 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
         const unique = packet.runId + ':' + packet.telemetry.stageId + ':' + packet.telemetry.receivedAt;
         if (unique === lastPacketKey) return;
         lastPacketKey = unique;
+        const steps = packet.telemetry.timeline?.steps;
         estimator.update({
           ...packet.recovery,
+          // Only two-stage missions have a separation step.
+          twoCanopies: Array.isArray(steps) && steps.length > 0 && !steps.includes('separation'),
           timestamp: receivedAt - packet.sampleAgeMs - extraAge,
           stageId: packet.telemetry.stageId,
           epochId: packet.runId
@@ -25997,7 +26037,7 @@ function bindPlatformLayoutEvents(scope){
       const v = Number(value);
       if(!isFinite(v)) return NaN;
       const h = String(headerNorm || "");
-      if(h === "pressure_v" || h === "압력_v" || h === "pv"){
+      if(["pressure_v", "pressurev", "압력_v", "압력v", "pv"].includes(h)){
         return pressureVoltToMpa(v);
       }
       if(h.includes("pressurepa")){
@@ -26055,7 +26095,7 @@ function bindPlatformLayoutEvents(scope){
       timeIso:["time_iso", "시간_iso", "timestamp", "datetime", "utc_time", "time_iso8601", "date", "datetimeutc"],
       thrust:["thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t"],
       pressure:[
-        "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "pv",
+        "pressure_mpa", "pressurempa", "압력_mpa", "압력mpa", "pressure_v", "pressurev", "압력_v", "압력v", "pv",
         "airpressurepa", "airpressurekpa", "airpressurebar", "airpressure",
         "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
       ],
@@ -26119,7 +26159,7 @@ function bindPlatformLayoutEvents(scope){
     // Notes may stand above the table: its header is the first row with one of these names.
     const REPLAY_HEADER_ROW_NAMES = Object.freeze([
       "thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t",
-      "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "airpressurepa",
+      "pressure_mpa", "pressurempa", "압력_mpa", "압력mpa", "pressure_v", "pressurev", "압력_v", "압력v", "airpressurepa",
       "airpressurekpa", "airpressurebar", "airpressure",
       "pressurepa", "pressurekpa", "pressurebar", "pressure", "p",
       "time_iso", "timestamp", "datetime", "time", "times", "timesec", "timesecs", "time_s", "time_sec",
@@ -27076,6 +27116,24 @@ function bindPlatformLayoutEvents(scope){
       return sample;
     }
 
+    // Start of the next record that proves itself by its checksum, or for the first versions, which have none, by the
+    // record after it. Returns the end when there is none.
+    function replayFindNextBinRecord(dv, from, end, marker){
+      for(let offset = from; offset + REPLAY_BIN_RECORD_HEADER_BYTES <= end; offset++){
+        if(dv.getUint16(offset, true) !== marker) continue;
+        const version = dv.getUint8(offset + 2);
+        const size = dv.getUint16(offset + 4, true);
+        const payloadOffset = offset + REPLAY_BIN_RECORD_HEADER_BYTES;
+        const next = payloadOffset + size;
+        if(version > 6 || size === 0 || size > 2048 || next > end) continue;
+        const proven = version >= 2
+          ? replayCrc16Ccitt(dv, payloadOffset, size) === dv.getUint16(offset + 6, true)
+          : next === end || (next + 2 <= end && dv.getUint16(next, true) === marker);
+        if(proven) return offset;
+      }
+      return end;
+    }
+
     function replayParseBinRecordRange(dv, startOffset, endOffset, marker){
       const start = Math.max(0, Number(startOffset) || 0);
       const end = Math.min(dv.byteLength, Number(endOffset) || dv.byteLength);
@@ -27089,6 +27147,7 @@ function bindPlatformLayoutEvents(scope){
       let originPressureMpa = NaN;
       let replayDeploymentState = 0;
       let replayDeploymentFlags = 0;
+      let damagedPlaces = 0;
       const appendSample = (sample, headerTsMs)=>{
         const rawUtMs = Number(sample.ut);
         const rawHeaderTsMs = Number(headerTsMs);
@@ -27161,30 +27220,12 @@ function bindPlatformLayoutEvents(scope){
         const payloadOffset = offset + REPLAY_BIN_RECORD_HEADER_BYTES;
         const nextOffset = payloadOffset + payloadSize;
 
-        if(payloadSize === 0){
-          offset += 1;
-          continue;
-        }
-        if(nextOffset > end){
-          if(samples.length > 0) break;
-          throw new Error("BIN 레코드 경계가 손상되었습니다.");
-        }
-        if(mk !== marker){
-          if(samples.length > 0) break;
-          offset += 1;
-          continue;
-        }
-        if(recVersion !== 6 && recVersion !== 5 && recVersion !== 4 && recVersion !== 3 && recVersion !== 2 && recVersion !== 1 && recVersion !== 0){
-          if(samples.length > 0){
-            offset = nextOffset;
-            continue;
-          }
-          offset += 1;
-          continue;
-        }
-        if((recVersion === 2 || recVersion === 3 || recVersion === 4 || recVersion === 5 || recVersion === 6) &&
-            replayCrc16Ccitt(dv, payloadOffset, payloadSize) !== recordFlags){
-          offset = nextOffset;
+        // A damaged record costs only itself: go on at the next good one. Nothing good after it is the end of the data.
+        const readable = mk === marker && payloadSize > 0 && nextOffset <= end && recVersion <= 6 &&
+          (recVersion < 2 || replayCrc16Ccitt(dv, payloadOffset, payloadSize) === recordFlags);
+        if(!readable){
+          offset = replayFindNextBinRecord(dv, offset + 1, end, marker);
+          if(offset < end && samples.length > 0) damagedPlaces += 1;
           continue;
         }
 
@@ -27232,6 +27273,7 @@ function bindPlatformLayoutEvents(scope){
       if(!samples.length){
         throw new Error("BIN 파일에 리플레이 샘플이 없습니다.");
       }
+      samples.damagedPlaces = damagedPlaces;
       return samples;
     }
 
@@ -28522,6 +28564,10 @@ function bindPlatformLayoutEvents(scope){
       }catch(_e){}
     }
 
+    function useNextWsTarget(count){
+      if(count > 1) wsBaseCandidateIndex = (wsBaseCandidateIndex + 1) % count;
+    }
+
     function openWebSocket(){
       if(isReplayDataSourceActive) return;
       if(serialEnabled) return;
@@ -28545,7 +28591,10 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
 
-      wsSocket.onopen = ()=>{
+      // A replaced socket can report its end long after the next one is open. Only the current one counts.
+      const sock = wsSocket;
+      sock.onopen = ()=>{
+        if(wsSocket !== sock) return;
         wsConnected = true;
         wsEverConnected = true;
         wsConnectStartedMs = 0;
@@ -28565,7 +28614,8 @@ function bindPlatformLayoutEvents(scope){
         syncDaqSequencePyroChannelToBoard(false);
       };
 
-      wsSocket.onmessage = (ev)=>{
+      sock.onmessage = (ev)=>{
+        if(wsSocket !== sock) return;
         wsLastMsgMs = Date.now();
         if(!ev || !ev.data) return;
         try{
@@ -28576,7 +28626,8 @@ function bindPlatformLayoutEvents(scope){
         }
       };
 
-      wsSocket.onerror = ()=>{
+      sock.onerror = ()=>{
+        if(wsSocket !== sock) return;
         wsConnected = false;
         wsConnectStartedMs = 0;
         if(!wsBootErrorBeaconSent){
@@ -28588,14 +28639,12 @@ function bindPlatformLayoutEvents(scope){
         
       };
 
-      wsSocket.onclose = (ev)=>{
+      sock.onclose = (ev)=>{
+        if(wsSocket !== sock) return;
         wsConnected = false;
         wsConnectStartedMs = 0;
         wsSocket = null;
-        const total = (wsTarget && wsTarget.count) ? wsTarget.count : 1;
-        if(total > 1){
-          wsBaseCandidateIndex = (wsBaseCandidateIndex + 1) % total;
-        }
+        useNextWsTarget(wsTarget ? wsTarget.count : 1);
         const code = ev?.code ?? 0;
         const reason = ev?.reason || "-";
         if(!wsBootErrorBeaconSent && code !== 1000){
@@ -28618,6 +28667,7 @@ function bindPlatformLayoutEvents(scope){
         markDisconnectedIfNeeded(t("wsTimeout"));
         wsConnected = false;
         closeWsSocketSafe(4001, "ws stale timeout");
+        useNextWsTarget(getWsTarget().count);
         scheduleWsReconnect("timeout");
         
       }else if(!wsConnected){
@@ -28625,6 +28675,7 @@ function bindPlatformLayoutEvents(scope){
         if(socketState === WebSocket.CONNECTING){
           if(wsConnectStartedMs > 0 && (now - wsConnectStartedMs) > WS_CONNECT_TIMEOUT_MS){
             closeWsSocketSafe(4002, "connect timeout");
+            useNextWsTarget(getWsTarget().count);
             scheduleWsReconnect("connect timeout");
           }
         }else if((socketState === WebSocket.CLOSED || socketState === WebSocket.CLOSING) && !wsRetryTimer){
@@ -30823,6 +30874,10 @@ function bindPlatformLayoutEvents(scope){
     let sampleRateWindowStartMs = 0;
     let sampleRateWindowCount = 0;
     let lastSampleTimelineMs = NaN;
+    function createBoardClock(){
+      return {session:"", uptimeMs:NaN, timeMs:NaN, hostMs:0, offsetMs:0};
+    }
+    let boardClock = createBoardClock();
     let prevSwState = null;
     let prevIcState = null;
     let prevGsState = null;
@@ -31075,6 +31130,22 @@ function bindPlatformLayoutEvents(scope){
       return isSingleStageMission() ? singleStageMissionAlarm(title, message, localized) : localized;
     }
 
+    // A board that starts again numbers its alarms from one, so they are told apart by how often it started while this
+    // page was open. A ground board relays the alarms of the vehicle under a boot number of its own, which says nothing.
+    const missionAlarmBoardRuns = {};
+    function countMissionAlarmBoardRun(data, stageId){
+      const relayed = Array.isArray(data.stage_telemetry)
+        ? data.stage_telemetry.find((sample)=>sample && resolveTelemetryStageId(sample) === stageId) : null;
+      const isGround = normalizeFlashLinkRole(data.flash_link_role ?? data.fl_role) === "ground";
+      const session = Number(relayed ? relayed.boot_session : isGround ? 0 : data.boot_session) || 0;
+      const run = missionAlarmBoardRuns[stageId] || (missionAlarmBoardRuns[stageId] = {session:0, count:0});
+      if(session > 0 && session !== run.session){
+        if(run.session > 0) run.count += 1;
+        run.session = session;
+      }
+      return run.count;
+    }
+
     function handleMissionAlarmTelemetry(data, src, isReplaySample, stageIdOverride){
       if(!data || typeof data !== "object") return;
       const resolvedStageId = Number(stageIdOverride) || resolveTelemetryStageId(data);
@@ -31087,6 +31158,7 @@ function bindPlatformLayoutEvents(scope){
             message:data.mission_alarm_message,
             timestampMs:data.mission_alarm_ts
           }];
+      const boardRun = isReplaySample ? 0 : countMissionAlarmBoardRun(data, resolvedStageId);
       events.forEach((event)=>{
         const seq = Number(event && event.seq);
         if(!isFinite(seq) || seq <= 0) return;
@@ -31094,7 +31166,7 @@ function bindPlatformLayoutEvents(scope){
         const timestampMs = Math.max(0, Math.round(Number(event.timestampMs) || 0));
         const eventStageId = Number(event && (event.stageId ?? event.stage_id)) || resolvedStageId || 0;
         const eventKey = (isReplaySample ? "replay" : "live") +
-          ":s" + eventStageId + ":" + seq + ":" + (isReplaySample ? timestampMs : "");
+          ":s" + eventStageId + ":" + seq + ":" + (isReplaySample ? timestampMs : boardRun);
         if(missionAlarmEventKeys.has(eventKey)) return;
         missionAlarmEventKeys.add(eventKey);
         if(missionAlarmEventKeys.size > 256){
@@ -31554,6 +31626,7 @@ function bindPlatformLayoutEvents(scope){
       sampleRateWindowCount = 0;
       sampleRateHzWindow = 0;
       lastSampleTimelineMs = NaN;
+      boardClock = createBoardClock();
       prevSwState = null;
       prevIcState = null;
       prevGsState = null;
@@ -31680,6 +31753,15 @@ function bindPlatformLayoutEvents(scope){
       const pressureWindowReached = isFinite(pressureForIgn) && pressureForIgn >= IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
       const pressureWindowAbove = isFinite(pressureForIgn) && pressureForIgn > IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
       const thrustBurnActive = isFinite(thrustForIgn) && thrustForIgn >= IGN_THRUST_THRESHOLD;
+      if(firmwareIgnitionDelayValid || pressureWindowReached || thrustBurnActive){
+        // The results of a simulation stay for its export until the board has an ignition of its own.
+        const source = flightRecordSource();
+        if(ignitionAnalysis.source && ignitionAnalysis.source !== source){
+          ignitionAnalysis=createIgnitionAnalysis(sequenceStateCode===2 ? timeMs : null);
+          lastBurnSeconds = null;
+        }
+        ignitionAnalysis.source = source;
+      }
       if(
         pressureWindowReached &&
         ignitionAnalysis.windowCloseMs!=null &&
@@ -31687,6 +31769,7 @@ function bindPlatformLayoutEvents(scope){
         timeMs > ignitionAnalysis.windowEndMs
       ){
         ignitionAnalysis=createIgnitionAnalysis(sequenceStateCode===2 ? timeMs : null);
+        ignitionAnalysis.source = flightRecordSource();
         lastBurnSeconds = null;
       }
       if(ignitionAnalysis.ignStartMs==null && thrustBurnActive){
@@ -31842,10 +31925,32 @@ function bindPlatformLayoutEvents(scope){
       }
     }
 
-    // A recording runs on its own clock and a live board on its uptime. The PC clock is the last resort.
+    // Time of a live sample: the uptime of the board, or the PC clock when it sends none. After a restart, or when another
+    // board or a simulation takes over, the uptime jumps. The time then goes on after the pause that the PC
+    // measured, so it never stands still or runs backwards. A late copy of an older sample is only a little behind.
+    const BOARD_CLOCK_JUMP_MS = 5000;
+    function followBoardClock(data, hostTimeMs){
+      const clock = boardClock, started = isFinite(clock.timeMs);
+      const uptimeMs = Number(data.ut ?? data.uptime_ms) || NaN, hasUptime = isFinite(uptimeMs); // 0: not sent
+      const session = simEnabled ? "sim" : String(Number(data.boot_session) || clock.session.replace("sim", ""));
+      const pauseMs = Math.max(1, hostTimeMs - clock.hostMs), advanceMs = uptimeMs - clock.uptimeMs;
+      const jumped = !isFinite(advanceMs) || advanceMs < -BOARD_CLOCK_JUMP_MS || advanceMs > pauseMs + BOARD_CLOCK_JUMP_MS;
+      const restarted = clock.session !== "" && session !== clock.session;
+      if(started && hasUptime && (jumped || restarted)){
+        clock.offsetMs = clock.timeMs + pauseMs - uptimeMs;
+        if(!simEnabled && clock.session !== "sim" && isFinite(clock.uptimeMs)) addLogLine("Board clock started again :: the recorded time goes on", "NET");
+      }
+      clock.timeMs = hasUptime ? uptimeMs + clock.offsetMs : started ? clock.timeMs + pauseMs : hostTimeMs;
+      clock.session = session;
+      clock.hostMs = hostTimeMs;
+      if(hasUptime) clock.uptimeMs = uptimeMs;
+      return clock.timeMs;
+    }
+    // A recording runs on its own clock.
     function resolveSampleTimeMs(data, isReplaySample, hostTimeMs){
-      const sourceMs = Number(isReplaySample ? data._replayTsMs : (data.ut != null ? data.ut : data.uptime_ms));
-      return isFinite(sourceMs) ? sourceMs : hostTimeMs;
+      if(!isReplaySample) return followBoardClock(data, hostTimeMs);
+      const recordedMs = Number(data._replayTsMs);
+      return isFinite(recordedMs) ? recordedMs : hostTimeMs;
     }
 
     function readSensorFields(data){
@@ -32093,6 +32198,9 @@ function bindPlatformLayoutEvents(scope){
           ? (telemetryUiSampleCounter % 2 === 0)
           : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
       );
+      const nowDate=new Date();
+      const hostTimeMs=nowDate.getTime();
+      const timeMs = resolveSampleTimeMs(data || {}, isReplaySample, hostTimeMs);
       if(!isFastReplaySeek) publishIncomingSample(data, src, isReplaySample, shouldRefreshUi);
       const flashLinkWaitingForRemote = !isReplaySample && !!data && syncIncomingLinkMode(data);
       const nowOk = Date.now();
@@ -32117,10 +32225,7 @@ function bindPlatformLayoutEvents(scope){
 
       sampleCounter++;
 
-      const nowDate=new Date();
-      const hostTimeMs=nowDate.getTime();
       const timeIso=nowDate.toISOString();
-      const timeMs = resolveSampleTimeMs(data, isReplaySample, hostTimeMs);
       if(firstSampleMs === null || !isFinite(firstSampleMs)) firstSampleMs = timeMs;
       const elapsedMs = Math.max(0, timeMs - firstSampleMs);
       updateSampleRateWindow(timeMs);
@@ -32507,14 +32612,6 @@ function bindPlatformLayoutEvents(scope){
         updateNumValue(el.quickNullValue, sdText);
           setQuickItemStatus(el.quickNullValue, (spiFlashReadyState == null) ? null : (spiFlashReadyState ? "ok" : "warn"));
         }
-      }
-      if(el.quickNull2Value){
-      updateNumValue(el.quickNull2Value, "null");
-        setQuickItemStatus(el.quickNull2Value, null);
-      }
-      if(el.quickNull3Value){
-      updateNumValue(el.quickNull3Value, "null");
-        setQuickItemStatus(el.quickNull3Value, null);
       }
 
       if(el.quickSw){
@@ -33024,6 +33121,11 @@ function bindPlatformLayoutEvents(scope){
       };
     }
 
+    // The record has no place for the ejection flags: an output that failed is kept as not done, as the screen shows it.
+    function readRecordedDeploymentState(data){
+      const {deployment, primary, secondary} = readEjectionReport((stageTelemetryModeActive && stageTelemetryStore[1].data) || data);
+      return secondary ? Math.max(3, deployment) : Math.min(deployment, primary ? 2 : 1);
+    }
     function compactAppDataSample(data, transport, origin, receivedAt){
       const numberOrNull = (value)=>{
         const n = Number(value);
@@ -33062,6 +33164,7 @@ function bindPlatformLayoutEvents(scope){
         td:numberOrNull(data && data.td),
         flight_phase:data && data.flight_phase ? String(data.flight_phase) : null,
         flight_phase_code:numberOrNull(data && data.flight_phase_code),
+        deployment_state:readRecordedDeploymentState(data),
         speed_mps:isFinite(actualSpeedMps) ? Math.max(0, actualSpeedMps) : null,
         vertical_speed_mps:numberOrNull(data && (data.vertical_speed_mps ?? data.verticalSpeedMps)),
         relay:numberOrNull(data && data.r),
@@ -36574,6 +36677,7 @@ function bindPlatformLayoutEvents(scope){
     let launcherUpHold=null;
     let launcherDownHold=null;
     let launcherAutoActive=false;
+    let launcherAutoWatch=null;
     let launcherPitchEst=null;
     let launcherPitchEstMs=0;
     let launcherAutoOverlayEl=null;
@@ -36739,6 +36843,23 @@ function bindPlatformLayoutEvents(scope){
       showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
     }
 
+    // Says that the countdown was requested only when the command went out.
+    async function startBoardCountdown(){
+      suppressCountdownToastUntil = Date.now() + 3000;
+      const result = await sendCommand({http:"/countdown_start", ser:"COUNTDOWN"}, true);
+      if(result && result.ok){
+        addLogLine(t("countdownRequestedLog"),"CMD");
+        showToast(t("countdownRequestedToast", {safety:safetyLineSuffix()}),"ignite");
+        return;
+      }
+      addLogLine(t("countdownStartFailedLog"), "ERR");
+      if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
+      const http = result && result.httpResult;
+      showToast(http && http.status >= 400
+        ? t("countdownStartRefusedToast", {reason:noticeReason(http.reason)})
+        : t("countdownStartFailedToast"), "error", {key:"countdown-start-failed", duration:7000});
+    }
+
     function startHold(){
       if(lockoutLatched) return;
       // showConfirm() already performs the asynchronous board verification.
@@ -36790,10 +36911,7 @@ function bindPlatformLayoutEvents(scope){
           clearInterval(lpTimer); lpTimer=null;
           closeSequenceStartOverlay(false);
           sendCommand({http:"/precount?uw=0&cd="+configuredCdMs, ser:"PRECOUNT 0 "+configuredCdMs}, false);
-          sendCommand({http:"/countdown_start", ser:"COUNTDOWN"}, true);
-          addLogLine(t("countdownRequestedLog"),"CMD");
-          suppressCountdownToastUntil = Date.now() + 3000;
-          showToast(t("countdownRequestedToast", {safety:safetyLineSuffix()}),"ignite");
+          startBoardCountdown();
         }
       },40);
     }
@@ -39891,9 +40009,11 @@ function bindPlatformLayoutEvents(scope){
     function updateMotorInfoPanel(){
       if(!el.batteryStatus || !el.commStatus || !el.motorDelay || !el.motorBurn) return;
       const inFlightMode = isFlightModeUi();
-      const delayRaw = ignitionAnalysis ? ignitionAnalysis.delaySec : null;
+      // The times of a simulation or a recording are not those of the connected board.
+      const ignitionTimes = ignitionAnalysis && ignitionAnalysis.source === flightRecordSource() ? ignitionAnalysis : null;
+      const delayRaw = ignitionTimes ? ignitionTimes.delaySec : null;
       const delaySec = (delayRaw != null && isFinite(Number(delayRaw))) ? Number(delayRaw) : NaN;
-      const burn = formatQuickTimeDisplay(ignitionAnalysis && ignitionAnalysis.durationSec);
+      const burn = formatQuickTimeDisplay(ignitionTimes && ignitionTimes.durationSec);
       const deviceUiOnline = isDeviceUiOnline();
       const commText = deviceUiOnline ? "CONNECTED" : "DISCONNECTED";
       const batteryBlocked = !!(latestTelemetry && (latestTelemetry.ic === 1 || latestTelemetry.sw === 1));
@@ -39935,8 +40055,8 @@ function bindPlatformLayoutEvents(scope){
       }
       setMotorTimeState(el.motorDelay, Number.isFinite(delaySec) ? "ready" : null);
       let burnState = null;
-      if(!inFlightMode && ignitionAnalysis && ignitionAnalysis.durationSec != null){
-        const burnNumeric = Number(ignitionAnalysis.durationSec);
+      if(!inFlightMode && ignitionTimes && ignitionTimes.durationSec != null){
+        const burnNumeric = Number(ignitionTimes.durationSec);
         if(Number.isFinite(burnNumeric)){
           const isBurning = (currentSt === 2);
           const increasing = (lastBurnSeconds != null && burnNumeric > lastBurnSeconds);
@@ -40726,6 +40846,7 @@ function bindPlatformLayoutEvents(scope){
       updateNavActionState();
     }
     const LAUNCHER_AUTO_STOP_DEG = 115;
+    const LAUNCHER_AUTO_DATA_TIMEOUT_MS = 1500; // Wi-Fi polling delivers about two samples per second
     function launcherStep(dir){
       sendCommand({http:"/launcher?dir="+dir, ser:"LAUNCHER "+dir.toUpperCase()}, false);
     }
@@ -40770,6 +40891,7 @@ function bindPlatformLayoutEvents(scope){
 
     function stopLauncherAuto(){
       launcherAutoActive = false;
+      if(launcherAutoWatch){ clearInterval(launcherAutoWatch); launcherAutoWatch = null; }
       launcherPitchEst = null;
       launcherPitchEstMs = 0;
       stopLauncherHold("up");
@@ -40795,8 +40917,26 @@ function bindPlatformLayoutEvents(scope){
       showToast(t("launcherAutoStopToast"), "info");
     }
 
+    // Without attitude data nothing tells when the launcher is up, so the automatic move ends with the data.
+    function checkLauncherAuto(){
+      if(!launcherAutoActive) return;
+      if(!canOperateLauncher()){
+        stopLauncherAuto();
+        showToast(t("launcherAutoBlockedToast"), "notice", {key:"launcher-auto"});
+      }else if(Date.now() - launcherPitchEstMs >= LAUNCHER_AUTO_DATA_TIMEOUT_MS){
+        stopLauncherAuto();
+        addLogLine(t("launcherAutoNoDataLog"), "LAUNCHER");
+        showToast(t("launcherAutoNoDataToast"), "error", {key:"launcher-auto", duration:7000});
+      }
+    }
+
     function startLauncherAuto(){
       if(launcherAutoActive) return;
+      if(!canOperateLauncher()){
+        showToast(lockoutLatched ? t("lockoutControlDenied") : safetyModeEnabled ? t("safetyModeOnToast") : t("launcherAutoBlockedToast"),
+          lockoutLatched ? "error" : "notice", {key:"launcher-auto"});
+        return;
+      }
       launcherAutoActive = true;
       launcherPitchEst = null;
       launcherPitchEstMs = Date.now();
@@ -40804,6 +40944,7 @@ function bindPlatformLayoutEvents(scope){
       addLogLine(t("launcherAutoLog"), "LAUNCHER");
       showToast(t("launcherAutoStartToast"), "info");
       startLauncherHold("up");
+      launcherAutoWatch = setInterval(checkLauncherAuto, 200);
     }
 
     function showLauncherAutoConfirm(){
@@ -43959,12 +44100,8 @@ function bindPlatformLayoutEvents(scope){
         const reason = timedOut
           ? ("TIMEOUT(" + timeout + "ms)")
           : ((err && err.message) ? err.message : String(err || "HTTP_FAILED"));
-        if(emitTerminalLog){
-          addLogLine("HTTP EXC " + httpPath + " :: " + reason, "ERR");
-        }else{
-          reportSilentException("cmd-http", err);
-        }
-        return {ok:false, status:0, reason};
+        if(emitTerminalLog) addLogLine("HTTP EXC " + httpPath + " :: " + reason, "ERR");
+        return {ok:false, status:0, reason, error:err};
       }
     }
     // ARAEA-I on a real board (team decision of 2026-12-30). Pyro and sequence tests may go over the radio, so that
@@ -44072,6 +44209,10 @@ function bindPlatformLayoutEvents(scope){
         if(httpPath && httpResult && !httpResult.ok){
           addLogLine("CMD HTTP RESULT :: " + httpResult.reason, "ERR");
         }
+      }
+      // Over USB the HTTP copy may fail unnoticed. Only a command that arrived neither way is a link problem.
+      if(!logIt && !serialOk && httpResult && httpResult.error){
+        reportSilentException("cmd-http", httpResult.error, "COMMAND_UNDELIVERED");
       }
       return {
         ok: !!(serialOk || (httpResult && httpResult.ok)),
@@ -44376,11 +44517,15 @@ function bindPlatformLayoutEvents(scope){
         prepareReplayLinkQualityData(samples);
         renderReplayPickerLibrary();
 
+        const damagedPlaces = parsedEntries.reduce((sum, entry)=>sum + (entry.samples.damagedPlaces || 0), 0);
+        if(damagedPlaces) addLogLine("Replay file damaged in " + damagedPlaces + " place(s); the records there are missing", "RPL");
         showToast(
-          (selection.synchronized
+          damagedPlaces
+            ? "비행 기록을 불러왔습니다\n파일이 " + damagedPlaces + "곳 손상되어 그 부분은 빼고 재생합니다."
+            : selection.synchronized
             ? "1단과 2단 비행 기록을 불러왔습니다\n시간을 맞춰 두었습니다. 이제 재생할 수 있습니다."
-            : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다."),
-          "success",
+            : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다.",
+          damagedPlaces ? "notice" : "success",
           {key:"replay-load"}
         );
       }catch(err){
@@ -45075,10 +45220,6 @@ function bindPlatformLayoutEvents(scope){
       el.quickHxHzLabel = document.getElementById("quick-hx-hz-label");
       el.quickNullLabel = document.getElementById("quick-null-label");
       el.quickNullValue = document.getElementById("quick-null-value");
-      el.quickNull2Label = document.getElementById("quick-null-2-label");
-      el.quickNull2Value = document.getElementById("quick-null-2-value");
-      el.quickNull3Label = document.getElementById("quick-null-3-label");
-      el.quickNull3Value = document.getElementById("quick-null-3-value");
     }
 
     function cacheSequenceControlElements(){
@@ -48204,38 +48345,43 @@ function bindPlatformLayoutEvents(scope){
       return clampToRange(range, isNaN(parsed) ? fallback : parsed);
     }
 
+    // The board keeps this time. When it did not arrive there, the app returns to the previous one instead of showing
+    // a time that the board does not use.
+    async function saveBoardTime(key, value, command, changedTextKey){
+      const before = uiSettings[key];
+      const store = (next)=>{
+        uiSettings[key] = next;
+        saveSettings();
+        applySettingsToUI();
+      };
+      store(value);
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      const result = await sendCommand(command, false);
+      if(!result || !result.ok){
+        if(uiSettings[key] === value) store(before);
+        addLogLine("Board setting not saved :: " + command.http, "ERR");
+        if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
+        showToast(t("boardTimeNotSavedToast"), "error", {key:"board-time-not-saved", duration:6000});
+        return;
+      }
+      if(before !== value) showToast(t(changedTextKey, {from:before, to:value, safety:safetyLineSuffix()}),"notice");
+      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+    }
+
     async function applyIgnitionTime(){
       if(!uiSettings || !el.ignTimeInput) return;
       if(refuseCommand("/set?ign_ms=")) return applySettingsToUI();
-      const before = uiSettings.ignDurationMs;
       const ignMs = clampSettingInt(el.ignTimeInput.value, IGNITION_MS_RANGE, uiSettings.ignDurationMs || IGNITION_MS_RANGE.fallback);
       el.ignTimeInput.value = ignMs;
-      uiSettings.ignDurationMs = ignMs;
-      saveSettings();
-      applySettingsToUI();
-      if(acknowledgeWelcomeMissionLocalSave()) return;
-      await sendCommand({http:"/set?ign_ms="+ignMs, ser:"IGNMS "+ignMs}, false);
-      if(before !== uiSettings.ignDurationMs){
-        showToast(t("ignTimeChangedToast", {from:before, to:uiSettings.ignDurationMs, safety:safetyLineSuffix()}),"notice");
-      }
-      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+      await saveBoardTime("ignDurationMs", ignMs, {http:"/set?ign_ms="+ignMs, ser:"IGNMS "+ignMs}, "ignTimeChangedToast");
     }
 
     async function applyCountdownTime(){
       if(!uiSettings || !el.countdownSecInput) return;
       if(refuseCommand("/set?cd_ms=")) return applySettingsToUI();
-      const before = uiSettings.countdownSec;
       const cdSec = clampSettingInt(el.countdownSecInput.value, COUNTDOWN_SEC_RANGE, uiSettings.countdownSec || COUNTDOWN_SEC_RANGE.fallback);
       el.countdownSecInput.value = cdSec;
-      uiSettings.countdownSec = cdSec;
-      saveSettings();
-      applySettingsToUI();
-      if(acknowledgeWelcomeMissionLocalSave()) return;
-      await sendCommand({http:"/set?cd_ms="+(cdSec*1000),  ser:"CDMS "+(cdSec*1000)}, false);
-      if(before !== uiSettings.countdownSec){
-        showToast(t("countdownChangedToast", {from:before, to:uiSettings.countdownSec, safety:safetyLineSuffix()}),"notice");
-      }
-      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+      await saveBoardTime("countdownSec", cdSec, {http:"/set?cd_ms="+(cdSec*1000), ser:"CDMS "+(cdSec*1000)}, "countdownChangedToast");
     }
 
     function applyDaqSequencePyroChannel(){

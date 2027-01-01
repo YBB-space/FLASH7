@@ -123,6 +123,7 @@ if (typeof window !== "undefined") {
     function createIgnitionAnalysis(startMs){
       return {
         hasData:false,
+        source:"", // of the delay and the burn time: live, sim or replay
         ignStartMs:(startMs != null && isFinite(Number(startMs))) ? Number(startMs) : null,
         thresholdMs:null,
         lastAboveMs:null,
@@ -5054,6 +5055,10 @@ function requestMobileMockup3dMesh(){
         valid:false,
         updatedAt:0,
         rxSeq:0,
+        rxAcceptedAt:0,
+        rxLowSeq:0,
+        rxLowCount:0,
+        bootSession:0,
         attitudeRevision:0,
         gyroAppliedRevision:0,
         data:null,

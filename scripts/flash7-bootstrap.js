@@ -93,11 +93,15 @@
         prepareReplayLinkQualityData(samples);
         renderReplayPickerLibrary();
 
+        const damagedPlaces = parsedEntries.reduce((sum, entry)=>sum + (entry.samples.damagedPlaces || 0), 0);
+        if(damagedPlaces) addLogLine("Replay file damaged in " + damagedPlaces + " place(s); the records there are missing", "RPL");
         showToast(
-          (selection.synchronized
+          damagedPlaces
+            ? "비행 기록을 불러왔습니다\n파일이 " + damagedPlaces + "곳 손상되어 그 부분은 빼고 재생합니다."
+            : selection.synchronized
             ? "1단과 2단 비행 기록을 불러왔습니다\n시간을 맞춰 두었습니다. 이제 재생할 수 있습니다."
-            : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다."),
-          "success",
+            : "비행 기록을 불러왔습니다\n이제 재생할 수 있습니다.",
+          damagedPlaces ? "notice" : "success",
           {key:"replay-load"}
         );
       }catch(err){
@@ -792,10 +796,6 @@
       el.quickHxHzLabel = document.getElementById("quick-hx-hz-label");
       el.quickNullLabel = document.getElementById("quick-null-label");
       el.quickNullValue = document.getElementById("quick-null-value");
-      el.quickNull2Label = document.getElementById("quick-null-2-label");
-      el.quickNull2Value = document.getElementById("quick-null-2-value");
-      el.quickNull3Label = document.getElementById("quick-null-3-label");
-      el.quickNull3Value = document.getElementById("quick-null-3-value");
     }
 
     function cacheSequenceControlElements(){
@@ -3921,38 +3921,43 @@
       return clampToRange(range, isNaN(parsed) ? fallback : parsed);
     }
 
+    // The board keeps this time. When it did not arrive there, the app returns to the previous one instead of showing
+    // a time that the board does not use.
+    async function saveBoardTime(key, value, command, changedTextKey){
+      const before = uiSettings[key];
+      const store = (next)=>{
+        uiSettings[key] = next;
+        saveSettings();
+        applySettingsToUI();
+      };
+      store(value);
+      if(acknowledgeWelcomeMissionLocalSave()) return;
+      const result = await sendCommand(command, false);
+      if(!result || !result.ok){
+        if(uiSettings[key] === value) store(before);
+        addLogLine("Board setting not saved :: " + command.http, "ERR");
+        if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
+        showToast(t("boardTimeNotSavedToast"), "error", {key:"board-time-not-saved", duration:6000});
+        return;
+      }
+      if(before !== value) showToast(t(changedTextKey, {from:before, to:value, safety:safetyLineSuffix()}),"notice");
+      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+    }
+
     async function applyIgnitionTime(){
       if(!uiSettings || !el.ignTimeInput) return;
       if(refuseCommand("/set?ign_ms=")) return applySettingsToUI();
-      const before = uiSettings.ignDurationMs;
       const ignMs = clampSettingInt(el.ignTimeInput.value, IGNITION_MS_RANGE, uiSettings.ignDurationMs || IGNITION_MS_RANGE.fallback);
       el.ignTimeInput.value = ignMs;
-      uiSettings.ignDurationMs = ignMs;
-      saveSettings();
-      applySettingsToUI();
-      if(acknowledgeWelcomeMissionLocalSave()) return;
-      await sendCommand({http:"/set?ign_ms="+ignMs, ser:"IGNMS "+ignMs}, false);
-      if(before !== uiSettings.ignDurationMs){
-        showToast(t("ignTimeChangedToast", {from:before, to:uiSettings.ignDurationMs, safety:safetyLineSuffix()}),"notice");
-      }
-      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+      await saveBoardTime("ignDurationMs", ignMs, {http:"/set?ign_ms="+ignMs, ser:"IGNMS "+ignMs}, "ignTimeChangedToast");
     }
 
     async function applyCountdownTime(){
       if(!uiSettings || !el.countdownSecInput) return;
       if(refuseCommand("/set?cd_ms=")) return applySettingsToUI();
-      const before = uiSettings.countdownSec;
       const cdSec = clampSettingInt(el.countdownSecInput.value, COUNTDOWN_SEC_RANGE, uiSettings.countdownSec || COUNTDOWN_SEC_RANGE.fallback);
       el.countdownSecInput.value = cdSec;
-      uiSettings.countdownSec = cdSec;
-      saveSettings();
-      applySettingsToUI();
-      if(acknowledgeWelcomeMissionLocalSave()) return;
-      await sendCommand({http:"/set?cd_ms="+(cdSec*1000),  ser:"CDMS "+(cdSec*1000)}, false);
-      if(before !== uiSettings.countdownSec){
-        showToast(t("countdownChangedToast", {from:before, to:uiSettings.countdownSec, safety:safetyLineSuffix()}),"notice");
-      }
-      addLogLine(t("settingsUpdatedLog", {unit:uiSettings.thrustUnit, ign:uiSettings.ignDurationMs, cd:uiSettings.countdownSec}), "CFG");
+      await saveBoardTime("countdownSec", cdSec, {http:"/set?cd_ms="+(cdSec*1000), ser:"CDMS "+(cdSec*1000)}, "countdownChangedToast");
     }
 
     function applyDaqSequencePyroChannel(){

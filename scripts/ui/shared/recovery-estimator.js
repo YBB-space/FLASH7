@@ -32,9 +32,21 @@
       yawErrorDeg:heading===null?null:wrap(geo.bearingDeg-heading-yawOffset),pitchErrorDeg:pitch===null||elevation===null?null:elevation-pitch-pitchOffset,
       bearingUncertaintyDeg:Math.atan2((number(target.uncertaintyM)||30)+(number(observer.accuracyM)||30),Math.max(1,geo.distanceM))/rad};
   }
+  // ARAEA-I falls under the Drogue and, from the height where both RRC3+ open it, under the Main (PDR2 p.91, p.132-133).
+  // A canopy takes its planned speed while it opens; after that the measured speed counts, so a failed one shows.
+  const ARAEA_DESCENT=Object.freeze({drogueMps:24.8,mainAltitudeM:457.2,mainMps:6.1,drogueMaxMps:40,openingMs:5000});
+  // Time to the ground and the speed of the touchdown. Altitudes count from the launch point.
+  function descend(altitudeM,groundOffsetM,fallMps,plan){
+    const height=altitudeM-groundOffsetM;
+    if(!plan)return {etaSec:height/fallMps,touchdownMps:fallMps};
+    const split=Math.max(ARAEA_DESCENT.mainAltitudeM,groundOffsetM),above=Math.max(0,altitudeM-split),below=height-above;
+    const drogue=plan.drogueOpening?Math.max(fallMps,ARAEA_DESCENT.drogueMps):fallMps;
+    const main=above>0||plan.mainOpening?Math.min(fallMps,ARAEA_DESCENT.mainMps):fallMps;
+    return {etaSec:above/drogue+below/main,touchdownMps:below>0?main:drogue};
+  }
   function createEstimator(settings={}){
-    let options={groundOffsetM:0,terrainUncertaintyM:20,...settings},epoch=null,last=null,fix=null,velocityFix=null,velocity={east:0,north:0},velocityKnown=false,altitudes=[],vertical=null,airborne=false,groundSince=0,commanded=false,confirmed=false,rejected=false;
-    function reset(key){epoch=key;last=fix=velocityFix=null;velocity={east:0,north:0};velocityKnown=false;altitudes=[];vertical=null;airborne=false;groundSince=0;commanded=confirmed=rejected=false;}
+    let options={groundOffsetM:0,terrainUncertaintyM:20,...settings},epoch=null,last=null,fix=null,velocityFix=null,velocity={east:0,north:0},velocityKnown=false,altitudes=[],vertical=null,airborne=false,groundSince=0,fallSince=0,mainSince=0,commanded=false,confirmed=false,rejected=false;
+    function reset(key){epoch=key;last=fix=velocityFix=null;velocity={east:0,north:0};velocityKnown=false;altitudes=[];vertical=null;airborne=false;groundSince=fallSince=mainSince=0;commanded=confirmed=rejected=false;}
     function update(sample,now=Date.now()){
       if(!sample||!finite(sample.timestamp))return snapshot(now);
       const key=String(sample.epochId||'live')+':'+String(sample.stageId||1);
@@ -57,6 +69,10 @@
           if(Math.abs(slope)<=1500)vertical=vertical===null?slope:vertical*.6+slope*.4;
         }else if(finite(sample.verticalSpeedMps)&&Math.abs(sample.verticalSpeedMps)<=1500)vertical=Number(sample.verticalSpeedMps);
       }else{last.altitudeM=null;vertical=null;altitudes=[];}
+      if(airborne&&vertical!==null&&vertical<-.5){
+        fallSince=fallSince||time;
+        mainSince=last.altitudeM>ARAEA_DESCENT.mainAltitudeM?0:mainSince||time;
+      }else fallSince=mainSince=0;
       rejected=false;
       const gps=sample.gps;
       if(gps&&gps.fix===true&&coordinates(gps.lat,gps.lon)&&finite(gps.ageMs)&&gps.ageMs>=0&&gps.ageMs<=5000){
@@ -90,7 +106,11 @@
       const extrapolation=Math.min(5,gpsAge/1000),point=fix?moved(fix,velocityKnown?velocity.east*extrapolation:0,velocityKnown?velocity.north*extrapolation:0):null;
       const recent=altitudes.length>=4&&altitudes.at(-1).t-altitudes[0].t>=3000;
       const phase=String(last.phase||'').toUpperCase(),descending=vertical!==null&&vertical<-.5&&(airborne||/DESCENT|EJECTION/.test(phase));
-      const stable=recent&&vertical!==null&&vertical<=-2&&vertical>=-20&&altitudes.slice(-20).every((p,i,a)=>!i||p.h<=a[i-1].h+1.5);
+      // twoCanopies: a one-stage mission with the Drogue and the Main of ARAEA-I.
+      const opening=since=>!since||last.timestamp-since<ARAEA_DESCENT.openingMs;
+      const plan=last.twoCanopies?{drogueOpening:opening(fallSince),mainOpening:opening(mainSince)}:null;
+      const underDrogue=plan&&(last.altitudeM>ARAEA_DESCENT.mainAltitudeM||plan.mainOpening);
+      const stable=recent&&vertical!==null&&vertical<=-2&&vertical>=-(underDrogue?ARAEA_DESCENT.drogueMaxMps:20)&&!(plan&&plan.drogueOpening)&&altitudes.slice(-20).every((p,i,a)=>!i||p.h<=a[i-1].h+1.5);
       const chute=confirmed?'confirmed':commanded&&stable?'inferred':commanded?'commanded':'unknown';
       const currentAltitude=age<=5000&&last.altitudeM!==null&&vertical!==null?last.altitudeM+vertical*Math.min(age/1000,5):last.altitudeM;
       const currentHeight=currentAltitude===null?null:currentAltitude-options.groundOffsetM;
@@ -99,14 +119,14 @@
       let landing=null;
       if(age<=5000&&gpsAge<=5000&&currentHeight!==null&&last.landed){landing={...point,etaSec:0,radiusM:Math.max(10,uncertainty),state:last.landed};}
       else if(age<=5000&&gpsAge<=5000&&descending&&recent&&currentHeight>0){
-        const eta=currentHeight/-vertical;
+        const {etaSec:eta,touchdownMps}=descend(currentAltitude,options.groundOffsetM,-vertical,plan);
         if(eta<=1800){const destination=moved(point,velocityKnown?velocity.east*eta:0,velocityKnown?velocity.north*eta:0);
-          landing={...destination,etaSec:eta,radiusM:Math.max(30,uncertainty+eta*(stable?2:6)+options.terrainUncertaintyM/Math.max(.5,-vertical)*(Math.hypot(velocity.east,velocity.north)+2)),state:stable&&velocityKnown?'descent':'provisional'};}
+          landing={...destination,etaSec:eta,radiusM:Math.max(30,uncertainty+eta*(stable?2:6)+options.terrainUncertaintyM/Math.max(.5,touchdownMps)*(Math.hypot(velocity.east,velocity.north)+2)),state:stable&&velocityKnown?'descent':'provisional'};}
       }
       return {status:age>5000?'stale':gpsAge>5000?'gps-stale':rejected?'gps-rejected':'tracking',sampleAgeMs:age,target,landing,chute,verticalSpeedMps:age<=5000?vertical:null,groundOffsetM:options.groundOffsetM,landed:last.landed,phase,velocityKnown,groundAssumption:'manual-relative-to-launch'};
     }
     return {update,snapshot,reset:()=>reset(null),configure(next){options={...options,...next};groundSince=0;}};
   }
-  const api={createEstimator,guidance,orientationAxis,bearingDistance,offset,moved,coordinates,wrap};
+  const api={ARAEA_DESCENT,createEstimator,guidance,orientationAxis,bearingDistance,offset,moved,coordinates,wrap};
   (root.Flash7=root.Flash7||{}).recovery=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:window);

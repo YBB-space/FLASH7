@@ -89,6 +89,7 @@
     let launcherUpHold=null;
     let launcherDownHold=null;
     let launcherAutoActive=false;
+    let launcherAutoWatch=null;
     let launcherPitchEst=null;
     let launcherPitchEstMs=0;
     let launcherAutoOverlayEl=null;
@@ -254,6 +255,23 @@
       showToast(t("preSequenceToast", {safety:safetyLineSuffix()}),"warn");
     }
 
+    // Says that the countdown was requested only when the command went out.
+    async function startBoardCountdown(){
+      suppressCountdownToastUntil = Date.now() + 3000;
+      const result = await sendCommand({http:"/countdown_start", ser:"COUNTDOWN"}, true);
+      if(result && result.ok){
+        addLogLine(t("countdownRequestedLog"),"CMD");
+        showToast(t("countdownRequestedToast", {safety:safetyLineSuffix()}),"ignite");
+        return;
+      }
+      addLogLine(t("countdownStartFailedLog"), "ERR");
+      if(result && /^(LOCKOUT|NOT_ALLOWED_NOW)$/.test(result.reason || "")) return; // already explained
+      const http = result && result.httpResult;
+      showToast(http && http.status >= 400
+        ? t("countdownStartRefusedToast", {reason:noticeReason(http.reason)})
+        : t("countdownStartFailedToast"), "error", {key:"countdown-start-failed", duration:7000});
+    }
+
     function startHold(){
       if(lockoutLatched) return;
       // showConfirm() already performs the asynchronous board verification.
@@ -305,10 +323,7 @@
           clearInterval(lpTimer); lpTimer=null;
           closeSequenceStartOverlay(false);
           sendCommand({http:"/precount?uw=0&cd="+configuredCdMs, ser:"PRECOUNT 0 "+configuredCdMs}, false);
-          sendCommand({http:"/countdown_start", ser:"COUNTDOWN"}, true);
-          addLogLine(t("countdownRequestedLog"),"CMD");
-          suppressCountdownToastUntil = Date.now() + 3000;
-          showToast(t("countdownRequestedToast", {safety:safetyLineSuffix()}),"ignite");
+          startBoardCountdown();
         }
       },40);
     }

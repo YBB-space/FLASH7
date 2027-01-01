@@ -477,8 +477,11 @@
         const unique = packet.runId + ':' + packet.telemetry.stageId + ':' + packet.telemetry.receivedAt;
         if (unique === lastPacketKey) return;
         lastPacketKey = unique;
+        const steps = packet.telemetry.timeline?.steps;
         estimator.update({
           ...packet.recovery,
+          // Only two-stage missions have a separation step.
+          twoCanopies: Array.isArray(steps) && steps.length > 0 && !steps.includes('separation'),
           timestamp: receivedAt - packet.sampleAgeMs - extraAge,
           stageId: packet.telemetry.stageId,
           epochId: packet.runId

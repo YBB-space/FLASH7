@@ -3391,7 +3391,7 @@
       const v = Number(value);
       if(!isFinite(v)) return NaN;
       const h = String(headerNorm || "");
-      if(h === "pressure_v" || h === "압력_v" || h === "pv"){
+      if(["pressure_v", "pressurev", "압력_v", "압력v", "pv"].includes(h)){
         return pressureVoltToMpa(v);
       }
       if(h.includes("pressurepa")){
@@ -3449,7 +3449,7 @@
       timeIso:["time_iso", "시간_iso", "timestamp", "datetime", "utc_time", "time_iso8601", "date", "datetimeutc"],
       thrust:["thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t"],
       pressure:[
-        "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "pv",
+        "pressure_mpa", "pressurempa", "압력_mpa", "압력mpa", "pressure_v", "pressurev", "압력_v", "압력v", "pv",
         "airpressurepa", "airpressurekpa", "airpressurebar", "airpressure",
         "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
       ],
@@ -3513,7 +3513,7 @@
     // Notes may stand above the table: its header is the first row with one of these names.
     const REPLAY_HEADER_ROW_NAMES = Object.freeze([
       "thrust_kgf", "추력_kgf", "thrustkgf", "thrustn", "motorthrustn", "thrust", "t",
-      "pressure_mpa", "압력_mpa", "pressure_v", "압력_v", "airpressurepa",
+      "pressure_mpa", "pressurempa", "압력_mpa", "압력mpa", "pressure_v", "pressurev", "압력_v", "압력v", "airpressurepa",
       "airpressurekpa", "airpressurebar", "airpressure",
       "pressurepa", "pressurekpa", "pressurebar", "pressure", "p",
       "time_iso", "timestamp", "datetime", "time", "times", "timesec", "timesecs", "time_s", "time_sec",
@@ -4470,6 +4470,24 @@
       return sample;
     }
 
+    // Start of the next record that proves itself by its checksum, or for the first versions, which have none, by the
+    // record after it. Returns the end when there is none.
+    function replayFindNextBinRecord(dv, from, end, marker){
+      for(let offset = from; offset + REPLAY_BIN_RECORD_HEADER_BYTES <= end; offset++){
+        if(dv.getUint16(offset, true) !== marker) continue;
+        const version = dv.getUint8(offset + 2);
+        const size = dv.getUint16(offset + 4, true);
+        const payloadOffset = offset + REPLAY_BIN_RECORD_HEADER_BYTES;
+        const next = payloadOffset + size;
+        if(version > 6 || size === 0 || size > 2048 || next > end) continue;
+        const proven = version >= 2
+          ? replayCrc16Ccitt(dv, payloadOffset, size) === dv.getUint16(offset + 6, true)
+          : next === end || (next + 2 <= end && dv.getUint16(next, true) === marker);
+        if(proven) return offset;
+      }
+      return end;
+    }
+
     function replayParseBinRecordRange(dv, startOffset, endOffset, marker){
       const start = Math.max(0, Number(startOffset) || 0);
       const end = Math.min(dv.byteLength, Number(endOffset) || dv.byteLength);
@@ -4483,6 +4501,7 @@
       let originPressureMpa = NaN;
       let replayDeploymentState = 0;
       let replayDeploymentFlags = 0;
+      let damagedPlaces = 0;
       const appendSample = (sample, headerTsMs)=>{
         const rawUtMs = Number(sample.ut);
         const rawHeaderTsMs = Number(headerTsMs);
@@ -4555,30 +4574,12 @@
         const payloadOffset = offset + REPLAY_BIN_RECORD_HEADER_BYTES;
         const nextOffset = payloadOffset + payloadSize;
 
-        if(payloadSize === 0){
-          offset += 1;
-          continue;
-        }
-        if(nextOffset > end){
-          if(samples.length > 0) break;
-          throw new Error("BIN 레코드 경계가 손상되었습니다.");
-        }
-        if(mk !== marker){
-          if(samples.length > 0) break;
-          offset += 1;
-          continue;
-        }
-        if(recVersion !== 6 && recVersion !== 5 && recVersion !== 4 && recVersion !== 3 && recVersion !== 2 && recVersion !== 1 && recVersion !== 0){
-          if(samples.length > 0){
-            offset = nextOffset;
-            continue;
-          }
-          offset += 1;
-          continue;
-        }
-        if((recVersion === 2 || recVersion === 3 || recVersion === 4 || recVersion === 5 || recVersion === 6) &&
-            replayCrc16Ccitt(dv, payloadOffset, payloadSize) !== recordFlags){
-          offset = nextOffset;
+        // A damaged record costs only itself: go on at the next good one. Nothing good after it is the end of the data.
+        const readable = mk === marker && payloadSize > 0 && nextOffset <= end && recVersion <= 6 &&
+          (recVersion < 2 || replayCrc16Ccitt(dv, payloadOffset, payloadSize) === recordFlags);
+        if(!readable){
+          offset = replayFindNextBinRecord(dv, offset + 1, end, marker);
+          if(offset < end && samples.length > 0) damagedPlaces += 1;
           continue;
         }
 
@@ -4626,6 +4627,7 @@
       if(!samples.length){
         throw new Error("BIN 파일에 리플레이 샘플이 없습니다.");
       }
+      samples.damagedPlaces = damagedPlaces;
       return samples;
     }
 

@@ -159,12 +159,8 @@
         const reason = timedOut
           ? ("TIMEOUT(" + timeout + "ms)")
           : ((err && err.message) ? err.message : String(err || "HTTP_FAILED"));
-        if(emitTerminalLog){
-          addLogLine("HTTP EXC " + httpPath + " :: " + reason, "ERR");
-        }else{
-          reportSilentException("cmd-http", err);
-        }
-        return {ok:false, status:0, reason};
+        if(emitTerminalLog) addLogLine("HTTP EXC " + httpPath + " :: " + reason, "ERR");
+        return {ok:false, status:0, reason, error:err};
       }
     }
     // ARAEA-I on a real board (team decision of 2026-12-30). Pyro and sequence tests may go over the radio, so that
@@ -272,6 +268,10 @@
         if(httpPath && httpResult && !httpResult.ok){
           addLogLine("CMD HTTP RESULT :: " + httpResult.reason, "ERR");
         }
+      }
+      // Over USB the HTTP copy may fail unnoticed. Only a command that arrived neither way is a link problem.
+      if(!logIt && !serialOk && httpResult && httpResult.error){
+        reportSilentException("cmd-http", httpResult.error, "COMMAND_UNDELIVERED");
       }
       return {
         ok: !!(serialOk || (httpResult && httpResult.ok)),

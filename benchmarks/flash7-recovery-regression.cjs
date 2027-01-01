@@ -29,6 +29,25 @@ const grounded=recovery.createEstimator();for(let t=0;t<15;t++)state=grounded.up
 const touchdown=recovery.createEstimator();for(let t=0;t<40;t++)state=touchdown.update(sample(t,{altitudeM:t<10?100-t*10:0,gps:{...origin,fix:true,ageMs:0},verticalSpeedMps:t<10?-10:0}),start+t*1000);assert.equal(state.landed,'inferred');assert.equal(state.landing.etaSec,0);
 const highGround=recovery.createEstimator({groundOffsetM:100});for(let t=0;t<10;t++)state=highGround.update(sample(t),start+t*1000);near(state.landing.etaSec,(1000-63-100)/7);near(state.target.heightM,937,0.01,'antenna elevation retains launch-relative altitude even with elevated landing terrain');
 const future=highGround.snapshot(start+10000);highGround.update(sample(3),start+10000);assert.equal(highGround.snapshot(start+10000).target.ageMs,future.target.ageMs,'out-of-order samples do not rewind state');
+// ARAEA-I: Drogue 24.8 m/s, from 457.2 m the Main 6.1 m/s.
+{
+ const plan=recovery.ARAEA_DESCENT,sim=fs.readFileSync('scripts/ui/shared/araea-flight-sim.js','utf8');
+ const simContext=vm.createContext({});vm.runInContext(sim.match(/const ARAEA_FLIGHT_SIM = Object\.freeze\(\{[\s\S]*?\}\);/)[0]+'globalThis.sim=ARAEA_FLIGHT_SIM;',simContext);
+ assert.deepEqual([plan.drogueMps,plan.mainAltitudeM,plan.mainMps],[simContext.sim.drogueFallMps,simContext.sim.mainAltitudeM,simContext.sim.mainFallMps],'the estimate and the simulation fall alike');
+ const fall=({two=true,drogue=24.8,main=6.1,ground=0,top=3048}={})=>{
+  const e=recovery.createEstimator({groundOffsetM:ground}),rows=[];let t=start,h=top-400;
+  const put=(vertical)=>{t+=100;h=Math.max(ground,h+vertical/10);const r=e.update({timestamp:t,epochId:'a',stageId:1,altitudeM:h,phase:vertical>0?'COAST':'DESCENT',chuteCommanded:vertical<0,verticalSpeedMps:vertical,twoCanopies:two,gps:{...origin,fix:true,ageMs:0}},t);if(vertical<0)rows.push({t,h,eta:r.landing&&r.landing.etaSec,state:r.landing&&r.landing.state,chute:r.chute});};
+  while(h<top)put(50);while(h>ground&&rows.length<4000)put(-(h>457.2?drogue:main));
+  const end=rows.at(-1).t;return at=>{const r=rows.find(row=>row.h<=at);return{...r,left:(end-r.t)/1000};};
+ };
+ const normal=fall();for(const h of [2700,1500,500,455,300,100]){const r=normal(h);near(r.eta,r.left,2);assert.equal(r.state,'descent','stable at '+h);assert.equal(r.chute,'inferred');}
+ const early=normal(2960);near(early.eta,early.left,3);assert.notEqual(early.state,'descent','the first seconds of the fall confirm nothing');
+ const hill=fall({ground:100});for(const h of [1500,300])near(hill(h).eta,hill(h).left,2,'ground above the launch point');
+ const failed=fall({main:24.8});near(failed(440).eta,440/6.1,3);near(failed(250).eta,failed(250).left,2,'a Main that did not open shows after its opening time');assert.notEqual(failed(250).state,'descent');
+ const tooFast=fall({drogue:60});assert.notEqual(tooFast(1500).state,'descent');near(tooFast(1500).eta,tooFast(1500).left,3);
+ const pioneer=fall({two:false,drogue:7,main:7,top:1000})(500);near(pioneer.eta,500/7,1,'a mission without this pair keeps its measured speed');
+ const panel=fs.readFileSync('scripts/ui/shared/recovery-panel.js','utf8');assert.match(panel,/twoCanopies: Array\.isArray\(steps\) && steps\.length > 0 && !steps\.includes\('separation'\)/);
+}
 const across=recovery.bearingDistance({lat:0,lon:179.9},{lat:0,lon:-179.9});near(across.bearingDeg,90);near(across.distanceM,22239,2);
 near(recovery.orientationAxis(0,0,0,0).headingDeg,0);near(recovery.orientationAxis(90,0,0,0).headingDeg,270);near(recovery.orientationAxis(0,45,0,0).pitchDeg,45);near(recovery.orientationAxis(0,0,0,90).headingDeg,270);assert.equal(recovery.orientationAxis(null,0,0,0),null);
 const pointing=recovery.guidance({lat:origin.lat+.001,lon:origin.lon,ageMs:0,heightM:100,uncertaintyM:5},{...origin,accuracyM:5},{headingDeg:350,pitchDeg:0});near(pointing.yawErrorDeg,10);assert.ok(pointing.elevationDeg>40&&pointing.elevationDeg<45);
@@ -48,7 +67,7 @@ const bridgeNow=Date.now(),bridgeDisplay={stageId:1,receivedAt:bridgeNow,simulat
 const bridgeContext=vm.createContext({setGyroLandingEstimate(){},window:{Flash7:{createScope:()=>({listen(){},add(){},dispose(){},interval(fn){bridgeTick=fn;}}),createSplitSessionId:()=> 'sim-bridge',telemetryStore:{getSnapshot:()=>({sample:bridgeSample,receivedAt:bridgeNow})},missionSchema:{normalize(value){bridgePacket=schema.normalize(value);return bridgePacket;}}}},document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[]},URLSearchParams,location:{search:''},el:{welcomeConnectScreen:{dataset:{welcomeView:'flight'}}},uiSettings:{},getDisplayOperationModeValue:()=> 'flight',buildDesktopSplitSnapshot:()=>structuredClone(bridgeDisplay),getActiveGyroTelemetryData:value=>value,extractTelemetryGeo:value=>({lat:value.gps_lat,lon:value.gps_lon,alt:value.gps_alt}),simEnabled:true,isReplayDataSourceActive:false,isReplayScreenActive:false,stageTelemetryModeActive:false,stageTelemetryStore:{},parachuteDeployLatched:false,simState:{drogueDeployed:true,mainDeployed:false}});
 vm.runInContext(fs.readFileSync('scripts/ui/shared/mission-operations.js','utf8'),bridgeContext);vm.runInContext('initMissionOperations()',bridgeContext);bridgeTick();assert.equal(bridgePacket.telemetry.receivedAt,bridgeNow);assert.equal(bridgePacket.telemetry.simulation,true);assert.equal(bridgePacket.recovery.altitudeM,180);assert.equal(bridgePacket.recovery.gps.fix,true);assert.equal(bridgePacket.recovery.chuteCommanded,true);assert.equal(bridgePacket.recovery.chuteConfirmed,false);
 bridgeSample.bo=0;bridgeSample.gps_fix=0;bridgeTick();assert.equal(bridgePacket.recovery.altitudeM,null);assert.equal(bridgePacket.recovery.gps.fix,false);
-console.log('FLASH7 recovery: PASS (geographic pointing, screen rotation, barometer descent, terrain offset, GPS rejection, stale data, stage isolation, chute evidence, touchdown, schema and online toggle)');
+console.log('FLASH7 recovery: PASS (geographic pointing, screen rotation, barometer descent, Drogue and Main, terrain offset, GPS rejection, stale data, stage isolation, chute evidence, touchdown, schema and online toggle)');
 
 // The start-screen online switch publishes the current simulator or live feed through one connection.
 async function verifyPublishSwitch(){

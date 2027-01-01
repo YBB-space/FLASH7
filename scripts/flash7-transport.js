@@ -218,6 +218,10 @@
       }catch(_e){}
     }
 
+    function useNextWsTarget(count){
+      if(count > 1) wsBaseCandidateIndex = (wsBaseCandidateIndex + 1) % count;
+    }
+
     function openWebSocket(){
       if(isReplayDataSourceActive) return;
       if(serialEnabled) return;
@@ -241,7 +245,10 @@
         return;
       }
 
-      wsSocket.onopen = ()=>{
+      // A replaced socket can report its end long after the next one is open. Only the current one counts.
+      const sock = wsSocket;
+      sock.onopen = ()=>{
+        if(wsSocket !== sock) return;
         wsConnected = true;
         wsEverConnected = true;
         wsConnectStartedMs = 0;
@@ -261,7 +268,8 @@
         syncDaqSequencePyroChannelToBoard(false);
       };
 
-      wsSocket.onmessage = (ev)=>{
+      sock.onmessage = (ev)=>{
+        if(wsSocket !== sock) return;
         wsLastMsgMs = Date.now();
         if(!ev || !ev.data) return;
         try{
@@ -272,7 +280,8 @@
         }
       };
 
-      wsSocket.onerror = ()=>{
+      sock.onerror = ()=>{
+        if(wsSocket !== sock) return;
         wsConnected = false;
         wsConnectStartedMs = 0;
         if(!wsBootErrorBeaconSent){
@@ -284,14 +293,12 @@
         
       };
 
-      wsSocket.onclose = (ev)=>{
+      sock.onclose = (ev)=>{
+        if(wsSocket !== sock) return;
         wsConnected = false;
         wsConnectStartedMs = 0;
         wsSocket = null;
-        const total = (wsTarget && wsTarget.count) ? wsTarget.count : 1;
-        if(total > 1){
-          wsBaseCandidateIndex = (wsBaseCandidateIndex + 1) % total;
-        }
+        useNextWsTarget(wsTarget ? wsTarget.count : 1);
         const code = ev?.code ?? 0;
         const reason = ev?.reason || "-";
         if(!wsBootErrorBeaconSent && code !== 1000){
@@ -314,6 +321,7 @@
         markDisconnectedIfNeeded(t("wsTimeout"));
         wsConnected = false;
         closeWsSocketSafe(4001, "ws stale timeout");
+        useNextWsTarget(getWsTarget().count);
         scheduleWsReconnect("timeout");
         
       }else if(!wsConnected){
@@ -321,6 +329,7 @@
         if(socketState === WebSocket.CONNECTING){
           if(wsConnectStartedMs > 0 && (now - wsConnectStartedMs) > WS_CONNECT_TIMEOUT_MS){
             closeWsSocketSafe(4002, "connect timeout");
+            useNextWsTarget(getWsTarget().count);
             scheduleWsReconnect("connect timeout");
           }
         }else if((socketState === WebSocket.CLOSED || socketState === WebSocket.CLOSING) && !wsRetryTimer){

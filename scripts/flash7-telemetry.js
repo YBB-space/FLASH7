@@ -25,6 +25,10 @@
     let sampleRateWindowStartMs = 0;
     let sampleRateWindowCount = 0;
     let lastSampleTimelineMs = NaN;
+    function createBoardClock(){
+      return {session:"", uptimeMs:NaN, timeMs:NaN, hostMs:0, offsetMs:0};
+    }
+    let boardClock = createBoardClock();
     let prevSwState = null;
     let prevIcState = null;
     let prevGsState = null;
@@ -277,6 +281,22 @@
       return isSingleStageMission() ? singleStageMissionAlarm(title, message, localized) : localized;
     }
 
+    // A board that starts again numbers its alarms from one, so they are told apart by how often it started while this
+    // page was open. A ground board relays the alarms of the vehicle under a boot number of its own, which says nothing.
+    const missionAlarmBoardRuns = {};
+    function countMissionAlarmBoardRun(data, stageId){
+      const relayed = Array.isArray(data.stage_telemetry)
+        ? data.stage_telemetry.find((sample)=>sample && resolveTelemetryStageId(sample) === stageId) : null;
+      const isGround = normalizeFlashLinkRole(data.flash_link_role ?? data.fl_role) === "ground";
+      const session = Number(relayed ? relayed.boot_session : isGround ? 0 : data.boot_session) || 0;
+      const run = missionAlarmBoardRuns[stageId] || (missionAlarmBoardRuns[stageId] = {session:0, count:0});
+      if(session > 0 && session !== run.session){
+        if(run.session > 0) run.count += 1;
+        run.session = session;
+      }
+      return run.count;
+    }
+
     function handleMissionAlarmTelemetry(data, src, isReplaySample, stageIdOverride){
       if(!data || typeof data !== "object") return;
       const resolvedStageId = Number(stageIdOverride) || resolveTelemetryStageId(data);
@@ -289,6 +309,7 @@
             message:data.mission_alarm_message,
             timestampMs:data.mission_alarm_ts
           }];
+      const boardRun = isReplaySample ? 0 : countMissionAlarmBoardRun(data, resolvedStageId);
       events.forEach((event)=>{
         const seq = Number(event && event.seq);
         if(!isFinite(seq) || seq <= 0) return;
@@ -296,7 +317,7 @@
         const timestampMs = Math.max(0, Math.round(Number(event.timestampMs) || 0));
         const eventStageId = Number(event && (event.stageId ?? event.stage_id)) || resolvedStageId || 0;
         const eventKey = (isReplaySample ? "replay" : "live") +
-          ":s" + eventStageId + ":" + seq + ":" + (isReplaySample ? timestampMs : "");
+          ":s" + eventStageId + ":" + seq + ":" + (isReplaySample ? timestampMs : boardRun);
         if(missionAlarmEventKeys.has(eventKey)) return;
         missionAlarmEventKeys.add(eventKey);
         if(missionAlarmEventKeys.size > 256){
@@ -756,6 +777,7 @@
       sampleRateWindowCount = 0;
       sampleRateHzWindow = 0;
       lastSampleTimelineMs = NaN;
+      boardClock = createBoardClock();
       prevSwState = null;
       prevIcState = null;
       prevGsState = null;
@@ -882,6 +904,15 @@
       const pressureWindowReached = isFinite(pressureForIgn) && pressureForIgn >= IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
       const pressureWindowAbove = isFinite(pressureForIgn) && pressureForIgn > IGN_PRESSURE_WINDOW_THRESHOLD_MPA;
       const thrustBurnActive = isFinite(thrustForIgn) && thrustForIgn >= IGN_THRUST_THRESHOLD;
+      if(firmwareIgnitionDelayValid || pressureWindowReached || thrustBurnActive){
+        // The results of a simulation stay for its export until the board has an ignition of its own.
+        const source = flightRecordSource();
+        if(ignitionAnalysis.source && ignitionAnalysis.source !== source){
+          ignitionAnalysis=createIgnitionAnalysis(sequenceStateCode===2 ? timeMs : null);
+          lastBurnSeconds = null;
+        }
+        ignitionAnalysis.source = source;
+      }
       if(
         pressureWindowReached &&
         ignitionAnalysis.windowCloseMs!=null &&
@@ -889,6 +920,7 @@
         timeMs > ignitionAnalysis.windowEndMs
       ){
         ignitionAnalysis=createIgnitionAnalysis(sequenceStateCode===2 ? timeMs : null);
+        ignitionAnalysis.source = flightRecordSource();
         lastBurnSeconds = null;
       }
       if(ignitionAnalysis.ignStartMs==null && thrustBurnActive){
@@ -1044,10 +1076,32 @@
       }
     }
 
-    // A recording runs on its own clock and a live board on its uptime. The PC clock is the last resort.
+    // Time of a live sample: the uptime of the board, or the PC clock when it sends none. After a restart, or when another
+    // board or a simulation takes over, the uptime jumps. The time then goes on after the pause that the PC
+    // measured, so it never stands still or runs backwards. A late copy of an older sample is only a little behind.
+    const BOARD_CLOCK_JUMP_MS = 5000;
+    function followBoardClock(data, hostTimeMs){
+      const clock = boardClock, started = isFinite(clock.timeMs);
+      const uptimeMs = Number(data.ut ?? data.uptime_ms) || NaN, hasUptime = isFinite(uptimeMs); // 0: not sent
+      const session = simEnabled ? "sim" : String(Number(data.boot_session) || clock.session.replace("sim", ""));
+      const pauseMs = Math.max(1, hostTimeMs - clock.hostMs), advanceMs = uptimeMs - clock.uptimeMs;
+      const jumped = !isFinite(advanceMs) || advanceMs < -BOARD_CLOCK_JUMP_MS || advanceMs > pauseMs + BOARD_CLOCK_JUMP_MS;
+      const restarted = clock.session !== "" && session !== clock.session;
+      if(started && hasUptime && (jumped || restarted)){
+        clock.offsetMs = clock.timeMs + pauseMs - uptimeMs;
+        if(!simEnabled && clock.session !== "sim" && isFinite(clock.uptimeMs)) addLogLine("Board clock started again :: the recorded time goes on", "NET");
+      }
+      clock.timeMs = hasUptime ? uptimeMs + clock.offsetMs : started ? clock.timeMs + pauseMs : hostTimeMs;
+      clock.session = session;
+      clock.hostMs = hostTimeMs;
+      if(hasUptime) clock.uptimeMs = uptimeMs;
+      return clock.timeMs;
+    }
+    // A recording runs on its own clock.
     function resolveSampleTimeMs(data, isReplaySample, hostTimeMs){
-      const sourceMs = Number(isReplaySample ? data._replayTsMs : (data.ut != null ? data.ut : data.uptime_ms));
-      return isFinite(sourceMs) ? sourceMs : hostTimeMs;
+      if(!isReplaySample) return followBoardClock(data, hostTimeMs);
+      const recordedMs = Number(data._replayTsMs);
+      return isFinite(recordedMs) ? recordedMs : hostTimeMs;
     }
 
     function readSensorFields(data){
@@ -1295,6 +1349,9 @@
           ? (telemetryUiSampleCounter % 2 === 0)
           : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
       );
+      const nowDate=new Date();
+      const hostTimeMs=nowDate.getTime();
+      const timeMs = resolveSampleTimeMs(data || {}, isReplaySample, hostTimeMs);
       if(!isFastReplaySeek) publishIncomingSample(data, src, isReplaySample, shouldRefreshUi);
       const flashLinkWaitingForRemote = !isReplaySample && !!data && syncIncomingLinkMode(data);
       const nowOk = Date.now();
@@ -1319,10 +1376,7 @@
 
       sampleCounter++;
 
-      const nowDate=new Date();
-      const hostTimeMs=nowDate.getTime();
       const timeIso=nowDate.toISOString();
-      const timeMs = resolveSampleTimeMs(data, isReplaySample, hostTimeMs);
       if(firstSampleMs === null || !isFinite(firstSampleMs)) firstSampleMs = timeMs;
       const elapsedMs = Math.max(0, timeMs - firstSampleMs);
       updateSampleRateWindow(timeMs);
@@ -1709,14 +1763,6 @@
         updateNumValue(el.quickNullValue, sdText);
           setQuickItemStatus(el.quickNullValue, (spiFlashReadyState == null) ? null : (spiFlashReadyState ? "ok" : "warn"));
         }
-      }
-      if(el.quickNull2Value){
-      updateNumValue(el.quickNull2Value, "null");
-        setQuickItemStatus(el.quickNull2Value, null);
-      }
-      if(el.quickNull3Value){
-      updateNumValue(el.quickNull3Value, "null");
-        setQuickItemStatus(el.quickNull3Value, null);
       }
 
       if(el.quickSw){

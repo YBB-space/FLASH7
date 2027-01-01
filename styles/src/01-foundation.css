@@ -2588,6 +2588,10 @@
       grid-template-columns:repeat(3,minmax(0,1fr));
       gap:10px;
     }
+    /* The state takes two cells: long words such as COUNTDOWN fit and the eight items fill the 3 x 3 grid. */
+    .motor-card .item-quick-state{
+      grid-column:span 2;
+    }
     .motor-card .item{
       background:#f8fbff;
       border:1px solid rgba(148,163,184,0.22);
@@ -7639,6 +7643,7 @@
       #countdown{justify-self:end;min-width:0;}
       .item-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
       .motor-card .item-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .motor-card .item-quick-state{grid-column:auto}
       .motor-card .item{min-height:48px}
       .controls-main-row{flex-direction:column}
       .primary-btn,.secondary-btn{height:44px}

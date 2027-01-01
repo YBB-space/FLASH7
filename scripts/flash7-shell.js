@@ -1027,7 +1027,8 @@
           : `<span class="num">--</span><span class="unit">m/s</span>`;
       }
 
-      const delayMs = Number(data && (data.ignition_delay_ms ?? data.ignitionDelayMs));
+      const delayMs = data && Number(data.ignition_delay_valid ?? 1) !== 0
+        ? Number(data.ignition_delay_ms ?? data.ignitionDelayMs ?? NaN) : NaN;
       const delayText = isFinite(delayMs) && delayMs >= 0 ? (delayMs / 1000).toFixed(2) : "--";
       updateNumValue(el.quickMetricDelay, delayText, "S");
       updateNumValue(el.motorDelay, delayText, "S");
@@ -1156,6 +1157,19 @@
       setAutomaticActiveStage(desired, reason);
     }
 
+    // A ground or vehicle board that starts again counts its packets from one. A late copy of an older packet also has a
+    // lower number, but newer packets keep arriving around it.
+    const STAGE_COUNTER_RESTART_SAMPLES = 3;
+    const STAGE_COUNTER_RESTART_MS = 1000;
+    function isStageCounterRestarted(state, rxSeq, bootSession, nowMs){
+      if(bootSession > 0 && state.bootSession > 0 && bootSession !== state.bootSession) return true;
+      if(rxSeq === state.rxLowSeq) return false;
+      state.rxLowCount = rxSeq > state.rxLowSeq ? state.rxLowCount + 1 : 1;
+      state.rxLowSeq = rxSeq;
+      return state.rxLowCount >= STAGE_COUNTER_RESTART_SAMPLES &&
+        nowMs - state.rxAcceptedAt >= STAGE_COUNTER_RESTART_MS;
+    }
+
     function recordStageTelemetrySample(stageId, sample, options){
       const state = stageTelemetryStore[stageId];
       if(!state || !sample || typeof sample !== "object") return;
@@ -1174,12 +1188,18 @@
         Number(sample.flight_phase_code) === 0 && Number(sample.st) === 0;
       const isNewRadioSample = nextRxSeq === 0 || previousRxSeq === 0 ||
         (sequenceDelta > 0 && sequenceDelta < 0x80000000) || sequenceReset;
+      const bootSession = Math.max(0, Number(sample.boot_session) || 0);
       if(!isNewRadioSample){
         // The same relay snapshot can arrive again through a parallel/fallback
         // transport. Never let an older HTTP response overwrite a newer WS
         // attitude; that makes the gyro bounce backward and forward.
-        return;
+        if(nextRxSeq === previousRxSeq || !isStageCounterRestarted(state, nextRxSeq, bootSession, Date.now())) return;
+        addLogLine("Stage " + stageId + " packet numbers started again :: " + previousRxSeq + " -> " + nextRxSeq, "AIL");
       }
+      state.rxAcceptedAt = Date.now();
+      state.rxLowSeq = 0;
+      state.rxLowCount = 0;
+      if(bootSession > 0) state.bootSession = bootSession;
       if(sequenceReset){
         state.timeHistory.length = 0;
         state.altitudeHistory.length = 0;
@@ -1246,8 +1266,9 @@
       if(isFinite(gforceG)) state.gforceG = Math.max(0, gforceG);
       const alarmTitle = String(sample.mission_alarm_title || "").trim();
       if(alarmTitle) state.lastEvent = localizeFirmwareMissionAlarm(alarmTitle, sample.mission_alarm_message).title;
+      const uptimeMs = sample.ut ?? sample.uptime_ms;
       const stageTimeMs = Number(
-        sample._replayTsMs ?? sample.ut ?? sample.uptime_ms ?? state.updatedAt
+        sample._replayTsMs ?? (uptimeMs != null ? Number(uptimeMs) + boardClock.offsetMs : state.updatedAt)
       );
       state.timeHistory.push(isFinite(stageTimeMs) ? stageTimeMs : state.updatedAt);
       state.altitudeHistory.push(isFinite(state.altitudeM) ? state.altitudeM : 0);
@@ -1290,10 +1311,9 @@
         const primaryServoFailed = (deploymentFlags & (1 << 3)) !== 0;
         const separationConfirmed = (deploymentState >= 2 && !primaryServoFailed) ||
           missionAlarmSignalsPrimaryDeployment(sample);
-        const missionReset = nextRxSeq > 0 && previousRxSeq > 0 && nextRxSeq < previousRxSeq;
         const returnedToPreflight = wasDeploymentState >= 2 && deploymentState === 0 &&
           Number(sample.flight_phase_code) === 0 && Number(sample.st) === 0;
-        if(missionReset || returnedToPreflight){
+        if(sequenceReset || returnedToPreflight){
           setAutomaticActiveStage(1, "MISSION RESET");
           cameraHudStageSwitchLatched = false;
         }else if(separationConfirmed && !cameraHudStageSwitchLatched){
@@ -2888,6 +2908,15 @@
           detail:"네트워크 또는 브라우저 부하가 높을 수 있습니다.\n잠시 대기하거나 연결을 다시 시도하세요."
         };
       }
+      if(c === "COMMAND_UNDELIVERED"){
+        return {
+          key:c,
+          severity:"warning",
+          title:"명령 전달 실패",
+          sub:"명령이 보드에 전달되지 않고 있습니다.",
+          detail:"통신 문제입니다.\n보드 전원과 USB 또는 Wi-Fi 연결을 확인한 뒤 다시 시도하세요."
+        };
+      }
       if(c === "INTERNAL_EXCEPTION"){
         return {
           key:c,
@@ -3837,8 +3866,9 @@
         resetInspectionUI();
         if(wasEnabled){
           clearSequenceWaiting();
-          // A board that sends no voltage or temperature must not show the simulated ones.
+          // A board that sends no voltage, temperature or storage must not show the simulated ones.
           clearBoardReadings();
+          syncStoragePreview(null, true);
         }
         setBoardLinkDown();
         if(!silent) showToast(t("simDisabledToast"), "info", {key:"sim-toggle"});

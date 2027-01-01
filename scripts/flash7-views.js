@@ -92,6 +92,11 @@
         textKey: "alarmWsBackpressure",
         rateLimitMs: 15000
       },
+      COMMAND_UNDELIVERED: {
+        level: ALERT_LEVEL.WARNING,
+        textKey: "alarmCommandUndelivered",
+        rateLimitMs: 10000
+      },
       INTERNAL_EXCEPTION: {
         level: ALERT_LEVEL.WARNING,
         textKey: "alarmInternalException",
@@ -3503,8 +3508,6 @@
     function updateQuickAuxLabels(){
       const inFlightMode = isFlightModeUi();
       const quickRelay2Item = el.quickRelay2 ? el.quickRelay2.closest(".item") : null;
-      const quickNull2Item = el.quickNull2Value ? el.quickNull2Value.closest(".item") : null;
-      const quickNull3Item = el.quickNull3Value ? el.quickNull3Value.closest(".item") : null;
       if(el.quickDelayLabel){
         el.quickDelayLabel.innerHTML = `<span class="label-icon"></span>${t("labelDelay")}`;
       }
@@ -3526,37 +3529,17 @@
       if(el.quickNullLabel){
         el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "FLASH MEMORY"}`;
       }
-      if(el.quickNull2Label){
-        el.quickNull2Label.innerHTML = `<span class="label-icon"></span>NULL`;
-      }
-      if(el.quickNull3Label){
-        el.quickNull3Label.innerHTML = `<span class="label-icon"></span>NULL`;
-      }
       if(quickRelay2Item){
         quickRelay2Item.classList.toggle("hidden", !inFlightMode);
-      }
-      if(quickNull2Item){
-        quickNull2Item.classList.remove("hidden");
-      }
-      if(quickNull3Item){
-        quickNull3Item.classList.toggle("hidden", inFlightMode);
       }
       if(inFlightMode){
         if(el.quickRelay2) el.quickRelay2.innerHTML = formatQuickGyroDeg(NaN);
         if(el.quickHxHz) el.quickHxHz.innerHTML = `<span class="num">--</span>`;
         if(el.quickNullValue) el.quickNullValue.innerHTML = formatQuickGyroDeg(NaN);
-        if(el.quickNull2Value) el.quickNull2Value.innerHTML = `<span class="num">null</span>`;
-        if(el.quickNull3Value) el.quickNull3Value.innerHTML = `<span class="num">null</span>`;
       }else{
         if(el.quickHxHz) el.quickHxHz.innerHTML = `<span class="num">--</span><span class="unit">Hz</span>`;
         if(el.quickNullValue){
           el.quickNullValue.innerHTML = `<span class="num">--</span>`;
-        }
-        if(el.quickNull2Value){
-          el.quickNull2Value.innerHTML = `<span class="num">null</span>`;
-        }
-        if(el.quickNull3Value){
-          el.quickNull3Value.innerHTML = `<span class="num">null</span>`;
         }
       }
     }
@@ -4017,7 +4000,7 @@
       }
 
       const result = await sendBoardActionHttp(path);
-      if(result.error) reportSilentException("servo-http", result.error);
+      if(result.error) reportSilentException("servo-http", result.error, "COMMAND_UNDELIVERED");
       if(!result.ok && serialReason){
         return { ok:false, reason:serialReason + " / " + result.reason };
       }
@@ -4288,8 +4271,6 @@
       if(el.quickRelay2) updateNumValue(el.quickRelay2, "--");
       if(el.quickHxHz) updateNumValue(el.quickHxHz, "--");
       if(el.quickNullValue) updateNumValue(el.quickNullValue, "--");
-      if(el.quickNull2Value) updateNumValue(el.quickNull2Value, "--");
-      if(el.quickNull3Value) updateNumValue(el.quickNull3Value, "--");
 
       if(el.thrustGauge) el.thrustGauge.style.setProperty("--gauge-pct", "0%");
       if(el.pressureGauge) el.pressureGauge.style.setProperty("--gauge-pct", "0%");
@@ -4777,7 +4758,8 @@
       }
     }
 
-    function reportSilentException(source, err){
+    // Three from one source within five seconds raise an alarm.
+    function reportSilentException(source, err, alarmCode){
       const src = String(source || "unknown");
       const now = Date.now();
       const msg = (err && err.message) ? err.message : String(err || "unknown");
@@ -4798,7 +4780,7 @@
 
       if(stat.count >= 3 && (now - stat.lastAlarmMs) >= 10000){
         stat.lastAlarmMs = now;
-        notifyAlarm("INTERNAL_EXCEPTION", {
+        notifyAlarm(alarmCode || "INTERNAL_EXCEPTION", {
           source: src,
           err: msg
         }, {force: true});

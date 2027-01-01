@@ -26,9 +26,12 @@ const units = samplesOf([
 ])[0];
 [[units.t, 10], [units.p, 2.5], [units.ax, 2], [units.ay, 1.5]].forEach(([actual, expected])=>near(actual, expected));
 // Volts of the pressure sensor become MPa; a column that already holds MPa stays as it is.
-for(const name of ["pv", "pressure_v", "PRESSURE_V", "압력_v"]) near(samplesOf([["time_s", name], [0, .3]])[0].p, 3);
-for(const name of ["pressure_mpa", "압력_mpa", "pressure", "p"]) near(samplesOf([["time_s", name], [0, .3]])[0].p, .3);
+for(const name of ["pv", "pressure_v", "PRESSURE_V", "Pressure (V)", "압력_v", "압력 (V)"]) near(samplesOf([["time_s", name], [0, .3]])[0].p, 3);
+for(const name of ["pressure_mpa", "Pressure (MPa)", "압력_mpa", "압력(MPa)", "pressure", "p"]) near(samplesOf([["time_s", name], [0, .3]])[0].p, .3);
 near(samplesOf([["time_s", "pressureBar"], [0, 15]])[0].p, 1.5);
+// With both units in one file the MPa column is used, and notes may stand above a table that names only the pressure.
+near(samplesOf([["time_s", "Pressure (V)", "Pressure (MPa)"], [0, .3, 7]])[0].p, 7);
+near(samplesOf([["ALTIS"], [], ["Pressure (V)"], [.3]])[0].p, 3);
 assert.deepEqual(samplesOf([["시간_iso", "추력_kgf", "위도", "경도", "고도_m", "점화_정상"], ["2026-12-01T00:00:00Z", 3, 34.9, 127.8, 50, "ON"]])
   .map((sample)=>[sample.t, sample.gps_lat, sample.gps_lon, sample.alt_m, sample.ic])[0], [3, 34.9, 127.8, 50, 1]);
 

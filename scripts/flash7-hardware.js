@@ -174,9 +174,11 @@
     function updateMotorInfoPanel(){
       if(!el.batteryStatus || !el.commStatus || !el.motorDelay || !el.motorBurn) return;
       const inFlightMode = isFlightModeUi();
-      const delayRaw = ignitionAnalysis ? ignitionAnalysis.delaySec : null;
+      // The times of a simulation or a recording are not those of the connected board.
+      const ignitionTimes = ignitionAnalysis && ignitionAnalysis.source === flightRecordSource() ? ignitionAnalysis : null;
+      const delayRaw = ignitionTimes ? ignitionTimes.delaySec : null;
       const delaySec = (delayRaw != null && isFinite(Number(delayRaw))) ? Number(delayRaw) : NaN;
-      const burn = formatQuickTimeDisplay(ignitionAnalysis && ignitionAnalysis.durationSec);
+      const burn = formatQuickTimeDisplay(ignitionTimes && ignitionTimes.durationSec);
       const deviceUiOnline = isDeviceUiOnline();
       const commText = deviceUiOnline ? "CONNECTED" : "DISCONNECTED";
       const batteryBlocked = !!(latestTelemetry && (latestTelemetry.ic === 1 || latestTelemetry.sw === 1));
@@ -218,8 +220,8 @@
       }
       setMotorTimeState(el.motorDelay, Number.isFinite(delaySec) ? "ready" : null);
       let burnState = null;
-      if(!inFlightMode && ignitionAnalysis && ignitionAnalysis.durationSec != null){
-        const burnNumeric = Number(ignitionAnalysis.durationSec);
+      if(!inFlightMode && ignitionTimes && ignitionTimes.durationSec != null){
+        const burnNumeric = Number(ignitionTimes.durationSec);
         if(Number.isFinite(burnNumeric)){
           const isBurning = (currentSt === 2);
           const increasing = (lastBurnSeconds != null && burnNumeric > lastBurnSeconds);
@@ -1009,6 +1011,7 @@
       updateNavActionState();
     }
     const LAUNCHER_AUTO_STOP_DEG = 115;
+    const LAUNCHER_AUTO_DATA_TIMEOUT_MS = 1500; // Wi-Fi polling delivers about two samples per second
     function launcherStep(dir){
       sendCommand({http:"/launcher?dir="+dir, ser:"LAUNCHER "+dir.toUpperCase()}, false);
     }
@@ -1053,6 +1056,7 @@
 
     function stopLauncherAuto(){
       launcherAutoActive = false;
+      if(launcherAutoWatch){ clearInterval(launcherAutoWatch); launcherAutoWatch = null; }
       launcherPitchEst = null;
       launcherPitchEstMs = 0;
       stopLauncherHold("up");
@@ -1078,8 +1082,26 @@
       showToast(t("launcherAutoStopToast"), "info");
     }
 
+    // Without attitude data nothing tells when the launcher is up, so the automatic move ends with the data.
+    function checkLauncherAuto(){
+      if(!launcherAutoActive) return;
+      if(!canOperateLauncher()){
+        stopLauncherAuto();
+        showToast(t("launcherAutoBlockedToast"), "notice", {key:"launcher-auto"});
+      }else if(Date.now() - launcherPitchEstMs >= LAUNCHER_AUTO_DATA_TIMEOUT_MS){
+        stopLauncherAuto();
+        addLogLine(t("launcherAutoNoDataLog"), "LAUNCHER");
+        showToast(t("launcherAutoNoDataToast"), "error", {key:"launcher-auto", duration:7000});
+      }
+    }
+
     function startLauncherAuto(){
       if(launcherAutoActive) return;
+      if(!canOperateLauncher()){
+        showToast(lockoutLatched ? t("lockoutControlDenied") : safetyModeEnabled ? t("safetyModeOnToast") : t("launcherAutoBlockedToast"),
+          lockoutLatched ? "error" : "notice", {key:"launcher-auto"});
+        return;
+      }
       launcherAutoActive = true;
       launcherPitchEst = null;
       launcherPitchEstMs = Date.now();
@@ -1087,6 +1109,7 @@
       addLogLine(t("launcherAutoLog"), "LAUNCHER");
       showToast(t("launcherAutoStartToast"), "info");
       startLauncherHold("up");
+      launcherAutoWatch = setInterval(checkLauncherAuto, 200);
     }
 
     function showLauncherAutoConfirm(){

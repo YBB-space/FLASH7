@@ -173,6 +173,11 @@
       };
     }
 
+    // The record has no place for the ejection flags: an output that failed is kept as not done, as the screen shows it.
+    function readRecordedDeploymentState(data){
+      const {deployment, primary, secondary} = readEjectionReport((stageTelemetryModeActive && stageTelemetryStore[1].data) || data);
+      return secondary ? Math.max(3, deployment) : Math.min(deployment, primary ? 2 : 1);
+    }
     function compactAppDataSample(data, transport, origin, receivedAt){
       const numberOrNull = (value)=>{
         const n = Number(value);
@@ -211,6 +216,7 @@
         td:numberOrNull(data && data.td),
         flight_phase:data && data.flight_phase ? String(data.flight_phase) : null,
         flight_phase_code:numberOrNull(data && data.flight_phase_code),
+        deployment_state:readRecordedDeploymentState(data),
         speed_mps:isFinite(actualSpeedMps) ? Math.max(0, actualSpeedMps) : null,
         vertical_speed_mps:numberOrNull(data && (data.vertical_speed_mps ?? data.verticalSpeedMps)),
         relay:numberOrNull(data && data.r),

@@ -197,9 +197,6 @@
       body.dashboard-view-active .motor-card .item-grid .item.hidden{
         display:flex !important;
       }
-      body.dashboard-view-active .motor-card .item-grid .item-null:last-child{
-        display:none !important;
-      }
       body.dashboard-view-active .quick-data-body .item-grid{
         align-content:stretch !important;
         gap:14px !important;
