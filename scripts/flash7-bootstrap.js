@@ -800,6 +800,7 @@
       el.igniteBtn = document.getElementById("igniteBtn");
       el.abortBtn = document.getElementById("abortBtn");
       el.desktopNavAbortBtn = document.getElementById("desktopNavAbortBtn");
+      el.controlCenterEndSequenceBtn = document.getElementById("controlCenterEndSequenceBtn");
       el.virtualMissionBtn = document.getElementById("virtualMissionBtn");
       el.virtualMissionBtnLabel = document.getElementById("virtualMissionBtnLabel");
       el.virtualMissionBtnStatus = document.getElementById("virtualMissionBtnStatus");

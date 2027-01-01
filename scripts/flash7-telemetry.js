@@ -965,7 +965,7 @@
           }
           if(!isFastReplaySeek){
             addLogLine(t("ignitionThresholdLog", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3)}),"IGN");
-            showToast(t("ignitionThresholdToast", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3), safety:safetyLineSuffix()}),"ignite");
+            showToast(t("ignitionThresholdToast", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3), safety:safetyLineSuffix()}),"ignite",{key:PAD_NOTICE_KEYS.thrust});
           }
         }
         ignitionAnalysis.lastAboveMs=timeMs;
@@ -980,12 +980,13 @@
         if(ignitionAnalysis.durationSec!=null){
           if(!isFastReplaySeek){
             addLogLine(t("ignitionEndLog", {dur:ignitionAnalysis.durationSec.toFixed(3)}),"IGN");
-            showToast(t("ignitionEndToast"),"info");
+            if(!hasRocketLeftPad()) showToast(t("ignitionEndToast"),"info");
           }
         }else{
           if(!isFastReplaySeek){
             addLogLine(t("ignitionNoThrustLog"),"IGN");
-            showToast(t("ignitionNoThrustToast", {safety:safetyLineSuffix()}),"warn");
+            // A board without a load cell reports no thrust either; a rocket in the air needs no misfire warning.
+            if(!hasRocketLeftPad()) showToast(t("ignitionNoThrustToast", {safety:safetyLineSuffix()}),"warn",{key:PAD_NOTICE_KEYS.misfire});
           }
         }
       }
@@ -1430,10 +1431,15 @@
       if(!isFastReplaySeek) recordIncomingSampleToApp(data, src, isReplaySample);
       const {ascentAccelG, quickTotalAccelG, firmwareFlightPhaseInfo, flightPhaseInfo, quickAltitudeRateMps} =
         measureFlightPhase(motionTelemetryData, {quickAltitudeM, quickSpeedMps}, timeMs);
+      const wasOnPad = !hasRocketLeftPad();
       recordFlightTelemetry(data, motionTelemetryData, {
         now:isReplaySample ? timeMs : nowOk, st:sequenceStateCode, phaseInfo:flightPhaseInfo,
         altitudeM:quickAltitudeM, speedMps:quickSpeedMps
       });
+      if(wasOnPad === hasRocketLeftPad()){
+        updateDesktopNavAbortButton();
+        if(wasOnPad) Object.values(PAD_NOTICE_KEYS).forEach(key=>dismissToastByKey(key, true));
+      }
       if(!stageTelemetryModeActive){
         updateGyroPathFromTelemetry(motionTelemetryData, timeMs, {
           altitudeM:quickAltitudeM,
@@ -1983,6 +1989,8 @@
       syncMobileSequenceTime();
       return tplusActive;
     }
+    // "Stay away from the pad" only makes sense while the rocket stands there.
+    const PAD_NOTICE_KEYS = Object.freeze({firing:"pad-firing", thrust:"pad-thrust", misfire:"pad-misfire"});
     function announceSequenceStatus(statusCode){
       if(statusCode===1){
         addLogLine(t("countdownStartLog"),"COUNT");
@@ -1991,8 +1999,8 @@
         }
       }else if(statusCode===2){
         addLogLine(t("ignitionFiringLog"),"IGNITE");
-        if(Date.now() >= suppressIgnitionToastUntil){
-          showToast(t("ignitionFiringToast", {safety:safetyLineSuffix()}),"ignite");
+        if(Date.now() >= suppressIgnitionToastUntil && !hasRocketLeftPad()){
+          showToast(t("ignitionFiringToast", {safety:safetyLineSuffix()}),"ignite",{key:PAD_NOTICE_KEYS.firing});
         }
       }else if(statusCode===0 && lastStatusCode===2){
         addLogLine(t("sequenceCompleteLog"),"DONE");
@@ -2083,6 +2091,8 @@
         gforceG:quickTotalAccelG,
         swOn,
         icOn,
+        chip_temp_c:data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp,
+        chip_temp_ok:data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk,
         ...readMissionEventFields(data)
       }));
       syncHeaderStatus();

@@ -615,6 +615,7 @@
           <button type="button" data-control-center-proxy="igniteBtn" data-row-action="시작"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z"/><circle cx="12" cy="12" r="9"/></svg><span>시퀀스 시작</span><small>카운트다운을 시작합니다</small></button>
           <button type="button" data-control-center-proxy="missionStandbyBtn" data-row-action="시작"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>미션 대기</span><small>발사가 감지되면 T+를 시작합니다</small></button>
           <button type="button" data-control-center-proxy="virtualMissionBtn" data-row-action="실행"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-8 12h6l-1 8 8-12h-6z"/></svg><span>강제 구동</span><small data-single-stage="지상 시험 전용입니다. 실제로 사출합니다">시간 기준으로 미션을 진행합니다</small></button>
+          <button id="controlCenterEndSequenceBtn" type="button" data-control-center-proxy="abortBtn" data-row-action="종료" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/></svg><span>시퀀스 종료</span><small>비행이 끝난 뒤에 누르세요</small></button>
           <button type="button" data-control-center-proxy="flightLoggingBtn" data-row-toggle><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg><span>비행 로깅</span><small>비행 데이터를 기록합니다</small></button>
           </div>
         </section>
@@ -1736,7 +1737,6 @@
                       <span id="mobileSequenceClockSource" class="mobile-sequence-clock-source">KST · LOCAL</span>
                     </span>
                   </div>
-                  <div class="mobile-sequence-bar" aria-hidden="true"><span></span></div>
                 </div>
               </div>
               <div class="mobile-sequence-actions">
@@ -1807,7 +1807,7 @@
                 <div id="quickMetricSecondaryLabel" class="status-metric-label">Pressure</div>
                 <div id="pressure" class="status-metric-value">--</div>
               </div>
-              <div class="status-metric">
+              <div class="status-metric ignition-delay-item">
                 <div id="quickMetricDelayLabel" class="status-metric-label">점화 지연</div>
                 <div id="quickMetricDelay" class="status-metric-value"><span class="num">--</span><span class="unit">S</span></div>
               </div>
@@ -1825,11 +1825,11 @@
               <span id="quick-hx-hz-label" class="label"><span class="label-icon"></span>HX711</span>
               <span id="quick-hx-hz" class="value"><span class="num">--</span><span class="unit">Hz</span></span>
             </div>
-            <div class="item">
+            <div class="item ignition-delay-item">
               <span id="quick-delay-label" class="label"><span class="label-icon"></span>점화 지연</span>
               <span id="motorDelay" class="value"><span class="num">--.-</span><span class="unit">S</span></span>
             </div>
-            <div class="item">
+            <div class="item item-quick-arm">
               <span class="label"><span class="label-icon"></span>ARM</span>
               <span id="quick-sw" class="value"><span class="num">--</span></span>
             </div>
@@ -1877,7 +1877,7 @@
                 <span>STORAGE</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedStorage">--</strong></div>
               </div>
-              <div class="stage-selected-detail">
+              <div class="stage-selected-detail ignition-delay-item">
                 <span>IGN DELAY</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedDelay">--</strong><i>s</i></div>
               </div>
@@ -1890,15 +1890,15 @@
                 <div class="stage-selected-detail-value"><strong id="stageSelectedPyro">--</strong></div>
               </div>
               <div class="stage-selected-detail">
-                <span>GYRO X</span>
+                <span data-i18n="labelAttitudeX">자세 X</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedGyroX">--</strong><i>deg</i></div>
               </div>
               <div class="stage-selected-detail">
-                <span>GYRO Y</span>
+                <span data-i18n="labelAttitudeY">자세 Y</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedGyroY">--</strong><i>deg</i></div>
               </div>
               <div class="stage-selected-detail">
-                <span>GYRO Z</span>
+                <span data-i18n="labelAttitudeZ">자세 Z</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedGyroZ">--</strong><i>deg</i></div>
               </div>
             </div>

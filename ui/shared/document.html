@@ -1053,7 +1053,6 @@
                       <span id="mobileSequenceClockSource" class="mobile-sequence-clock-source">KST · LOCAL</span>
                     </span>
                   </div>
-                  <div class="mobile-sequence-bar" aria-hidden="true"><span></span></div>
                 </div>
               </div>
               <div class="mobile-sequence-actions">
@@ -1124,7 +1123,7 @@
                 <div id="quickMetricSecondaryLabel" class="status-metric-label">Pressure</div>
                 <div id="pressure" class="status-metric-value">--</div>
               </div>
-              <div class="status-metric">
+              <div class="status-metric ignition-delay-item">
                 <div id="quickMetricDelayLabel" class="status-metric-label">점화 지연</div>
                 <div id="quickMetricDelay" class="status-metric-value"><span class="num">--</span><span class="unit">S</span></div>
               </div>
@@ -1142,11 +1141,11 @@
               <span id="quick-hx-hz-label" class="label"><span class="label-icon"></span>HX711</span>
               <span id="quick-hx-hz" class="value"><span class="num">--</span><span class="unit">Hz</span></span>
             </div>
-            <div class="item">
+            <div class="item ignition-delay-item">
               <span id="quick-delay-label" class="label"><span class="label-icon"></span>점화 지연</span>
               <span id="motorDelay" class="value"><span class="num">--.-</span><span class="unit">S</span></span>
             </div>
-            <div class="item">
+            <div class="item item-quick-arm">
               <span class="label"><span class="label-icon"></span>ARM</span>
               <span id="quick-sw" class="value"><span class="num">--</span></span>
             </div>
@@ -1194,7 +1193,7 @@
                 <span>STORAGE</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedStorage">--</strong></div>
               </div>
-              <div class="stage-selected-detail">
+              <div class="stage-selected-detail ignition-delay-item">
                 <span>IGN DELAY</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedDelay">--</strong><i>s</i></div>
               </div>
@@ -1207,15 +1206,15 @@
                 <div class="stage-selected-detail-value"><strong id="stageSelectedPyro">--</strong></div>
               </div>
               <div class="stage-selected-detail">
-                <span>GYRO X</span>
+                <span data-i18n="labelAttitudeX">자세 X</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedGyroX">--</strong><i>deg</i></div>
               </div>
               <div class="stage-selected-detail">
-                <span>GYRO Y</span>
+                <span data-i18n="labelAttitudeY">자세 Y</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedGyroY">--</strong><i>deg</i></div>
               </div>
               <div class="stage-selected-detail">
-                <span>GYRO Z</span>
+                <span data-i18n="labelAttitudeZ">자세 Z</span>
                 <div class="stage-selected-detail-value"><strong id="stageSelectedGyroZ">--</strong><i>deg</i></div>
               </div>
             </div>

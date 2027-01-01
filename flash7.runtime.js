@@ -5494,6 +5494,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       if(single === missionStageLabelsSingle) return;
       missionStageLabelsSingle = single;
       document.body.classList.toggle("single-stage-mission", single);
+      syncIgnitionDelayVisibility();
       document.querySelectorAll("[data-single-stage]").forEach((node)=>{
         if(node.dataset.twoStage == null) node.dataset.twoStage = node.textContent;
         node.textContent = single ? node.dataset.singleStage : node.dataset.twoStage;
@@ -7099,6 +7100,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       updateStaticTexts();
       updateLoadcellCalibrationCapabilityUi();
       updateQuickMetricLabels();
+      updateQuickAuxLabels();
       
       updateExportGuardUi();
       updateRebootConfirmUi();
@@ -13526,8 +13528,13 @@ function updateDaqMockUi(force){
       }
       return `<span class="num">${deg.toFixed(1)}</span><span class="unit">deg</span>`;
     }
+    // The app does not fire the motor of a one-stage rocket: there is no ignition delay, except in a ground burn test.
+    function syncIgnitionDelayVisibility(){
+      document.body.classList.toggle("ignition-delay-unused", isSingleStageMission() && getOperationModeValue() !== "daq");
+    }
     function updateQuickAuxLabels(){
       const inFlightMode = isFlightModeUi();
+      syncIgnitionDelayVisibility();
       const quickRelay2Item = el.quickRelay2 ? el.quickRelay2.closest(".item") : null;
       if(el.quickDelayLabel){
         el.quickDelayLabel.innerHTML = `<span class="label-icon"></span>${t("labelDelay")}`;
@@ -13536,19 +13543,19 @@ function updateDaqMockUi(force){
         el.quickMetricDelayLabel.textContent = t("labelDelay");
       }
       if(el.quickBurnLabel){
-        el.quickBurnLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Y" : "Burn"}`;
+        el.quickBurnLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? t("labelAttitudeY") : "Burn"}`;
       }
       if(el.quickRelay1Label){
         el.quickRelay1Label.innerHTML = `<span class="label-icon"></span>PYRO`;
       }
       if(el.quickRelay2Label){
-        el.quickRelay2Label.innerHTML = `<span class="label-icon"></span>GYRO X`;
+        el.quickRelay2Label.innerHTML = `<span class="label-icon"></span>${t("labelAttitudeX")}`;
       }
       if(el.quickHxHzLabel){
         el.quickHxHzLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "FLASH MEMORY" : "LOADCELL"}`;
       }
       if(el.quickNullLabel){
-        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "FLASH MEMORY"}`;
+        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? t("labelAttitudeZ") : "FLASH MEMORY"}`;
       }
       if(quickRelay2Item){
         quickRelay2Item.classList.toggle("hidden", !inFlightMode);
@@ -19312,10 +19319,11 @@ const FLIGHT_RECORD = Object.freeze({
   // ui/desktop/recovery-summary.html shows the two upper limits.
   drogueMinMps:20, drogueMaxMps:40, mainMaxMps:11,
   warningHoldMs:1000,  // a warning needs the speed to stay outside for this long (assumption)
-  openingMs:5000       // time a canopy gets to reach its speed (assumption)
+  openingMs:5000,      // time a canopy gets to reach its speed (assumption)
+  leftPadM:30          // a board that is moved or tested on the ground stays below this height (assumption)
 });
 function createFlightRecord(source = ""){
-  return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null,
+  return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null, padAltitudeM:null,
     inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0,
     descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
 }
@@ -19335,8 +19343,8 @@ function checkFlightDescent(record, now){
 
 // Clears the flight, not what is known about the board: its last state, its signals and where it stands.
 function clearFlightRecord(){
-  const {seenMs, st, phase, primary, secondary, padCandidate} = flightRecord;
-  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate});
+  const {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM} = flightRecord;
+  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM});
 }
 
 // One received sample as plain values; unknown ones are null. "now" is the clock of the source (recorded time in a replay).
@@ -19352,6 +19360,7 @@ function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, vertic
 
   if(record.launchMs == null && !late && (ignition || liftoff)) record.launchMs = now;
   if(phase === 0 && position) record.padCandidate = position;
+  if(phase === 0 && altitudeM != null) record.padAltitudeM = altitudeM;
   if(phase >= 1 && !record.inFlight){
     record.inFlight = true;
     record.pad = record.padCandidate;
@@ -19379,6 +19388,13 @@ function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, vertic
 
   if(position){ record.position = position; record.positionMs = now; }
   Object.assign(record, {seenMs:now, st, phase, primary, secondary});
+}
+
+// True from shortly after lift-off until the board is back in its state before a flight, so also after the landing.
+function hasRocketLeftPad(){
+  const record = flightRecord;
+  return record.source === flightRecordSource() && isFlightModeUi() && record.inFlight && record.phase !== 0 &&
+    record.peakAltitudeM != null && record.peakAltitudeM - (record.padAltitudeM || 0) >= FLIGHT_RECORD.leftPadM;
 }
 
 // Collects those values from a telemetry sample. Two-stage missions report their ejections through stage 1.
@@ -19516,6 +19532,23 @@ function formatCameraChartTick(value){
   return value.toFixed(magnitude >= 1 ? 1 : 2);
 }
 
+// Round numbers inside a range: at most maxCount of them (3 or more) and never a single one.
+function cameraChartTicks(range, maxCount){
+  const base = Math.pow(10, Math.floor(Math.log10(range.span / maxCount)));
+  for(const factor of [1, 2, 4, 5, 10, 20, 40, 50]){
+    const step = base * factor, first = Math.ceil(range.min / step - 1e-9), last = Math.floor(range.max / step + 1e-9);
+    if(last - first + 1 > maxCount) continue;
+    const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+    return Array.from({length:Math.max(0, last - first + 1)}, (_, index)=>({value:(first + index) * step || 0, digits}));
+  }
+  return [];
+}
+function formatCameraChartScale(tick, narrow){
+  if(narrow && Math.abs(tick.value) >= 1000) return String(Number((tick.value / 1000).toFixed(2))) + "k";
+  return tick.value.toLocaleString("en-US", {minimumFractionDigits:tick.digits, maximumFractionDigits:tick.digits});
+}
+const CAMERA_CHART_FONT = "ui-monospace, SFMono-Regular, Menlo, monospace";
+
 function drawCameraTelemetryChart(canvas, definitions, options){
   if(!canvas) return;
   const rect = canvas.getBoundingClientRect();
@@ -19532,7 +19565,20 @@ function drawCameraTelemetryChart(canvas, definitions, options){
   ctx.clearRect(0, 0, width, height);
   const {series, groups} = prepareCameraChartSeries(Array.isArray(definitions) ? definitions : [], options);
   const clippedGroups = groups.filter(group=>group.clipped);
-  const plot = {left:3, right:Math.max(4, width - 3), top:3, bottom:Math.max(4, height - (clippedGroups.length ? 19 : 3))};
+  const narrow = width < 260, fontSize = narrow ? 8 : 10;
+  const peakText = clippedGroups.length
+    ? "PEAK " + clippedGroups.map(group=>formatCameraChartTick(Math.max(Math.abs(group.min),Math.abs(group.max))) + " " + group.unit).join(" · ") : "";
+  // The first two groups get their numbers on the left and on the right side.
+  ctx.font = fontSize + "px " + CAMERA_CHART_FONT;
+  const top = fontSize + 5, bottom = Math.max(top + 1, height - fontSize - 6);
+  const tickCount = Math.max(3, Math.min(6, Math.floor((bottom - top) / (fontSize * 2.4))));
+  const scales = groups.slice(0, 2).map((group, side)=>{
+    const ticks = group.range ? cameraChartTicks(group.range, tickCount).map(tick=>({value:tick.value, text:formatCameraChartScale(tick, narrow)})) : [];
+    const own = series.filter(item=>item.group === group);
+    return {group, side, ticks, color:own.length === 1 ? own[0].definition.color : "#a9b0b8",
+      width:Math.ceil(Math.max(0, ...ticks.map(tick=>ctx.measureText(tick.text).width))) + (ticks.length ? 6 : 3)};
+  });
+  const plot = {left:scales[0]?.width || 3, right:width - (scales[1]?.width || 3), top, bottom};
   const scaleDescription = groups.filter(group=>group.range).map(group=>
     formatCameraChartTick(group.range.min) + "–" + formatCameraChartTick(group.range.max) + " " + group.unit
   ).join(" · ");
@@ -19540,8 +19586,10 @@ function drawCameraTelemetryChart(canvas, definitions, options){
   canvas.setAttribute("aria-label", (canvas.closest("section")?.getAttribute("aria-label") || "비행 차트") + (scaleDescription ? ": " + scaleDescription : ": 데이터 없음"));
   const plotWidth = plot.right - plot.left, plotHeight = plot.bottom - plot.top;
   ctx.lineWidth = 1;
-  for(let row = 1; row <= 3; row++){
-    const y = Math.round(plot.top + plotHeight * row / 4) + 0.5;
+  const valueY = (range, value)=>plot.bottom - (value - range.min) / range.span * plotHeight;
+  const rows = scales[0]?.ticks.length ? scales[0].ticks.map(tick=>valueY(scales[0].group.range, tick.value)) : [1, 2, 3].map(row=>plot.top + plotHeight * row / 4);
+  for(const rowY of rows){
+    const y = Math.round(rowY) + 0.5;
     ctx.strokeStyle = "rgba(220,228,235,.13)";
     ctx.beginPath();ctx.moveTo(plot.left, y);ctx.lineTo(plot.right, y);ctx.stroke();
   }
@@ -19549,6 +19597,25 @@ function drawCameraTelemetryChart(canvas, definitions, options){
     const x = Math.round(plot.left + plotWidth * column / 4) + 0.5;
     ctx.strokeStyle = "rgba(220,228,235,.05)";
     ctx.beginPath();ctx.moveTo(x, plot.top);ctx.lineTo(x, plot.bottom);ctx.stroke();
+  }
+  ctx.textBaseline = "middle";
+  for(const scale of scales){
+    if(!scale.ticks.length) continue;
+    const x = scale.side ? width : plot.left - 5;
+    ctx.fillStyle = scale.color;ctx.textAlign = "right";
+    scale.ticks.forEach(tick=>ctx.fillText(tick.text, x, valueY(scale.group.range, tick.value)));
+    ctx.textAlign = scale.side ? "right" : "left";
+    ctx.fillText(scale.group.unit, scale.side ? width : 0, fontSize / 2 + 1);
+  }
+  const times = (Array.isArray(options?.times) ? options.times : []).slice(-CAMERA_CHART_VISIBLE_POINTS).filter(Number.isFinite);
+  const seconds = times.length > 1 ? Math.round((times[times.length - 1] - times[0]) / 1000) : 0;
+  const footerY = height - fontSize / 2 - 1, startText = "-" + seconds + "s", endText = "현재";
+  const sideWidth = Math.max(ctx.measureText(startText).width, ctx.measureText(endText).width);
+  // The peak matters more than the time span when both do not fit.
+  if(seconds > 0 && (!peakText || ctx.measureText(peakText).width + 2 * sideWidth + 16 <= plotWidth)){
+    ctx.fillStyle = "#8b929a";
+    ctx.textAlign = "left";ctx.fillText(startText, plot.left, footerY);
+    ctx.textAlign = "right";ctx.fillText(endText, plot.right, footerY);
   }
   groups.filter(group=>group.range && group.symmetric).forEach(group=>{
     const range = group.range;
@@ -19586,11 +19653,10 @@ function drawCameraTelemetryChart(canvas, definitions, options){
       });
     }
   }
-  if(clippedGroups.length){
+  if(peakText){
     ctx.fillStyle = "#d8c9b0";
-    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
-    ctx.fillText("PEAK " + clippedGroups.map(group=>formatCameraChartTick(Math.max(Math.abs(group.min),Math.abs(group.max))) + " " + group.unit).join(" · "), width / 2, height - 3);
+    ctx.fillText(peakText, (plot.left + plot.right) / 2, footerY);
   }
 }
 
@@ -20100,7 +20166,7 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
     const link=s.linkQuality||{};
     return {version:1,runId:text(input.runId,64),sentAt:timestamp(input.sentAt),sampleAgeMs:value(input.sampleAgeMs,0,86400000)??86400000,
       telemetry:{receivedAt:timestamp(s.receivedAt),source:text(s.source,12),connected:s.connected===true,simulation:s.simulation===true,stageId:s.stageId,mission:text(s.mission),state:text(s.state,40),countdown:text(s.countdown,24),altitude:value(s.altitude),speed:value(s.speed),mach:value(s.mach,0,50),gforce:value(s.gforce),gyro:vec(s.gyro),
-        quick:{connection:text(quick.connection),chip:text(quick.chip,20),perf:text(quick.perf,20),power:text(quick.power,20),storage:text(quick.storage,24),delaySeconds:value(quick.delaySeconds,0,3600),arm:text(quick.arm,24),armLocked:quick.armLocked===true,pyro:text(quick.pyro,40),attitude:vec(quick.attitude)},
+        quick:{connection:text(quick.connection),chip:text(quick.chip,20),power:text(quick.power,20),storage:text(quick.storage,24),delaySeconds:value(quick.delaySeconds,0,3600),arm:text(quick.arm,24),armLocked:quick.armLocked===true,pyro:text(quick.pyro,40),attitude:vec(quick.attitude)},
         timeline:{steps,active:text(timeline.active,20),progress:value(timeline.progress,0,1)},
         flightRecord:flightRecord(s.flightRecord),
         linkQuality:{now:timestamp(link.now),stages:Array.isArray(link.stages)?link.stages.slice(0,2).map(p=>({stageId:p.stageId===2?2:1,time:timestamp(p.time),available:p.available===true,rssi:value(p.rssi,-150,0),loss:value(p.loss,0,100),hz:value(p.hz,0,1000)})):[]}},
@@ -20866,11 +20932,12 @@ function keepNotice(card){
 function findNotice(container,key){return Array.from(container?.children||[]).find(card=>card.dataset.key===key)||null;}
 
 // A condition that clears right away would only flash its card, so it stays readable for a moment.
-function dismissToastByKey(key){
+function dismissToastByKey(key,now=false){
   if(!key) return;
   for(const container of [el.toastContainer,el.criticalAlertStack]){
     const card=findNotice(container,String(key));
     if(!card || card._leaving) continue;
+    if(now){dismissNotice(card);continue;}
     clearTimeout(card._timer);
     card._timer=setTimeout(()=>dismissNotice(card),Math.max(0,NOTICE_MIN_VISIBLE_MS-(Date.now()-card._shownAt)));
     card._durationMs=NOTICE_MIN_VISIBLE_MS;
@@ -21350,11 +21417,16 @@ function initMissionOperations(appScope) {
         !confirmOverlayEl.classList.contains("hidden") &&
         confirmOverlayEl.getAttribute("aria-hidden") !== "true"
       );
-      const visible = !sequenceConfirmOpen && !missionStandbyUiActive && !!(
+      const running = !sequenceConfirmOpen && !missionStandbyUiActive && !!(
         virtualMissionActive || sequenceActive ||
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive || tplusUiActive || isAraeaSimulationRunning()
       );
+      // In flight a one-stage rocket has nothing left to stop. The control centre keeps the way to end the sequence.
+      const flying = running && isSingleStageMission() && hasRocketLeftPad();
+      const visible = running && !flying;
+      const endRow = el.controlCenterEndSequenceBtn;
+      if(endRow && endRow.hidden === flying) endRow.hidden = !flying;
       const wasVisible = el.desktopNavAbortBtn.classList.contains("is-visible");
       el.desktopNavAbortBtn.disabled = disabled;
       el.desktopNavAbortBtn.classList.toggle("is-visible", visible);
@@ -21499,7 +21571,6 @@ function buildDesktopSplitQuickData(snapshot, values){
   return {
     connection:values.connected ? "CONNECTED" + (Number.isFinite(rate) ? " · " + Math.round(Math.max(0,rate)) + " Hz" : "") : "DISCONNECTED",
     chip:Number.isFinite(chip) && (chipOk == null || Number(chipOk) !== 0) ? chip.toFixed(1)+"°C" : (stageTelemetryModeActive ? "--°C" : text(el.chipTempStatus,"--°C")),
-    perf:stageTelemetryModeActive ? stageTelemetryPerfText(data) : text(el.perfStatus,"--%"),
     power:Number.isFinite(power) ? Math.round(Math.max(0,Math.min(100,power)))+"%" : (stageTelemetryModeActive ? "N" : text(el.batteryStatus,"N")),
     storage:Number.isFinite(ready) ? (ready ? "READY" : "NOT READY") : "--",
     delaySeconds:delayValid && Number.isFinite(delay) && delay >= 0 && delay < 4294967295 ? delay/1000 : null,
@@ -31544,7 +31615,7 @@ function bindPlatformLayoutEvents(scope){
           }
           if(!isFastReplaySeek){
             addLogLine(t("ignitionThresholdLog", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3)}),"IGN");
-            showToast(t("ignitionThresholdToast", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3), safety:safetyLineSuffix()}),"ignite");
+            showToast(t("ignitionThresholdToast", {thr:IGN_THRUST_THRESHOLD.toFixed(1), delay:ignitionAnalysis.delaySec.toFixed(3), safety:safetyLineSuffix()}),"ignite",{key:PAD_NOTICE_KEYS.thrust});
           }
         }
         ignitionAnalysis.lastAboveMs=timeMs;
@@ -31559,12 +31630,13 @@ function bindPlatformLayoutEvents(scope){
         if(ignitionAnalysis.durationSec!=null){
           if(!isFastReplaySeek){
             addLogLine(t("ignitionEndLog", {dur:ignitionAnalysis.durationSec.toFixed(3)}),"IGN");
-            showToast(t("ignitionEndToast"),"info");
+            if(!hasRocketLeftPad()) showToast(t("ignitionEndToast"),"info");
           }
         }else{
           if(!isFastReplaySeek){
             addLogLine(t("ignitionNoThrustLog"),"IGN");
-            showToast(t("ignitionNoThrustToast", {safety:safetyLineSuffix()}),"warn");
+            // A board without a load cell reports no thrust either; a rocket in the air needs no misfire warning.
+            if(!hasRocketLeftPad()) showToast(t("ignitionNoThrustToast", {safety:safetyLineSuffix()}),"warn",{key:PAD_NOTICE_KEYS.misfire});
           }
         }
       }
@@ -32009,10 +32081,15 @@ function bindPlatformLayoutEvents(scope){
       if(!isFastReplaySeek) recordIncomingSampleToApp(data, src, isReplaySample);
       const {ascentAccelG, quickTotalAccelG, firmwareFlightPhaseInfo, flightPhaseInfo, quickAltitudeRateMps} =
         measureFlightPhase(motionTelemetryData, {quickAltitudeM, quickSpeedMps}, timeMs);
+      const wasOnPad = !hasRocketLeftPad();
       recordFlightTelemetry(data, motionTelemetryData, {
         now:isReplaySample ? timeMs : nowOk, st:sequenceStateCode, phaseInfo:flightPhaseInfo,
         altitudeM:quickAltitudeM, speedMps:quickSpeedMps
       });
+      if(wasOnPad === hasRocketLeftPad()){
+        updateDesktopNavAbortButton();
+        if(wasOnPad) Object.values(PAD_NOTICE_KEYS).forEach(key=>dismissToastByKey(key, true));
+      }
       if(!stageTelemetryModeActive){
         updateGyroPathFromTelemetry(motionTelemetryData, timeMs, {
           altitudeM:quickAltitudeM,
@@ -32562,6 +32639,8 @@ function bindPlatformLayoutEvents(scope){
       syncMobileSequenceTime();
       return tplusActive;
     }
+    // "Stay away from the pad" only makes sense while the rocket stands there.
+    const PAD_NOTICE_KEYS = Object.freeze({firing:"pad-firing", thrust:"pad-thrust", misfire:"pad-misfire"});
     function announceSequenceStatus(statusCode){
       if(statusCode===1){
         addLogLine(t("countdownStartLog"),"COUNT");
@@ -32570,8 +32649,8 @@ function bindPlatformLayoutEvents(scope){
         }
       }else if(statusCode===2){
         addLogLine(t("ignitionFiringLog"),"IGNITE");
-        if(Date.now() >= suppressIgnitionToastUntil){
-          showToast(t("ignitionFiringToast", {safety:safetyLineSuffix()}),"ignite");
+        if(Date.now() >= suppressIgnitionToastUntil && !hasRocketLeftPad()){
+          showToast(t("ignitionFiringToast", {safety:safetyLineSuffix()}),"ignite",{key:PAD_NOTICE_KEYS.firing});
         }
       }else if(statusCode===0 && lastStatusCode===2){
         addLogLine(t("sequenceCompleteLog"),"DONE");
@@ -32662,6 +32741,8 @@ function bindPlatformLayoutEvents(scope){
         gforceG:quickTotalAccelG,
         swOn,
         icOn,
+        chip_temp_c:data.chip_temp_c ?? data.ctemp ?? data.chip_temp ?? data.chipTemp,
+        chip_temp_ok:data.chip_temp_ok ?? data.ctemp_ok ?? data.chipTempOk,
         ...readMissionEventFields(data)
       }));
       syncHeaderStatus();
@@ -44979,6 +45060,7 @@ function bindPlatformLayoutEvents(scope){
       el.igniteBtn = document.getElementById("igniteBtn");
       el.abortBtn = document.getElementById("abortBtn");
       el.desktopNavAbortBtn = document.getElementById("desktopNavAbortBtn");
+      el.controlCenterEndSequenceBtn = document.getElementById("controlCenterEndSequenceBtn");
       el.virtualMissionBtn = document.getElementById("virtualMissionBtn");
       el.virtualMissionBtnLabel = document.getElementById("virtualMissionBtnLabel");
       el.virtualMissionBtnStatus = document.getElementById("virtualMissionBtnStatus");

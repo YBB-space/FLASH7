@@ -15183,20 +15183,6 @@
         letter-spacing:0;
         white-space:nowrap;
       }
-      .mobile-sequence-bar{
-        height:10px;
-        border-radius:999px;
-        background:#050505;
-        overflow:hidden;
-      }
-      .mobile-sequence-bar span{
-        display:block;
-        width:4%;
-        height:100%;
-        min-width:16px;
-        border-radius:999px;
-        background:#00c928;
-      }
       .mobile-sequence-actions{
         display:grid;
         grid-template-columns:minmax(0,1.6fr) 56px 56px;

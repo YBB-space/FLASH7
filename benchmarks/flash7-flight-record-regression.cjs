@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
 const recovery=require('../scripts/ui/shared/recovery-estimator.js'),schema=require('../scripts/ui/shared/mission-snapshot.js');
-const c=vm.createContext({window:{Flash7:{recovery}},simEnabled:false,isReplayDataSourceActive:false,isReplayScreenActive:false});
+const c=vm.createContext({window:{Flash7:{recovery}},simEnabled:false,isReplayDataSourceActive:false,isReplayScreenActive:false,isFlightModeUi:()=>true});
 for(const file of ['araea-flight-sim','flight-record'])vm.runInContext(read('scripts/ui/shared/'+file+'.js'),c);
 const run=(code,values={})=>{Object.assign(c,values);return vm.runInContext(code,c);};
 const pad={lat:31.05,lon:-103.55};
@@ -111,4 +111,28 @@ show({...full,descentWarning:'slow'});assert.equal(text('state'),'하강 속도 
 show({...full,descentWarning:'fast',distanceM:1254,bearingDeg:359.8,positionOld:true,drogue:{seconds:null,altitudeM:null,approximate:false},main:{seconds:129.6,altitudeM:450,approximate:true}},true);
 assert.ok(classes.has('is-warning'));assert.deepEqual(current(),[false,true],'the Main limit applies');assert.deepEqual(['state','distance','distanceUnit','distanceNote','first','firstNote','second','secondNote'].map(text),['하강 속도 빠름','1.25','km','마지막 위치 · 북 0°','출력됨','','약 T+130 s','약 450 m']);
 show({...full,distanceM:null,bearingDeg:null,launchPointKnown:false},false);assert.deepEqual(['distance','distanceNote','firstName','secondName'].map(text),['--','발사 위치 없음','SEPARATION','EJECTION']);assert.equal(nodes.find(node=>node.dataset.flightRecord==='limits').hidden,true);assert.equal(classes.size,0);
+// Left the pad: notices about standing at the pad and the ABORT button go by this.
+{
+ const left=()=>run('hasRocketLeftPad()');reset();
+ feed(200000,{altitudeM:62});assert.equal(left(),false,'the height shown on the pad does not count');
+ feed(200500,{phase:1,altitudeM:70,speedMps:30});assert.equal(left(),false,'still beside the pad');
+ feed(201000,{phase:1,altitudeM:95,speedMps:60});assert.equal(left(),true);
+ c.isFlightModeUi=()=>false;assert.equal(left(),false,'a ground burn test has no flight');c.isFlightModeUi=()=>true;
+ c.simEnabled=true;assert.equal(left(),false,'a flight of another source does not count');c.simEnabled=false;
+ feed(230000,{phase:3,altitudeM:500});feed(290000,{phase:4,altitudeM:60});assert.equal(left(),true,'until the board is reset after the landing');
+ feed(300000,{phase:0,altitudeM:60});assert.equal(left(),false);
+ reset();for(let t=0;t<20;t++)feed(310000+t*500,{st:t<8?1:2,phase:0,altitudeM:.5});assert.equal(left(),false,'a sequence test on the ground');
+}
+// The notices themselves: keyed while the rocket stands there, and not shown after it left.
+{
+ const telemetry=read('scripts/flash7-telemetry.js'),body=telemetry.match(/^    const PAD_NOTICE_KEYS[\s\S]*?^    function announceSequenceStatus\([\s\S]*?^    \}\n/m)[0];
+ for(const flying of [false,true]){
+  const shown=[],all=new Proxy({t:key=>key,showToast:(text,type,options)=>shown.push([text,options&&options.key]),hasRocketLeftPad:()=>flying,Date:{now:()=>1},suppressIgnitionToastUntil:0,safetyLineSuffix:()=>''},
+   {has:(o,k)=>k!=='undefined',get:(o,k)=>k===Symbol.unscopables?undefined:k in o?o[k]:k in globalThis?globalThis[k]:()=>{},set:(o,k,v)=>{o[k]=v;return true;}});
+  all.prevStatusCode=1;new Function('scope','with(scope){'+body.replace(/^    const PAD/m,'    var PAD')+';announceSequenceStatus(2);}')(all);
+  assert.deepEqual(shown.filter(([text])=>text==='ignitionFiringToast'),flying?[]:[['ignitionFiringToast','pad-firing']]);
+ }
+ assert.match(telemetry,/ignitionThresholdToast"[^\n]*key:PAD_NOTICE_KEYS\.thrust/);assert.match(telemetry,/if\(!hasRocketLeftPad\(\)\) showToast\(t\("ignitionEndToast"\)/);
+ assert.match(telemetry,/if\(!hasRocketLeftPad\(\)\) showToast\(t\("ignitionNoThrustToast"[^\n]*key:PAD_NOTICE_KEYS\.misfire/);
+}
 console.log('FLASH7 flight record: PASS (peaks, ejection outputs, clock, descent warning, distance, new flights, gaps, sources, two stages, relay schema, panel)');

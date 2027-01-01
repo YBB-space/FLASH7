@@ -41,4 +41,37 @@ assert.ok(full.range.max > 1400 && !full.clipped, "FULL must include every origi
 assert.deepEqual(vibration, vibrationBefore, "focus view must never alter flight samples");
 assert.ok(prepare([{source:[0,0], zeroFloor:true, minSpan:1}]).groups[0].range.min >= 0, "speed/g scales must not imply negative magnitudes");
 
-console.log("FLASH7 flight charts: PASS (gyro scale, unit separation, gaps, DETAIL/FULL peak preservation, bounded history)");
+// Scale numbers: round, inside the range, never one alone, and never more than there is room for.
+const ticks = vm.runInContext("cameraChartTicks", context), scaleText = vm.runInContext("formatCameraChartScale", context);
+const list = (min, max, count)=>Array.from(ticks({min, max, span:max - min}, count), tick=>scaleText(tick, false)).join(" ");
+assert.equal(list(0, 3600, 5), "0 1,000 2,000 3,000");
+assert.equal(list(-44.8, 44.8, 3), "-40 0 40");
+assert.equal(list(0, .62, 4), "0.0 0.2 0.4 0.6");
+assert.equal(scaleText({value:2500, digits:0}, true), "2.5k");
+for(let index = 0;index < 4000;index++){
+  const span = Math.pow(10, -2 + index % 70 / 10), min = Math.sin(index * 12.9898) * span * 3, count = 3 + index % 4;
+  const found = Array.from(ticks({min, max:min + span, span}, count), tick=>tick.value);
+  assert.ok(found.length >= 2 && found.length <= count, JSON.stringify([min, span, count, found]));
+  assert.ok(found.every(value=>value >= min - span * 1e-6 && value <= min + span * (1 + 1e-6)));
+}
+// Drawing: both scales keep clear of the lines, and a peak note wins over the time span when they do not fit.
+const draw = vm.runInContext("drawCameraTelemetryChart", context);
+function paint(width, height, definitions, options){
+  const texts = [], xs = [];
+  const ctx = new Proxy({measureText:text=>({width:text.length * 6}), fillText:(text, x, y)=>texts.push({text, x, y}), moveTo:x=>xs.push(x), lineTo:x=>xs.push(x)},
+    {get:(target, key)=>target[key] || (()=>{}), set:()=>true});
+  context.window = {devicePixelRatio:1};
+  draw({clientWidth:width, clientHeight:height, width:0, height:0, getBoundingClientRect:()=>({width, height}), getContext:()=>ctx, closest:()=>null, setAttribute(){}}, definitions, options);
+  assert.ok(texts.every(item=>item.y >= 0 && item.y <= height && item.x >= 0 && item.x <= width));
+  return {words:texts.map(item=>item.text), left:Math.min(...xs), right:Math.max(...xs)};
+}
+const flight = [{source:[0,1500,3000], scaleGroup:"altitude", unit:"m"}, {source:[0,300,10], scaleGroup:"speed", unit:"m/s", zeroFloor:true}];
+let painted = paint(420, 200, flight, {times:[1000,16000,31000]});
+for(const word of ["m", "m/s", "3,000", "200", "-30s", "현재"]) assert.ok(painted.words.includes(word), word + " in " + painted.words);
+assert.ok(painted.left >= 30 && painted.right <= 400, "numbers stand beside the plot");
+painted = paint(140, 170, focusedDefs, {detail:true, times:[0,30000]});
+assert.ok(painted.words.some(word=>word.startsWith("PEAK 1.4k")) && !painted.words.includes("현재"));
+painted = paint(420, 200, [{source:[], scaleGroup:"altitude", unit:"m"}, {source:[], scaleGroup:"speed", unit:"m/s"}], {times:[]});
+assert.deepEqual(painted.words, [], "no numbers without data");
+
+console.log("FLASH7 flight charts: PASS (scale numbers, gyro scale, unit separation, gaps, DETAIL/FULL peak preservation, bounded history)");

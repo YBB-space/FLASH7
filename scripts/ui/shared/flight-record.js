@@ -7,10 +7,11 @@ const FLIGHT_RECORD = Object.freeze({
   // ui/desktop/recovery-summary.html shows the two upper limits.
   drogueMinMps:20, drogueMaxMps:40, mainMaxMps:11,
   warningHoldMs:1000,  // a warning needs the speed to stay outside for this long (assumption)
-  openingMs:5000       // time a canopy gets to reach its speed (assumption)
+  openingMs:5000,      // time a canopy gets to reach its speed (assumption)
+  leftPadM:30          // a board that is moved or tested on the ground stays below this height (assumption)
 });
 function createFlightRecord(source = ""){
-  return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null,
+  return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null, padAltitudeM:null,
     inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0,
     descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
 }
@@ -30,8 +31,8 @@ function checkFlightDescent(record, now){
 
 // Clears the flight, not what is known about the board: its last state, its signals and where it stands.
 function clearFlightRecord(){
-  const {seenMs, st, phase, primary, secondary, padCandidate} = flightRecord;
-  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate});
+  const {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM} = flightRecord;
+  flightRecord = Object.assign(createFlightRecord(flightRecord.source), {seenMs, st, phase, primary, secondary, padCandidate, padAltitudeM});
 }
 
 // One received sample as plain values; unknown ones are null. "now" is the clock of the source (recorded time in a replay).
@@ -47,6 +48,7 @@ function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, vertic
 
   if(record.launchMs == null && !late && (ignition || liftoff)) record.launchMs = now;
   if(phase === 0 && position) record.padCandidate = position;
+  if(phase === 0 && altitudeM != null) record.padAltitudeM = altitudeM;
   if(phase >= 1 && !record.inFlight){
     record.inFlight = true;
     record.pad = record.padCandidate;
@@ -74,6 +76,13 @@ function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, vertic
 
   if(position){ record.position = position; record.positionMs = now; }
   Object.assign(record, {seenMs:now, st, phase, primary, secondary});
+}
+
+// True from shortly after lift-off until the board is back in its state before a flight, so also after the landing.
+function hasRocketLeftPad(){
+  const record = flightRecord;
+  return record.source === flightRecordSource() && isFlightModeUi() && record.inFlight && record.phase !== 0 &&
+    record.peakAltitudeM != null && record.peakAltitudeM - (record.padAltitudeM || 0) >= FLIGHT_RECORD.leftPadM;
 }
 
 // Collects those values from a telemetry sample. Two-stage missions report their ejections through stage 1.

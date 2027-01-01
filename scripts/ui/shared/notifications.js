@@ -75,11 +75,12 @@ function keepNotice(card){
 function findNotice(container,key){return Array.from(container?.children||[]).find(card=>card.dataset.key===key)||null;}
 
 // A condition that clears right away would only flash its card, so it stays readable for a moment.
-function dismissToastByKey(key){
+function dismissToastByKey(key,now=false){
   if(!key) return;
   for(const container of [el.toastContainer,el.criticalAlertStack]){
     const card=findNotice(container,String(key));
     if(!card || card._leaving) continue;
+    if(now){dismissNotice(card);continue;}
     clearTimeout(card._timer);
     card._timer=setTimeout(()=>dismissNotice(card),Math.max(0,NOTICE_MIN_VISIBLE_MS-(Date.now()-card._shownAt)));
     card._durationMs=NOTICE_MIN_VISIBLE_MS;

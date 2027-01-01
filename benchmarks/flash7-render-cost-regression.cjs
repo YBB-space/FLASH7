@@ -37,14 +37,18 @@ const clock=()=>{const c={now:1000};return{c,performance:{now:()=>c.now}};};
 
 // ABORT button.
 {
- const {c:time,performance}=clock();let placed=0;const names=new Set(),text={textContent:''},button={classList:{contains:n=>names.has(n),toggle:(n,on)=>on?names.add(n):names.delete(n)},querySelector:()=>text,setAttribute(){}};
- const c=vm.createContext({performance,el:{desktopNavAbortBtn:button,abortBtn:{disabled:false}},confirmOverlayEl:null,missionStandbyUiActive:false,virtualMissionActive:false,sequenceActive:true,currentSt:1,localTplusActive:false,tplusUiActive:false,
-  isFirmwareSequenceRunningState:()=>false,isAraeaSimulationRunning:()=>false,isFirmwareTplusState:()=>false,count:()=>{placed++;}});
+ const {c:time,performance}=clock();let placed=0,single=true,flying=false;const row={hidden:true};const names=new Set(),text={textContent:''},button={classList:{contains:n=>names.has(n),toggle:(n,on)=>on?names.add(n):names.delete(n)},querySelector:()=>text,setAttribute(){}};
+ const c=vm.createContext({performance,el:{desktopNavAbortBtn:button,abortBtn:{disabled:false},controlCenterEndSequenceBtn:row},confirmOverlayEl:null,missionStandbyUiActive:false,virtualMissionActive:false,sequenceActive:true,currentSt:1,localTplusActive:false,tplusUiActive:false,
+  isFirmwareSequenceRunningState:()=>false,isAraeaSimulationRunning:()=>false,isFirmwareTplusState:()=>false,isSingleStageMission:()=>single,hasRocketLeftPad:()=>flying,count:()=>{placed++;}});
  const source=read('ui/desktop/layout.js').match(/^    function updateDesktopNavAbortButton\([\s\S]*?^    \}\n/m)[0];
  vm.runInContext(reuse+'let desktopNavAbortPlacedMs=-Infinity;function positionDesktopNavAbortButton(){desktopNavAbortPlacedMs=performance.now();count();}'+source,c);
  const update=()=>c.updateDesktopNavAbortButton();c.pass(true);update();assert.equal(placed,1,'placed when it appears');for(let i=0;i<20;i++){time.now+=20;update();}assert.equal(placed,1);time.now+=120;update();assert.equal(placed,2,'checked twice a second');
  c.tplusUiActive=true;update();assert.equal(text.textContent,'END SEQUENCE');assert.equal(placed,3,'the longer caption needs a new place');c.pass(false);update();assert.equal(placed,4);
  c.pass(true);c.sequenceActive=c.tplusUiActive=false;update();assert.equal(names.has('is-visible'),false);assert.equal(placed,4);c.sequenceActive=true;update();assert.equal(placed,5);
+ // In flight a one-stage rocket has nothing to stop: the button goes, the control centre row comes.
+ const shown=()=>{update();return [names.has('is-visible'),!row.hidden];};assert.deepEqual(shown(),[true,false]);flying=true;assert.deepEqual(shown(),[false,true]);
+ single=false;assert.deepEqual(shown(),[true,false],'two-stage missions keep the button');single=true;flying=false;assert.deepEqual(shown(),[true,false],'and it is back for the next countdown');
+ flying=true;c.sequenceActive=false;assert.deepEqual(shown(),[false,false],'nothing runs, nothing to end');
 }
 
 console.log('FLASH7 render cost: PASS (chart sizes, sample pass, preview chart, ABORT place)');

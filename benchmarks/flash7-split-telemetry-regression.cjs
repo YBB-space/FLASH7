@@ -11,7 +11,7 @@ const context = vm.createContext({
   flashLinkUiRssiDbm:NaN,flashLinkUiRssiValid:false,flashLinkStage1Route:"direct",flashLinkStage2Route:"direct",
   dashboardStageLinkChartSamples:{1:[{time:now-31000,rssi:-90,loss:1,hz:80},{time:now-100,rssi:-74,loss:.2,hz:100}],2:[]},
   getActiveGyroTelemetryData:sample=>sample,
-  el:{},stageTelemetryPerfText:()=>"20%"
+  el:{}
 });
 vm.runInContext(read("scripts/ui/shared/link-quality.js"),context);
 const views = read("scripts/flash7-views.js");
@@ -50,6 +50,9 @@ assert.equal(quick.armLocked,true);
 assert.equal(quick.pyro,"CH1, CH3");
 assert.equal(quick.storage,"READY");
 assert.equal(quick.delaySeconds,1.25);
+assert.equal("perf" in quick,false);
+assert.match(read("scripts/ui/desktop/split-display.js"),/getElementById\("splitQuickDetails"\)\.classList\.toggle\("has-delay", !single\);/);
+assert.doesNotMatch(read("ui/shared/telemetry-display.html"),/GYRO [XYZ]|splitQuick(Perf|State)"/,"attitude angles are not called gyro rates");
 assert.deepEqual(Array.from(quick.attitude),[3,4,5],"gyro attitude degrees must not use angular rates");
 assert.equal(quick.power,"70%");
 quick = buildQuick({sample:{ignition_delay_ms:0,ignition_delay_valid:0},derived:{rollDeg:55}}, {connected:false});

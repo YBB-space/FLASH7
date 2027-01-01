@@ -311,6 +311,7 @@
       if(single === missionStageLabelsSingle) return;
       missionStageLabelsSingle = single;
       document.body.classList.toggle("single-stage-mission", single);
+      syncIgnitionDelayVisibility();
       document.querySelectorAll("[data-single-stage]").forEach((node)=>{
         if(node.dataset.twoStage == null) node.dataset.twoStage = node.textContent;
         node.textContent = single ? node.dataset.singleStage : node.dataset.twoStage;
@@ -1916,6 +1917,7 @@
       updateStaticTexts();
       updateLoadcellCalibrationCapabilityUi();
       updateQuickMetricLabels();
+      updateQuickAuxLabels();
       
       updateExportGuardUi();
       updateRebootConfirmUi();

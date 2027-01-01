@@ -76,7 +76,7 @@ function createSplitRecoveryPanel(root){
   const updateTimeline=createSplitMissionTimeline(document.getElementById("splitDisplaySequence"));
   let session = new URLSearchParams(window.location.hash.slice(1)).get("session") || "";
   if(!/^[a-f0-9]{32}$/.test(session)) session="";
-  const history = {altitude:[],speed:[],gforce:[],x:[],y:[],z:[]};
+  const history = {altitude:[],speed:[],gforce:[],x:[],y:[],z:[],time:[]};
   const linkQuality = {metric:"rssi",samples:[],current:{},singleStage:false};
   const updateRecovery = createSplitRecoveryPanel(document.getElementById("splitRecovery"));
   let link, discovery, heartbeat, lastSeen = 0, lastSample = 0, activeStage = 0, peer = null, expectedHost=null, live = false, disposed = false;
@@ -87,11 +87,11 @@ function createSplitRecoveryPanel(root){
     drawCameraTelemetryChart(document.getElementById("splitDisplayAltitudeChart"), [
       {source:history.altitude,color:CAMERA_CHART_COLORS.altitude,scaleGroup:"altitude",unit:"m",minSpan:2},
       {source:history.speed,color:CAMERA_CHART_COLORS.speed,scaleGroup:"speed",unit:"m/s",minSpan:1,zeroFloor:true}
-    ]);
+    ], {times:history.time});
     drawCameraTelemetryChart(document.getElementById("splitDisplayDynamicsChart"), [
       {source:history.gforce,color:CAMERA_CHART_COLORS.gforce,scaleGroup:"gforce",unit:"g",minSpan:.5,zeroFloor:true,focusRange:true},
       ...["x","y","z"].map(axis=>({source:history[axis],color:CAMERA_CHART_COLORS["gyro"+axis.toUpperCase()],scaleGroup:"gyro",unit:"°/s",minSpan:10,symmetric:true,focusRange:true}))
-    ], {detail:cameraTelemetryChartView.range === "detail"});
+    ], {detail:cameraTelemetryChartView.range === "detail",times:history.time});
     const colors = {rssi:"#8faa9a",loss:"#b68f8b",hz:"#92aec1"};
     const now = Date.now();
     linkQuality.samples = linkQuality.samples.filter(sample=>sample.time >= now-30000).slice(-162);
@@ -141,6 +141,8 @@ function createSplitRecoveryPanel(root){
     linkQuality.singleStage = single;
     write("splitDisplayStage", single ? "DISPLAY 02" : "STAGE " + snapshot.stageId + " · DISPLAY 02");
     write("splitLinkStage", single ? "ROCKET" : "STAGE 1");
+    // The app does not fire the motor of a one-stage rocket, so there is no delay to show.
+    document.getElementById("splitQuickDetails").classList.toggle("has-delay", !single);
   }
   function apply(snapshot){
     if(!snapshot || !Array.isArray(snapshot.gyro)) return;
@@ -158,8 +160,8 @@ function createSplitRecoveryPanel(root){
     const quick = snapshot.quick || {};
     write("splitQuickConnectionText",quick.connection || "DISCONNECTED");
     document.getElementById("splitQuickConnection").classList.toggle("is-connected",!!snapshot.connected);
-    write("splitQuickChip",quick.chip || "--°C");write("splitQuickPerf",quick.perf || "--%");write("splitQuickPower",quick.power || "N");
-    write("splitQuickState",snapshot.state || "--");write("splitQuickStorage",quick.storage || "--");
+    write("splitQuickChip",quick.chip || "--°C");write("splitQuickPower",quick.power || "N");
+    write("splitQuickStorage",quick.storage || "--");
     write("splitQuickDelay",format(quick.delaySeconds,2));write("splitQuickArm",quick.arm || "--");write("splitQuickPyro",quick.pyro || "--");
     document.getElementById("splitQuickArmLock").hidden = !quick.armLocked;
     ["X","Y","Z"].forEach((axis,index)=>write("splitQuickAttitude"+axis,format(quick.attitude?.[index],1)));
@@ -171,7 +173,7 @@ function createSplitRecoveryPanel(root){
       activeStage = snapshot.stageId;lastSample = 0;
     }
     if(snapshot.receivedAt && snapshot.receivedAt !== lastSample){
-      const values = [snapshot.altitude,snapshot.speed,snapshot.gforce,...snapshot.gyro];
+      const values = [snapshot.altitude,snapshot.speed,snapshot.gforce,...snapshot.gyro,snapshot.receivedAt];
       Object.keys(history).forEach((key,index)=>{
         history[key].push(snapshot.connected ? values[index] : null);
         if(history[key].length > SPLIT_DISPLAY_HISTORY_LIMIT) history[key].shift();
@@ -275,7 +277,7 @@ function createSplitRecoveryPanel(root){
     window.Flash7.remoteTelemetry={apply,clear(){Object.values(history).forEach(values=>{values.length=0;});linkQuality.samples=[];linkQuality.current={};activeStage=0;lastSample=0;updateRecovery(null,linkQuality.singleStage);draw();},seed(points){
       Object.values(history).forEach(values=>{values.length=0;});
       const stage=points.at(-1)?.telemetry?.stageId;
-      points.filter(point=>point.telemetry?.stageId===stage).slice(-SPLIT_DISPLAY_HISTORY_LIMIT).forEach(point=>{const s=point.telemetry,values=[s.altitude,s.speed,s.gforce,...s.gyro];Object.keys(history).forEach((key,index)=>history[key].push(values[index]));});activeStage=stage||0;lastSample=points.at(-1)?.telemetry?.receivedAt||0;draw();
+      points.filter(point=>point.telemetry?.stageId===stage).slice(-SPLIT_DISPLAY_HISTORY_LIMIT).forEach(point=>{const s=point.telemetry,values=[s.altitude,s.speed,s.gforce,...s.gyro,s.receivedAt];Object.keys(history).forEach((key,index)=>history[key].push(values[index]));});activeStage=stage||0;lastSample=points.at(-1)?.telemetry?.receivedAt||0;draw();
     },stale(){write("splitDisplayConnection","수신 끊김 · 마지막 수신값");write("splitQuickConnectionText","DISCONNECTED");document.getElementById("splitQuickConnection").classList.remove("is-connected");},dispose};
   }else resume();
 })();

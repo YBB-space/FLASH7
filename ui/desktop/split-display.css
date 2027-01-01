@@ -98,6 +98,10 @@ html[data-theme] body.split-monitor{background:var(--color-black);color:#dedede}
 .split-quick-body em{margin-left:5px;color:#999999;font-size:9px;font-weight:600;font-style:normal;white-space:nowrap}
 .split-quick-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));min-width:0;min-height:0;gap:6px}
 .split-quick-details > div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 9px;box-sizing:border-box}
+/* Seven values, or eight when a two-stage mission also shows the ignition delay. */
+.split-quick-details:not(.has-delay) > #splitQuickDelayItem{display:none}
+.split-quick-details > #splitQuickAccelerationItem{grid-column:1/-1}
+.split-quick-details.has-delay > #splitQuickAccelerationItem{grid-column:span 2}
 .split-quick-details small{color:#c5c8ce;font-size:10px;line-height:1.15;font-weight:600;white-space:nowrap}
 .split-quick-details strong{min-width:0;color:var(--color-neutral-150);font-size:12px;line-height:1.15;font-weight:650;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .split-quick-details strong em{font-size:8px}
@@ -130,8 +134,9 @@ html[data-theme] body.split-monitor{background:var(--color-black);color:#dedede}
   .split-quick-chips > span{min-height:25px;padding:0 7px}
   .split-quick-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(78px,.24fr) minmax(0,1fr);gap:10px}
   .split-quick-primary{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr)}
-  .split-quick-details{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:8px}
-  .split-quick-details > div:last-child{grid-column:1/-1}
+  .split-quick-chips > #splitQuickConnection{grid-column:1/-1}
+  .split-quick-details{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:8px}
+  .split-quick-details.has-delay > #splitQuickAccelerationItem{grid-column:auto}
   .split-quick-details small{font-size:11px}
   .split-quick-details strong{font-size:13px}
 }

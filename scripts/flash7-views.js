@@ -3505,8 +3505,13 @@
       }
       return `<span class="num">${deg.toFixed(1)}</span><span class="unit">deg</span>`;
     }
+    // The app does not fire the motor of a one-stage rocket: there is no ignition delay, except in a ground burn test.
+    function syncIgnitionDelayVisibility(){
+      document.body.classList.toggle("ignition-delay-unused", isSingleStageMission() && getOperationModeValue() !== "daq");
+    }
     function updateQuickAuxLabels(){
       const inFlightMode = isFlightModeUi();
+      syncIgnitionDelayVisibility();
       const quickRelay2Item = el.quickRelay2 ? el.quickRelay2.closest(".item") : null;
       if(el.quickDelayLabel){
         el.quickDelayLabel.innerHTML = `<span class="label-icon"></span>${t("labelDelay")}`;
@@ -3515,19 +3520,19 @@
         el.quickMetricDelayLabel.textContent = t("labelDelay");
       }
       if(el.quickBurnLabel){
-        el.quickBurnLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Y" : "Burn"}`;
+        el.quickBurnLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? t("labelAttitudeY") : "Burn"}`;
       }
       if(el.quickRelay1Label){
         el.quickRelay1Label.innerHTML = `<span class="label-icon"></span>PYRO`;
       }
       if(el.quickRelay2Label){
-        el.quickRelay2Label.innerHTML = `<span class="label-icon"></span>GYRO X`;
+        el.quickRelay2Label.innerHTML = `<span class="label-icon"></span>${t("labelAttitudeX")}`;
       }
       if(el.quickHxHzLabel){
         el.quickHxHzLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "FLASH MEMORY" : "LOADCELL"}`;
       }
       if(el.quickNullLabel){
-        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? "GYRO Z" : "FLASH MEMORY"}`;
+        el.quickNullLabel.innerHTML = `<span class="label-icon"></span>${inFlightMode ? t("labelAttitudeZ") : "FLASH MEMORY"}`;
       }
       if(quickRelay2Item){
         quickRelay2Item.classList.toggle("hidden", !inFlightMode);

@@ -77,11 +77,16 @@
         !confirmOverlayEl.classList.contains("hidden") &&
         confirmOverlayEl.getAttribute("aria-hidden") !== "true"
       );
-      const visible = !sequenceConfirmOpen && !missionStandbyUiActive && !!(
+      const running = !sequenceConfirmOpen && !missionStandbyUiActive && !!(
         virtualMissionActive || sequenceActive ||
         isFirmwareSequenceRunningState(currentSt) ||
         localTplusActive || tplusUiActive || isAraeaSimulationRunning()
       );
+      // In flight a one-stage rocket has nothing left to stop. The control centre keeps the way to end the sequence.
+      const flying = running && isSingleStageMission() && hasRocketLeftPad();
+      const visible = running && !flying;
+      const endRow = el.controlCenterEndSequenceBtn;
+      if(endRow && endRow.hidden === flying) endRow.hidden = !flying;
       const wasVisible = el.desktopNavAbortBtn.classList.contains("is-visible");
       el.desktopNavAbortBtn.disabled = disabled;
       el.desktopNavAbortBtn.classList.toggle("is-visible", visible);

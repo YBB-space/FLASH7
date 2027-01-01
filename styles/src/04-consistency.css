@@ -2669,6 +2669,17 @@ body.single-stage-mission.dashboard-view-active .stage-overview-panel .stage-tel
 body.single-stage-mission .firmware-update-target{
   grid-template-columns:repeat(2,minmax(0,1fr));
 }
+/* The neighbour takes the place of the hidden ignition delay. */
+body.ignition-delay-unused :is(.status-metric,.item,.stage-selected-detail).ignition-delay-item{
+  display:none !important;
+}
+body.ignition-delay-unused .quick-metrics .mobile-only-quick-metric{
+  grid-column:1/-1;
+}
+body.ignition-delay-unused .motor-card .item-quick-arm,
+body.ignition-delay-unused .stage-selected-detail:first-child{
+  grid-column:span 2;
+}
 body.single-stage-mission .pyro-channel-grid{
   --pyro-channels:3;
 }

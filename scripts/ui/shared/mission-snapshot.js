@@ -17,7 +17,7 @@
     const link=s.linkQuality||{};
     return {version:1,runId:text(input.runId,64),sentAt:timestamp(input.sentAt),sampleAgeMs:value(input.sampleAgeMs,0,86400000)??86400000,
       telemetry:{receivedAt:timestamp(s.receivedAt),source:text(s.source,12),connected:s.connected===true,simulation:s.simulation===true,stageId:s.stageId,mission:text(s.mission),state:text(s.state,40),countdown:text(s.countdown,24),altitude:value(s.altitude),speed:value(s.speed),mach:value(s.mach,0,50),gforce:value(s.gforce),gyro:vec(s.gyro),
-        quick:{connection:text(quick.connection),chip:text(quick.chip,20),perf:text(quick.perf,20),power:text(quick.power,20),storage:text(quick.storage,24),delaySeconds:value(quick.delaySeconds,0,3600),arm:text(quick.arm,24),armLocked:quick.armLocked===true,pyro:text(quick.pyro,40),attitude:vec(quick.attitude)},
+        quick:{connection:text(quick.connection),chip:text(quick.chip,20),power:text(quick.power,20),storage:text(quick.storage,24),delaySeconds:value(quick.delaySeconds,0,3600),arm:text(quick.arm,24),armLocked:quick.armLocked===true,pyro:text(quick.pyro,40),attitude:vec(quick.attitude)},
         timeline:{steps,active:text(timeline.active,20),progress:value(timeline.progress,0,1)},
         flightRecord:flightRecord(s.flightRecord),
         linkQuality:{now:timestamp(link.now),stages:Array.isArray(link.stages)?link.stages.slice(0,2).map(p=>({stageId:p.stageId===2?2:1,time:timestamp(p.time),available:p.available===true,rssi:value(p.rssi,-150,0),loss:value(p.loss,0,100),hz:value(p.hz,0,1000)})):[]}},

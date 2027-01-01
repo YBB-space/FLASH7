@@ -85,6 +85,23 @@ function formatCameraChartTick(value){
   return value.toFixed(magnitude >= 1 ? 1 : 2);
 }
 
+// Round numbers inside a range: at most maxCount of them (3 or more) and never a single one.
+function cameraChartTicks(range, maxCount){
+  const base = Math.pow(10, Math.floor(Math.log10(range.span / maxCount)));
+  for(const factor of [1, 2, 4, 5, 10, 20, 40, 50]){
+    const step = base * factor, first = Math.ceil(range.min / step - 1e-9), last = Math.floor(range.max / step + 1e-9);
+    if(last - first + 1 > maxCount) continue;
+    const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+    return Array.from({length:Math.max(0, last - first + 1)}, (_, index)=>({value:(first + index) * step || 0, digits}));
+  }
+  return [];
+}
+function formatCameraChartScale(tick, narrow){
+  if(narrow && Math.abs(tick.value) >= 1000) return String(Number((tick.value / 1000).toFixed(2))) + "k";
+  return tick.value.toLocaleString("en-US", {minimumFractionDigits:tick.digits, maximumFractionDigits:tick.digits});
+}
+const CAMERA_CHART_FONT = "ui-monospace, SFMono-Regular, Menlo, monospace";
+
 function drawCameraTelemetryChart(canvas, definitions, options){
   if(!canvas) return;
   const rect = canvas.getBoundingClientRect();
@@ -101,7 +118,20 @@ function drawCameraTelemetryChart(canvas, definitions, options){
   ctx.clearRect(0, 0, width, height);
   const {series, groups} = prepareCameraChartSeries(Array.isArray(definitions) ? definitions : [], options);
   const clippedGroups = groups.filter(group=>group.clipped);
-  const plot = {left:3, right:Math.max(4, width - 3), top:3, bottom:Math.max(4, height - (clippedGroups.length ? 19 : 3))};
+  const narrow = width < 260, fontSize = narrow ? 8 : 10;
+  const peakText = clippedGroups.length
+    ? "PEAK " + clippedGroups.map(group=>formatCameraChartTick(Math.max(Math.abs(group.min),Math.abs(group.max))) + " " + group.unit).join(" · ") : "";
+  // The first two groups get their numbers on the left and on the right side.
+  ctx.font = fontSize + "px " + CAMERA_CHART_FONT;
+  const top = fontSize + 5, bottom = Math.max(top + 1, height - fontSize - 6);
+  const tickCount = Math.max(3, Math.min(6, Math.floor((bottom - top) / (fontSize * 2.4))));
+  const scales = groups.slice(0, 2).map((group, side)=>{
+    const ticks = group.range ? cameraChartTicks(group.range, tickCount).map(tick=>({value:tick.value, text:formatCameraChartScale(tick, narrow)})) : [];
+    const own = series.filter(item=>item.group === group);
+    return {group, side, ticks, color:own.length === 1 ? own[0].definition.color : "#a9b0b8",
+      width:Math.ceil(Math.max(0, ...ticks.map(tick=>ctx.measureText(tick.text).width))) + (ticks.length ? 6 : 3)};
+  });
+  const plot = {left:scales[0]?.width || 3, right:width - (scales[1]?.width || 3), top, bottom};
   const scaleDescription = groups.filter(group=>group.range).map(group=>
     formatCameraChartTick(group.range.min) + "–" + formatCameraChartTick(group.range.max) + " " + group.unit
   ).join(" · ");
@@ -109,8 +139,10 @@ function drawCameraTelemetryChart(canvas, definitions, options){
   canvas.setAttribute("aria-label", (canvas.closest("section")?.getAttribute("aria-label") || "비행 차트") + (scaleDescription ? ": " + scaleDescription : ": 데이터 없음"));
   const plotWidth = plot.right - plot.left, plotHeight = plot.bottom - plot.top;
   ctx.lineWidth = 1;
-  for(let row = 1; row <= 3; row++){
-    const y = Math.round(plot.top + plotHeight * row / 4) + 0.5;
+  const valueY = (range, value)=>plot.bottom - (value - range.min) / range.span * plotHeight;
+  const rows = scales[0]?.ticks.length ? scales[0].ticks.map(tick=>valueY(scales[0].group.range, tick.value)) : [1, 2, 3].map(row=>plot.top + plotHeight * row / 4);
+  for(const rowY of rows){
+    const y = Math.round(rowY) + 0.5;
     ctx.strokeStyle = "rgba(220,228,235,.13)";
     ctx.beginPath();ctx.moveTo(plot.left, y);ctx.lineTo(plot.right, y);ctx.stroke();
   }
@@ -118,6 +150,25 @@ function drawCameraTelemetryChart(canvas, definitions, options){
     const x = Math.round(plot.left + plotWidth * column / 4) + 0.5;
     ctx.strokeStyle = "rgba(220,228,235,.05)";
     ctx.beginPath();ctx.moveTo(x, plot.top);ctx.lineTo(x, plot.bottom);ctx.stroke();
+  }
+  ctx.textBaseline = "middle";
+  for(const scale of scales){
+    if(!scale.ticks.length) continue;
+    const x = scale.side ? width : plot.left - 5;
+    ctx.fillStyle = scale.color;ctx.textAlign = "right";
+    scale.ticks.forEach(tick=>ctx.fillText(tick.text, x, valueY(scale.group.range, tick.value)));
+    ctx.textAlign = scale.side ? "right" : "left";
+    ctx.fillText(scale.group.unit, scale.side ? width : 0, fontSize / 2 + 1);
+  }
+  const times = (Array.isArray(options?.times) ? options.times : []).slice(-CAMERA_CHART_VISIBLE_POINTS).filter(Number.isFinite);
+  const seconds = times.length > 1 ? Math.round((times[times.length - 1] - times[0]) / 1000) : 0;
+  const footerY = height - fontSize / 2 - 1, startText = "-" + seconds + "s", endText = "현재";
+  const sideWidth = Math.max(ctx.measureText(startText).width, ctx.measureText(endText).width);
+  // The peak matters more than the time span when both do not fit.
+  if(seconds > 0 && (!peakText || ctx.measureText(peakText).width + 2 * sideWidth + 16 <= plotWidth)){
+    ctx.fillStyle = "#8b929a";
+    ctx.textAlign = "left";ctx.fillText(startText, plot.left, footerY);
+    ctx.textAlign = "right";ctx.fillText(endText, plot.right, footerY);
   }
   groups.filter(group=>group.range && group.symmetric).forEach(group=>{
     const range = group.range;
@@ -155,11 +206,10 @@ function drawCameraTelemetryChart(canvas, definitions, options){
       });
     }
   }
-  if(clippedGroups.length){
+  if(peakText){
     ctx.fillStyle = "#d8c9b0";
-    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
-    ctx.fillText("PEAK " + clippedGroups.map(group=>formatCameraChartTick(Math.max(Math.abs(group.min),Math.abs(group.max))) + " " + group.unit).join(" · "), width / 2, height - 3);
+    ctx.fillText(peakText, (plot.left + plot.right) / 2, footerY);
   }
 }
 

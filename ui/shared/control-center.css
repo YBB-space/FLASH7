@@ -141,6 +141,7 @@ body[data-active-view="dashboard"] #controlCenterPanel:not(#_):not(#_) .control-
   border:1px solid var(--center-border);border-radius:var(--center-button-radius);background:var(--center-control);color:#d1d5db;
   font-size:11px;text-align:left;cursor:pointer;transform:none !important;
 }
+.alarm-control-more-grid button[hidden]{display:none !important}
 .alarm-control-more-grid button svg{flex:0 0 auto;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .alarm-control-more-grid button:hover:not(:disabled){background:var(--center-hover);border-color:var(--center-active-border);color:var(--color-white)}
 .alarm-control-more-grid button.is-active{background:var(--center-active);border-color:var(--center-active-border);color:var(--color-white)}

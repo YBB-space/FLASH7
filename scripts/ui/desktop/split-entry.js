@@ -63,7 +63,6 @@ function buildDesktopSplitQuickData(snapshot, values){
   return {
     connection:values.connected ? "CONNECTED" + (Number.isFinite(rate) ? " · " + Math.round(Math.max(0,rate)) + " Hz" : "") : "DISCONNECTED",
     chip:Number.isFinite(chip) && (chipOk == null || Number(chipOk) !== 0) ? chip.toFixed(1)+"°C" : (stageTelemetryModeActive ? "--°C" : text(el.chipTempStatus,"--°C")),
-    perf:stageTelemetryModeActive ? stageTelemetryPerfText(data) : text(el.perfStatus,"--%"),
     power:Number.isFinite(power) ? Math.round(Math.max(0,Math.min(100,power)))+"%" : (stageTelemetryModeActive ? "N" : text(el.batteryStatus,"N")),
     storage:Number.isFinite(ready) ? (ready ? "READY" : "NOT READY") : "--",
     delaySeconds:delayValid && Number.isFinite(delay) && delay >= 0 && delay < 4294967295 ? delay/1000 : null,
