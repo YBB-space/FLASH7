@@ -43,6 +43,7 @@ Search the exact element ID or function with `rg` before reading a large file.
 | USB connection steps | `serialConnect()` with `chooseSerialPort()`, `openSerialPort()`, `verifySerialBoard()` in `scripts/flash7-transport.js` |
 | Opening replay files | `loadReplayFiles()` in `scripts/flash7-bootstrap.js` |
 | Storage and replay | `scripts/flash7-storage.js`, `scripts/flash7-charts-replay.js` |
+| Shared colour names (`--color-*`) | `styles/src/00-palette.css` |
 | Shared DAQ component styles | `styles/src/03-components.css` |
 | Shared consistency styles | `styles/src/04-consistency.css` |
 

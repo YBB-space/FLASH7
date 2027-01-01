@@ -1,6 +1,6 @@
 /* Settings > Info: product, build values, team, partners, licence.
    Titles and rows are the ordinary settings ones; only the marks are laid out here. */
-#settingsOverlay :is(.about-name,.about-product p,.about-license){color:#f0f2f4}
+#settingsOverlay :is(.about-name,.about-product p,.about-license){color:var(--color-ink-50)}
 #settingsOverlay .about-product{display:flex;align-items:center;gap:16px}
 #settingsOverlay .about-mark{flex:0 0 34px;width:34px;height:34px;object-fit:contain}
 #settingsOverlay .about-name{margin:0;font-size:18px;font-weight:650;line-height:24px;letter-spacing:-.01em}

@@ -4,48 +4,48 @@
 @media(min-width:768px) and (pointer:fine){
   .camera-status-item[data-status-detail]{position:relative;pointer-events:auto;cursor:pointer}
   .camera-status-item[data-status-detail]::before{content:"";position:absolute;inset:-6px -10px}
-  .camera-status-item[data-status-detail]:is(:hover,[aria-expanded="true"]) span{color:#fff}
+  .camera-status-item[data-status-detail]:is(:hover,[aria-expanded="true"]) span{color:var(--color-white)}
   .camera-status-item[data-status-detail]:focus-visible{outline:1px solid #ffffffb3;outline-offset:3px;border-radius:3px}
 
   body.flight-dashboard-view-active .status-detail-card:not(.hidden){
     position:fixed;top:var(--side-card-top);left:var(--side-card-left);z-index:90935;box-sizing:border-box;display:flex;flex-direction:column;
     width:min(350px,calc(100vw - 36px));max-height:calc(100dvh - var(--side-card-top) - 12px);padding:16px;overflow:hidden auto;scrollbar-width:none;
-    border:1px solid #35383d;border-radius:10px;background:#151618;color:#eef0f3;
+    border:1px solid var(--color-ink-650);border-radius:10px;background:var(--color-ink-900);color:var(--color-ink-50);
     font-family:"Helvetica Neue","Inter","Apple SD Gothic Neo","Segoe UI",Arial,sans-serif;letter-spacing:-.01em;
   }
   body.status-detail-open #desktopSplitEntry{visibility:hidden}
   .status-detail-card > *{flex:none}
-  .status-detail-card h2{margin:0;padding-left:38px;color:#eef0f3;font-size:17px;font-weight:600;line-height:28px;letter-spacing:-.02em}
-  .status-detail-value{margin-top:14px;color:#fff;font-size:26px;font-weight:600;line-height:32px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .status-detail-card h2{margin:0;padding-left:38px;color:var(--color-ink-50);font-size:17px;font-weight:600;line-height:28px;letter-spacing:-.02em}
+  .status-detail-value{margin-top:14px;color:var(--color-white);font-size:26px;font-weight:600;line-height:32px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .status-detail-text{margin:2px 0 0;color:#a8adb3;font-size:12px;line-height:18px;word-break:keep-all}
   .status-detail-text[data-tone="warn"]{color:#e5b04c}
   .status-detail-text[data-tone="bad"]{color:#ef7180}
   .status-detail-chart{margin:16px 0 0}
   .status-detail-chart[hidden],.status-detail-chart figcaption[hidden]{display:none}
   .status-detail-chart figcaption{display:flex;justify-content:space-between;gap:12px;margin:0 0 6px;color:#a8adb3;font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
-  .status-detail-chart-value{color:#eef0f3}
+  .status-detail-chart-value{color:var(--color-ink-50)}
   .status-detail-plot{display:block;width:100%;height:auto;overflow:visible;fill:none;touch-action:none}
   .status-detail-plot .grid{stroke:#ffffff14;stroke-width:1}
-  .status-detail-plot .tick{fill:#8d939a;font-size:10px;font-variant-numeric:tabular-nums}
+  .status-detail-plot .tick{fill:#89909a;font-size:10px;font-variant-numeric:tabular-nums}
   .status-detail-plot .line{stroke:#5b8def;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  .status-detail-plot .dot{fill:#5b8def;stroke:#151618;stroke-width:2}
+  .status-detail-plot .dot{fill:#5b8def;stroke:var(--color-ink-900);stroke-width:2}
   .status-detail-plot .cursor{stroke:#ffffff4d;stroke-width:1}
   .status-detail-plot .limit{stroke:#e5b04c80;stroke-width:1;stroke-dasharray:3 4}
-  .status-detail-plot .track{fill:#2c2f34}
+  .status-detail-plot .track{fill:#2d3035}
   .status-detail-plot .fill{fill:#5b8def}
   .status-detail-plot .fill.is-warn{fill:#e5b04c}
   .status-detail-card dl{margin:14px 0 0}
   .status-detail-card dl > div{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px;border-top:1px solid #ffffff17}
   .status-detail-card dt{color:#a8adb3;font-size:12px;line-height:18px}
-  .status-detail-card dd{margin:0;color:#eef0f3;font-size:12px;font-weight:550;line-height:18px;text-align:right;font-variant-numeric:tabular-nums}
+  .status-detail-card dd{margin:0;color:var(--color-ink-50);font-size:12px;font-weight:550;line-height:18px;text-align:right;font-variant-numeric:tabular-nums}
   .status-detail-card:not(#_):not(#_) button{
     box-sizing:border-box;width:100%;min-height:34px;margin:8px 0 0;padding:8px;border:0;border-radius:6px;background:transparent;color:#a8adb3;
     font-family:inherit;font-size:12px;font-weight:400;line-height:1.4;text-align:center;transform:none;cursor:pointer;
   }
   .status-detail-card:not(#_):not(#_) button[hidden]{display:none}
   .status-detail-card:not(#_):not(#_) .status-detail-close{margin-bottom:-6px}
-  .status-detail-card:not(#_):not(#_) .status-detail-close:hover{color:#eee;text-decoration:underline}
-  .status-detail-card:not(#_):not(#_) .status-detail-action{min-height:38px;margin-top:14px;background:#eee;color:#111;font-size:13px;font-weight:600}
-  .status-detail-card:not(#_):not(#_) .status-detail-action:hover{background:#fff}
+  .status-detail-card:not(#_):not(#_) .status-detail-close:hover{color:var(--color-neutral-150);text-decoration:underline}
+  .status-detail-card:not(#_):not(#_) .status-detail-action{min-height:38px;margin-top:14px;background:var(--color-neutral-150);color:var(--color-neutral-950);font-size:13px;font-weight:600}
+  .status-detail-card:not(#_):not(#_) .status-detail-action:hover{background:var(--color-white)}
   .status-detail-card button:focus-visible{outline:1px solid #ffffffb3;outline-offset:2px}
 }

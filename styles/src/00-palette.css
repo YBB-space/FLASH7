@@ -1,0 +1,28 @@
+/*
+ * FLASH7 palette: the colours used most often, each under one name.
+ * Change a colour here and every screen that uses it follows.
+ * For a see-through version write rgba() with the same numbers.
+ */
+:root{
+  --color-white:#ffffff;
+  --color-black:#000000;
+  --color-slate-900:#0f172a;
+  --color-slate-700:#334155;
+  --color-slate-500:#64748b;
+  --color-slate-400:#94a3b8;
+  --color-slate-200:#e2e8f0;
+  --color-slate-50:#f8fafc;
+  --color-gray-200:#e5e7eb;
+  --color-neutral-100:#f5f5f5;
+  --color-neutral-150:#eeeeee;
+  --color-neutral-950:#101010;
+  --color-ink-900:#151618;
+  --color-ink-880:#17181a;
+  --color-ink-940:#111214;
+  --color-ink-850:#191a1d;
+  --color-ink-700:#303238;
+  --color-ink-650:#35383d;
+  --color-ink-600:#393c42;
+  --color-ink-50:#eef0f3;
+}
+

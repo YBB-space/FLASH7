@@ -441,10 +441,10 @@
         max-height:calc(100dvh - 48px) !important;
         margin:auto !important;
         padding:22px 24px 20px !important;
-        border:1px solid #343434 !important;
+        border:1px solid #333333 !important;
         border-radius:18px !important;
-        background:#171717 !important;
-        color:#f4f4f4 !important;
+        background:var(--color-ink-900) !important;
+        color:var(--color-neutral-100) !important;
         box-shadow:0 28px 72px rgba(0,0,0,.56) !important;
         overflow:auto !important;
         text-align:center !important;
@@ -472,12 +472,12 @@
         margin:0 auto 14px !important;
         width:auto !important;
         height:auto !important;
-        color:#f4f4f4 !important;
+        color:var(--color-neutral-100) !important;
       }
       html:not(.phone-landscape-layout) body .confirm-icon span{
         font-size:52px !important;
         line-height:1 !important;
-        color:#f4f4f4 !important;
+        color:var(--color-neutral-100) !important;
       }
       html:not(.phone-landscape-layout) body .confirm-title,
       html:not(.phone-landscape-layout) body .ws-alert-title,
@@ -487,7 +487,7 @@
         padding:0 !important;
         border:0 !important;
         display:block !important;
-        color:#f5f5f5 !important;
+        color:var(--color-neutral-100) !important;
         font-size:22px !important;
         line-height:1.25 !important;
         font-weight:760 !important;
@@ -516,17 +516,17 @@
         border:0 !important;
         border-radius:0 !important;
         background:transparent !important;
-        color:#d6d6d6 !important;
+        color:#d8d8d8 !important;
       }
       html:not(.phone-landscape-layout) body .ignition-warning-illustration,
       html:not(.phone-landscape-layout) body .pyro-control-confirm-illustration{
         width:min(100%, 430px) !important;
-        max-width:430px !important;
-        aspect-ratio:1 !important;
+        max-width:430px;
+        aspect-ratio:1;
         margin:8px auto 16px !important;
         border-radius:12px !important;
         overflow:hidden !important;
-        background:#f8f8f8 !important;
+        background:var(--color-neutral-100) !important;
       }
       html:not(.phone-landscape-layout) body .ignition-warning-illustration img,
       html:not(.phone-landscape-layout) body .pyro-control-confirm-illustration img{
@@ -546,26 +546,26 @@
         gap:10px !important;
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .longpress-wrap{
-        width:100% !important;
+        width:100%;
         min-height:0 !important;
-        margin:0 !important;
+        margin:0;
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .longpress-btn{
-        position:relative !important;
+        position:relative;
         width:min(100%, 360px) !important;
-        height:52px !important;
+        height:52px;
         min-height:52px !important;
         padding:0 18px !important;
         border:1px solid #2fb65b !important;
         border-radius:12px !important;
-        background:#179746 !important;
-        color:#fff !important;
-        box-shadow:none !important;
+        background:#169b43 !important;
+        color:var(--color-white) !important;
+        box-shadow:none;
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .longpress-btn span{
         font-size:14px !important;
         font-weight:720 !important;
-        color:#fff !important;
+        color:var(--color-white) !important;
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .longpress-ring,
       html:not(.phone-landscape-layout) body #confirmOverlay .longpress-spinner{
@@ -595,11 +595,11 @@
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .confirm-cancel{
         position:absolute !important;
-        top:14px !important;
-        right:14px !important;
-        z-index:4 !important;
+        top:14px;
+        right:14px;
+        z-index:4;
         width:34px !important;
-        height:34px !important;
+        height:34px;
         min-height:34px !important;
         padding:0 !important;
         border-radius:10px !important;
@@ -610,8 +610,8 @@
       html:not(.phone-landscape-layout) body #confirmOverlay .confirm-cancel::after{
         content:"" !important;
         display:block !important;
-        position:absolute !important;
-        left:9px !important;
+        position:absolute;
+        left:9px;
         top:16px !important;
         width:16px !important;
         height:2px !important;
@@ -619,13 +619,13 @@
         background:#bdbdbd !important;
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .confirm-cancel::before{
-        transform:rotate(45deg) !important;
+        transform:rotate(45deg);
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .confirm-cancel::after{
-        transform:rotate(-45deg) !important;
+        transform:rotate(-45deg);
       }
       html:not(.phone-landscape-layout) body #confirmOverlay .confirm-cancel:hover{
-        background:#242424 !important;
+        background:#222222 !important;
       }
       html:not(.phone-landscape-layout) body .force-slide{
         width:min(100%, 380px) !important;

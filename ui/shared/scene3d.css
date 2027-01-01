@@ -2,7 +2,7 @@
 .scene3d-controls{
   display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;
   flex:0 0 auto;margin:0 20px 16px;padding:14px;
-  border:1px solid #34363b;border-radius:8px;background:#1b1c1f;color:#e6edf3;
+  border:1px solid var(--color-ink-650);border-radius:8px;background:var(--color-ink-850);color:#e9edf5;
   font:550 12px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
 .scene3d-heading{grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
@@ -10,12 +10,12 @@
 .scene3d-controls button{
   display:inline-flex;align-items:center;justify-content:center;gap:5px;
   grid-column:span 2;min-width:0;min-height:36px;padding:0 9px;
-  border:1px solid #34363b;border-radius:6px;background:#202226;
-  color:#d0dce6;font:inherit;cursor:pointer;touch-action:manipulation;
+  border:1px solid var(--color-ink-650);border-radius:6px;background:#202226;
+  color:#cfdae9;font:inherit;cursor:pointer;touch-action:manipulation;
 }
-.scene3d-controls button:hover:not(:disabled){background:#ffffff0d;color:#fff}
+.scene3d-controls button:hover:not(:disabled){background:#ffffff0d;color:var(--color-white)}
 .scene3d-controls button:disabled{opacity:.35;cursor:default}
-.scene3d-controls button[aria-pressed="true"]{background:#ffffff12;color:#fff}
+.scene3d-controls button[aria-pressed="true"]{background:#ffffff12;color:var(--color-white)}
 .scene3d-controls button[data-gyro-action="follow"][aria-pressed="true"]{color:#71e5af}
 .scene3d-controls button:focus-visible{outline:2px solid #71e5af;outline-offset:2px}
 .scene3d-controls button:active:not(:disabled){background:#ffffff22}
@@ -27,7 +27,7 @@
 .scene3d-compact{font-style:normal}
 .scene3d-zoom{grid-column:span 2;display:flex;gap:6px}
 .scene3d-zoom button{flex:1;font-size:20px;font-weight:400;padding:0}
-.scene3d-mode{display:flex;align-items:center;gap:6px;white-space:nowrap;color:#aeb4bd;font-size:10px}
+.scene3d-mode{display:flex;align-items:center;gap:6px;white-space:nowrap;color:#aab2bd;font-size:10px}
 .scene3d-mode i{width:5px;height:5px;border-radius:50%;background:#71e5af}
 [data-camera-mode="free"] .scene3d-mode i{background:#e1b866}
 #gyro3dViewport.is-expanded, #gyro3dViewport.is-camera-gyro-plus-mounted,
@@ -38,7 +38,7 @@ html.phone-landscape-layout body.dashboard-view-active #gyro3dViewport,
 html.phone-landscape-layout body.dashboard-view-active #gyro3dViewport > .gyro3d-canvas{pointer-events:auto !important}
 #gyro3dViewport.is-dragging{cursor:grabbing !important}
 #gyro3dViewport .status-expanded-metric{background:#263440ee;border-color:#ffffff40;box-shadow:0 8px 30px #0003}
-#gyro3dViewport .status-expanded-metric-value{color:#eaf1f6}
+#gyro3dViewport .status-expanded-metric-value{color:var(--color-ink-50)}
 #gyro3dViewport .status-expanded-metric-label{color:#9aacb9;letter-spacing:.16em}
 #gyro3dViewport .gyro3d-expanded-left{min-width:0}
 #gyro3dViewport .gyro3d-expanded-mainline{flex-wrap:wrap;gap:8px}
@@ -47,19 +47,19 @@ html.phone-landscape-layout body.dashboard-view-active #gyro3dViewport > .gyro3d
 #gyro3dViewport .gyro-recovery-note{top:calc(var(--camera-bar-height,38px) + 28px)}
 /* Name of the view chosen with Space, for a moment. */
 /* Covers the picture, not the readings, while the camera changes place. */
-#gyro3dViewport .gyro-scene-veil{position:absolute;inset:0;z-index:3;background:#0b0f14;opacity:0;pointer-events:none}
-#gyro3dViewport .gyro-scene-note{position:absolute;left:50%;bottom:44px;z-index:4;margin:0;transform:translateX(-50%);color:#fff;font-size:13px;font-weight:600;line-height:18px;filter:drop-shadow(0 0 3px rgba(0,0,0,.4));opacity:0;transition:opacity .25s ease;pointer-events:none}
+#gyro3dViewport .gyro-scene-veil{position:absolute;inset:0;z-index:3;background:#0b0e13;opacity:0;pointer-events:none}
+#gyro3dViewport .gyro-scene-note{position:absolute;left:50%;bottom:44px;z-index:4;margin:0;transform:translateX(-50%);color:var(--color-white);font-size:13px;font-weight:600;line-height:18px;filter:drop-shadow(0 0 3px rgba(0,0,0,.4));opacity:0;transition:opacity .25s ease;pointer-events:none}
 #gyro3dViewport .gyro-scene-note.is-shown{opacity:1;transition-duration:.1s}
 #gyro3dViewport .gyro-landing-label{position:absolute;left:0;top:0;width:0;height:0;z-index:2;pointer-events:none}
 /* The dark theme clears every gradient and shadow globally; this glass badge is a deliberate exception. */
-#gyro3dViewport .gyro-landing-text{position:absolute;left:0;bottom:23px;transform:translateX(-50%);color:#fff;font-size:12px;font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;text-shadow:0 0 2px #0009,0 1px 5px #0009 !important}
+#gyro3dViewport .gyro-landing-text{position:absolute;left:0;bottom:23px;transform:translateX(-50%);color:var(--color-white);font-size:12px;font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;text-shadow:0 0 2px #0009,0 1px 5px #0009 !important}
 #gyro3dViewport .gyro-landing-badge{position:absolute;left:-17px;top:-17px;box-sizing:border-box;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;
   background:radial-gradient(circle at 50% 115%,#ffffff3d,#ffffff00 55%),linear-gradient(160deg,#ffffff4d,#ffffff14 45%,#ffffff24) !important;
   -webkit-backdrop-filter:blur(5px) saturate(1.6) brightness(1.08);backdrop-filter:blur(5px) saturate(1.6) brightness(1.08);
   box-shadow:0 4px 13px #0000003d,0 1px 3px #0000002e,inset 0 0 5px #ffffff40,inset 0 -4px 7px -4px #ffffff80 !important}
 #gyro3dViewport .gyro-landing-badge::before{content:"";position:absolute;inset:0;padding:1.2px;border-radius:50%;
   background:conic-gradient(from -45deg,#fffffff2,#ffffff4d 22%,#ffffff26 38%,#ffffffc7 50%,#ffffff4d 64%,#ffffff26 84%,#fffffff2) !important;
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
-#gyro3dViewport .gyro-landing-badge svg{width:16px;height:16px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #0006)}
+  -webkit-mask:linear-gradient(var(--color-black) 0 0) content-box,linear-gradient(var(--color-black) 0 0);-webkit-mask-composite:xor;mask:linear-gradient(var(--color-black) 0 0) content-box exclude,linear-gradient(var(--color-black) 0 0)}
+#gyro3dViewport .gyro-landing-badge svg{width:16px;height:16px;fill:none;stroke:var(--color-white);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #0006)}
 #gyro3dViewport .gyro-landing-label[hidden]{display:none}
 #gyro3dViewport .gyro-terrain-credit[hidden],#gyro3dViewport .gyro-terrain-credit [hidden]{display:none}

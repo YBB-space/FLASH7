@@ -44,7 +44,7 @@
     #mobileIntelligentCalibrationBtn,
     #mobileAgentBtn
   ){
-    border-color:#3a3d43 !important;
+    border-color:var(--color-ink-600) !important;
     background:var(--ui-surface-raised) !important;
   }
 
@@ -81,7 +81,7 @@
     min-height:56px !important;
     padding-left:16px !important;
     border-bottom:1px solid var(--ui-divider) !important;
-    background:#191a1d !important;
+    background:var(--color-ink-850) !important;
   }
   html:not(.phone-landscape-layout) body :is(
     #hardwareServoOverlay,

@@ -28,7 +28,7 @@
   html.phone-landscape-layout body.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .dashboard-section-tabs{
     position:fixed;z-index:60;left:calc(12px + env(safe-area-inset-left,0px));
     bottom:calc(12px + env(safe-area-inset-bottom,0px) + var(--replay-transport-height,0px));
-    width:200px;margin:0;padding:3px;background:#101113d9;
+    width:200px;margin:0;padding:3px;background:#111214d9;
   }
   html.phone-landscape-layout:is(.gyro3d-expanded,.status-map-expanded,.mobile-controls-active) body.dashboard-view-active:not(.dashboard-communication-active) #dashboardView .dashboard-section-tabs{display:none}
   html.phone-landscape-layout body.dashboard-communication-active .dashboard-section-tabs{width:auto;margin:0 72px 0 124px}

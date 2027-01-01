@@ -4,14 +4,14 @@
  * preserving the independent mobile sheet layouts.
  */
 html[data-theme="dark"] body{
-  --ui-surface:#151618;
-  --ui-surface-raised:#1b1c1f;
-  --ui-border:#34363b;
+  --ui-surface:var(--color-ink-900);
+  --ui-surface-raised:var(--color-ink-850);
+  --ui-border:var(--color-ink-650);
   --ui-divider:#2c2e32;
-  --ui-text:#f2f3f5;
-  --ui-text-soft:#c3c6cc;
-  --ui-muted:#858a94;
-  --ui-faint:#666b74;
+  --ui-text:var(--color-neutral-100);
+  --ui-text-soft:#c5c8ce;
+  --ui-muted:#858b95;
+  --ui-faint:#656a72;
   --ui-success:#55d68b;
   --ui-radius:8px;
   --ui-control-radius:6px;
@@ -20,7 +20,7 @@ html[data-theme="dark"] body{
 }
 
 :where(button,[role="button"],select,input):focus-visible{
-  outline:1px solid rgba(210,214,220,.82);
+  outline:1px solid rgba(209,213,219,.82);
   outline-offset:2px;
 }
 
@@ -34,7 +34,7 @@ html[data-theme="dark"] body :is(
   padding:4px !important;
   border:1px solid var(--ui-border) !important;
   border-radius:var(--ui-radius) !important;
-  background:#101113 !important;
+  background:var(--color-ink-940) !important;
   box-shadow:none !important;
 }
 
@@ -73,16 +73,16 @@ html[data-theme="dark"] body :is(
 @media (max-width:900px) and (pointer:fine){
   html:not(.phone-landscape-layout) body #pyroControlOverlay{
     position:fixed !important;
-    inset:0 !important;
-    z-index:89100 !important;
+    inset:0;
+    z-index:89100;
     display:flex !important;
     align-items:center !important;
-    justify-content:center !important;
+    justify-content:center;
     padding:20px !important;
     overflow:auto !important;
     background:rgba(3,5,8,.76) !important;
-    -webkit-backdrop-filter:none !important;
-    backdrop-filter:none !important;
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
   }
   html:not(.phone-landscape-layout) body #pyroControlOverlay.hidden{
     display:none !important;
@@ -92,7 +92,7 @@ html[data-theme="dark"] body :is(
     width:min(680px, calc(100vw - 40px)) !important;
     max-width:680px !important;
     min-height:0 !important;
-    max-height:calc(100dvh - 40px) !important;
+    max-height:calc(100dvh - 40px);
     margin:auto !important;
     padding:0 !important;
     border:1px solid var(--ui-border) !important;
@@ -102,44 +102,44 @@ html[data-theme="dark"] body :is(
     overflow:hidden !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .settings-header{
-    position:relative !important;
+    position:relative;
     min-height:58px !important;
-    margin:0 !important;
+    margin:0;
     padding:0 58px 0 20px !important;
     display:flex !important;
-    align-items:center !important;
-    justify-content:flex-start !important;
+    align-items:center;
+    justify-content:flex-start;
     border:0 !important;
     border-bottom:1px solid var(--ui-divider) !important;
-    background:#191a1d !important;
+    background:var(--color-ink-850) !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .settings-title{
     color:var(--ui-text) !important;
-    font-size:16px !important;
-    line-height:1.2 !important;
-    font-weight:650 !important;
+    font-size:16px;
+    line-height:1.2;
+    font-weight:650;
     letter-spacing:0 !important;
-    text-transform:none !important;
+    text-transform:none;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .settings-close-btn{
     position:absolute !important;
-    top:11px !important;
-    right:14px !important;
+    top:11px;
+    right:14px;
     width:36px !important;
-    height:36px !important;
+    height:36px;
     min-height:36px !important;
-    margin:0 !important;
+    margin:0;
     padding:0 !important;
     display:grid !important;
     place-items:center !important;
     border:1px solid transparent !important;
     border-radius:var(--ui-control-radius) !important;
     background:transparent !important;
-    color:#a9adb5 !important;
-    font-size:24px !important;
-    line-height:1 !important;
-    font-weight:300 !important;
-    transform:none !important;
+    color:#a8adb3 !important;
+    font-size:24px;
+    line-height:1;
+    font-weight:300;
+    transform:none;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .settings-close-btn::before,
   html:not(.phone-landscape-layout) body #pyroControlDialog .settings-close-btn::after{
@@ -148,7 +148,7 @@ html[data-theme="dark"] body :is(
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-body{
     display:block !important;
-    max-height:calc(100dvh - 100px) !important;
+    max-height:calc(100dvh - 100px);
     padding:18px 20px 20px !important;
     overflow-y:auto !important;
     overscroll-behavior:contain;
@@ -161,19 +161,17 @@ html[data-theme="dark"] body :is(
     grid-template-columns:repeat(var(--pyro-channels,2),minmax(0,1fr)) !important;
     gap:6px !important;
     margin:0 0 16px !important;
-    padding:4px !important;
     border:1px solid var(--ui-border) !important;
     border-radius:var(--ui-control-radius) !important;
-    background:#101113 !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn{
     min-height:40px !important;
     padding:0 10px !important;
-    justify-content:center !important;
+    justify-content:center;
     border:0 !important;
     border-radius:5px !important;
     background:transparent !important;
-    color:#8f949c !important;
+    color:#92969e !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn span{
     color:inherit !important;
@@ -181,19 +179,12 @@ html[data-theme="dark"] body :is(
     font-weight:650 !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn.is-active{
-    background:#e8e9eb !important;
-    color:#121315 !important;
-  }
-  html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-panel{
-    padding:20px !important;
-    border:1px solid var(--ui-border) !important;
-    border-radius:var(--ui-radius) !important;
-    background:#1b1c1f !important;
+    background:var(--color-gray-200) !important;
+    color:var(--color-ink-940) !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-row{
     display:grid !important;
     grid-template-columns:minmax(0,1fr) minmax(220px,.8fr) !important;
-    gap:14px !important;
     align-items:end !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-value input,
@@ -202,10 +193,6 @@ html[data-theme="dark"] body :is(
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-run{
     min-height:46px !important;
-    margin-top:16px !important;
-  }
-  html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-note{
-    margin-top:10px !important;
   }
 }
 
@@ -219,15 +206,15 @@ html[data-theme="dark"] body :is(
     overflow:hidden !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-body{
-    max-height:calc(min(92dvh,760px) - 58px) !important;
+    max-height:calc(min(92dvh,760px) - 58px);
     overflow-y:auto !important;
     overscroll-behavior:contain;
     -webkit-overflow-scrolling:touch;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn.is-active{
-    border-color:#e8e9eb !important;
-    background:#e8e9eb !important;
-    color:#121315 !important;
+    border-color:var(--color-gray-200) !important;
+    background:var(--color-gray-200) !important;
+    color:var(--color-ink-940) !important;
   }
   html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-btn.is-active span{
     color:inherit !important;
@@ -242,16 +229,16 @@ html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-channel-grid{
   margin-bottom:14px !important;
   padding:3px !important;
   border-color:#2d3035 !important;
-  background:#111214 !important;
+  background:var(--color-ink-940) !important;
 }
 html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-panel{
-  margin:0 !important;
+  margin:0;
   padding:17px 0 0 !important;
   border:0 !important;
   border-top:1px solid var(--ui-divider) !important;
   border-radius:0 !important;
   background:transparent !important;
-  box-shadow:none !important;
+  box-shadow:none;
 }
 html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-row{
   gap:12px !important;
@@ -259,17 +246,17 @@ html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-row{
 html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-run{
   margin-top:14px !important;
   border-radius:var(--ui-control-radius) !important;
-  box-shadow:none !important;
+  box-shadow:none;
 }
 html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-note{
   margin:11px 0 0 !important;
   padding:0 !important;
   border:0 !important;
-  border-radius:0 !important;
+  border-radius:0;
   background:transparent !important;
-  color:#8f949c !important;
-  font-size:10.5px !important;
-  line-height:1.45 !important;
+  color:#92969e !important;
+  font-size:10.5px;
+  line-height:1.45;
   text-align:center !important;
 }
 
@@ -285,7 +272,7 @@ html:not(.phone-landscape-layout) body #pyroControlDialog .pyro-control-note{
 
 /* Servo control follows the same compact, divider-led modal language. */
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-group{
-  margin:0 !important;
+  margin:0;
   padding:0 !important;
   border:0 !important;
   background:transparent !important;
@@ -308,7 +295,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-quic
   padding:3px !important;
   border:1px solid #2d3035 !important;
   border-radius:var(--ui-control-radius) !important;
-  background:#111214 !important;
+  background:var(--color-ink-940) !important;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .settings-btn.hardware-servo-quick-btn{
   min-height:40px !important;
@@ -316,21 +303,21 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .settings-btn.hardwa
   border:0 !important;
   border-radius:5px !important;
   background:transparent !important;
-  color:#8f949c !important;
-  font-size:11.5px !important;
-  font-weight:650 !important;
-  box-shadow:none !important;
+  color:#92969e !important;
+  font-size:11.5px;
+  font-weight:650;
+  box-shadow:none;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .settings-btn.hardware-servo-quick-btn.is-active{
-  background:#e8e9eb !important;
-  color:#121315 !important;
+  background:var(--color-gray-200) !important;
+  color:var(--color-ink-940) !important;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-inline-wrap{
-  margin:0 !important;
+  margin:0;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-grid{
   display:block !important;
-  margin:0 !important;
+  margin:0;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-row{
   display:none !important;
@@ -338,16 +325,16 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-row{
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-row.is-active{
   display:grid !important;
   gap:16px !important;
-  margin:0 !important;
+  margin:0;
   padding:17px 0 0 !important;
   border:0 !important;
   border-top:1px solid var(--ui-divider) !important;
-  border-radius:0 !important;
+  border-radius:0;
   background:transparent !important;
-  box-shadow:none !important;
+  box-shadow:none;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-head{
-  margin:0 !important;
+  margin:0;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-current-label{
   display:flex !important;
@@ -355,13 +342,13 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-curr
   gap:10px !important;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-current-label [data-servo-current-angle]{
-  color:#f4f5f6 !important;
+  color:var(--color-neutral-100) !important;
   font-size:23px !important;
   font-weight:560 !important;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-meta{
-  color:#858a94 !important;
-  font-size:10.5px !important;
+  color:#858b95 !important;
+  font-size:10.5px;
 }
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-presets{
   gap:7px !important;
@@ -369,10 +356,10 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-preset-input,
 html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-preset-btn{
   min-height:40px !important;
-  border:1px solid #35383e !important;
+  border:1px solid var(--color-ink-650) !important;
   border-radius:var(--ui-control-radius) !important;
-  background:#111214 !important;
-  color:#e5e7eb !important;
+  background:var(--color-ink-940) !important;
+  color:var(--color-gray-200) !important;
   box-shadow:none !important;
 }
 
@@ -408,16 +395,16 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
     overflow:hidden !important;
   }
   html:not(.phone-landscape-layout) body #hardwareServoDialog .settings-header{
-    position:relative !important;
+    position:relative;
     min-height:58px !important;
     margin:0 !important;
     padding:0 58px 0 20px !important;
     display:flex !important;
-    align-items:center !important;
+    align-items:center;
     justify-content:flex-start !important;
     border:0 !important;
     border-bottom:1px solid var(--ui-divider) !important;
-    background:#191a1d !important;
+    background:var(--color-ink-850) !important;
   }
   html:not(.phone-landscape-layout) body #hardwareServoDialog .settings-title{
     color:var(--ui-text) !important;
@@ -425,7 +412,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
     line-height:1.2 !important;
     font-weight:650 !important;
     letter-spacing:0 !important;
-    text-transform:none !important;
+    text-transform:none;
   }
   html:not(.phone-landscape-layout) body #hardwareServoDialog .settings-close-btn{
     position:absolute !important;
@@ -434,16 +421,16 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
     width:36px !important;
     height:36px !important;
     min-height:36px !important;
-    margin:0 !important;
+    margin:0;
     padding:0 !important;
     display:grid !important;
     place-items:center !important;
     border:1px solid transparent !important;
     border-radius:var(--ui-control-radius) !important;
     background:transparent !important;
-    color:#a9adb5 !important;
+    color:#a8adb3 !important;
     font-size:24px !important;
-    line-height:1 !important;
+    line-height:1;
     font-weight:300 !important;
     transform:none !important;
   }
@@ -453,7 +440,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
     display:none !important;
   }
   html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-dialog-body{
-    max-height:calc(100dvh - 100px) !important;
+    max-height:calc(100dvh - 100px);
     padding:17px 20px 20px !important;
     overflow-y:auto !important;
     overscroll-behavior:contain;
@@ -475,7 +462,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
     overflow:hidden !important;
   }
   html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-dialog-body{
-    max-height:calc(min(92dvh,760px) - 58px) !important;
+    max-height:calc(min(92dvh,760px) - 58px);
     padding:14px 16px calc(16px + env(safe-area-inset-bottom,0px)) !important;
     overflow-y:auto !important;
     overscroll-behavior:contain;
@@ -492,7 +479,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 .alarm-history-toggle,.control-center-toggle{
   position:fixed;top:2px;left:calc(50% - 38px);z-index:90950;
   width:64px;height:28px;display:flex;align-items:center;justify-content:center;
-  padding:0;border:0;border-radius:0;background:transparent;color:#cfd5dd;
+  padding:0;border:0;border-radius:0;background:transparent;color:#d1d5db;
   font:500 12px/1 "Helvetica Neue","Inter","Segoe UI",sans-serif;
   white-space:nowrap;transform:translateX(-50%) !important;cursor:pointer;
   transition:color .15s ease;
@@ -503,9 +490,9 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
 @media(min-width:768px) and (pointer:fine){
   body:not(.flight-dashboard-view-active):not(.daq-simulation-main) .settings-toggle{display:flex;left:calc(50% + 134px)}
 }
-:is(.alarm-history-toggle,.control-center-toggle):is(:hover,.is-open,.is-active){color:#fff;background:transparent}
+:is(.alarm-history-toggle,.control-center-toggle):is(:hover,.is-open,.is-active){color:var(--color-white);background:transparent}
 :is(.alarm-history-toggle,.control-center-toggle):focus-visible{outline:1px solid rgba(255,255,255,.7);outline-offset:2px}
-.alarm-history-toggle.has-unread{color:#fff}
+.alarm-history-toggle.has-unread{color:var(--color-white)}
 /* On phones the two words would cover the board name or the countdown: icons next to the settings gear instead. */
 @media(max-width:900px) and (pointer:coarse){
   body.mobile-board-header-active :is(.alarm-history-toggle,.control-center-toggle),
@@ -531,13 +518,13 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
   }
 }
 .alarm-history-panel{
-  --center-bg:#151618;
+  --center-bg:var(--color-ink-900);
   --center-surface:#1b1d20;
   --center-control:#202226;
-  --center-hover:#25272b;
-  --center-active:#2c3035;
-  --center-border:#35383d;
-  --center-active-border:#4a4f56;
+  --center-hover:#24262a;
+  --center-active:#2d3035;
+  --center-border:var(--color-ink-650);
+  --center-active-border:#4b4f57;
   --center-radius:16px;
   --center-card-radius:10px;
   --center-button-radius:8px;
@@ -554,7 +541,7 @@ html:not(.phone-landscape-layout) body #hardwareServoDialog .hardware-servo-pres
   border:1px solid var(--center-border);
   border-radius:var(--center-radius);
   background:var(--center-bg);
-  color:#eef0f3;
+  color:var(--color-ink-50);
   box-shadow:var(--center-shadow);
   transform:translateX(-50%) !important;
 }
@@ -580,10 +567,10 @@ html.sim-active.mode-daq body.daq-simulation-main .alarm-history-panel{
   align-items:center;
   padding:0 20px;
   border-bottom:1px solid #2c2e32;
-  background:#191a1d;
+  background:var(--color-ink-850);
 }
 .alarm-history-header strong{
-  color:#f0f2f4;
+  color:var(--color-ink-50);
   font-size:16px;
   line-height:1.2;
   font-weight:650;
@@ -596,7 +583,7 @@ html.sim-active.mode-daq body.daq-simulation-main .alarm-history-panel{
   flex:1 1 auto;
   flex-direction:column;
   border-top:1px solid #2c2e32;
-  background:#151618;
+  background:var(--color-ink-900);
 }
 .daq-control-event-section{ display:none; }
 html.sim-active.mode-daq .alarm-history-flight-section{ display:none; }
@@ -628,7 +615,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   gap:9px;
 }
 .alarm-history-section-header strong{
-  color:#dfe2e6;
+  color:#dfe1e4;
   font-size:13px;
   font-weight:650;
 }
@@ -640,18 +627,18 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   min-width:72px;
   height:30px;
   padding:0 11px;
-  border:1px solid #35383d;
+  border:1px solid var(--color-ink-650);
   border-radius:6px;
   background:#202226;
-  color:#a8adb5;
+  color:#a8adb3;
   font-size:11px;
   transform:none !important;
   cursor:pointer;
 }
 .alarm-history-section-header button:hover{
-  border-color:#45484e;
-  background:#25272b;
-  color:#f1f2f4;
+  border-color:#474b51;
+  background:#24262a;
+  color:var(--color-ink-50);
   transform:none !important;
 }
 .alarm-history-list{
@@ -666,7 +653,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   display:flex;
   align-items:center;
   justify-content:center;
-  color:#737b86;
+  color:#717985;
   font-size:12px;
 }
 .alarm-history-item{
@@ -684,7 +671,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   width:6px;
   height:6px;
   border-radius:50%;
-  background:#8b949f;
+  background:#8d969f;
 }
 .alarm-history-item.tone-error::before{ background:#f87171; }
 .alarm-history-item.tone-warn::before{ background:#f0b35a; }
@@ -697,7 +684,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 }
 .alarm-history-item-meta strong{
   overflow:hidden;
-  color:#e4e7eb;
+  color:var(--color-gray-200);
   font-size:12px;
   font-weight:650;
   text-overflow:ellipsis;
@@ -710,7 +697,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 }
 .alarm-history-item p{
   margin:7px 0 0;
-  color:#aeb4bd;
+  color:#aab2bd;
   font-size:12px;
   line-height:1.5;
   word-break:keep-all;
@@ -761,7 +748,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
     color:rgba(255,255,255,.7);font-size:10px;font-weight:400;line-height:14px;
   }
   .camera-map-credit a{color:inherit;text-decoration:none;pointer-events:auto}
-  .camera-map-credit a:hover{color:#fff}
+  .camera-map-credit a:hover{color:var(--color-white)}
   .camera-map-credit [hidden]{display:none}
   body.flight-dashboard-view-active #gyro3dViewport #gyroTerrainCredit{display:none}
   body.flight-dashboard-view-active #gyro3dViewport .gyro-recovery-note:not([hidden]){top:calc(var(--camera-bar-height,38px) + 12px)}
@@ -795,9 +782,9 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   width:min(310px,calc(100vw - 132px));
   padding:0;
   overflow:hidden;
-  border:1px solid #373b43;
+  border:1px solid var(--color-ink-600);
   border-radius:10px;
-  background:#17191d;
+  background:var(--color-ink-850);
   box-shadow:0 22px 58px rgba(0,0,0,.46);
   opacity:0;
   visibility:hidden;
@@ -819,11 +806,11 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   align-items:center;
   justify-content:space-between;
   gap:12px;
-  border-bottom:1px solid #2d3036;
-  background:#1a1c20;
+  border-bottom:1px solid #2d3035;
+  background:#1b1d20;
 }
 .replay-tools-title{
-  color:#f1f2f4;
+  color:var(--color-ink-50);
   font-size:13px;
   line-height:1.2;
   font-weight:680;
@@ -831,7 +818,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 }
 .replay-tools-subtitle{
   margin-top:4px;
-  color:#777d87;
+  color:#777e87;
   font-size:9px;
   line-height:1.2;
   font-weight:600;
@@ -847,15 +834,15 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border:1px solid transparent;
   border-radius:6px;
   background:transparent;
-  color:#969ba4;
+  color:#929da5;
   font-size:22px;
   line-height:1;
   font-weight:300;
 }
 .replay-tools-close:hover{
-  border-color:#393d45;
-  background:#24272c;
-  color:#f3f4f6;
+  border-color:#3a3e46;
+  background:#24262a;
+  color:var(--color-neutral-100);
 }
 .replay-tools-actions{
   display:grid;
@@ -872,13 +859,13 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border:1px solid #32363e;
   border-radius:7px;
   background:#1c1f24;
-  color:#e5e7eb;
+  color:var(--color-gray-200);
   text-align:left;
   box-shadow:none;
 }
 .replay-tool-action:hover:not(:disabled){
   border-color:#525864;
-  background:#23262c;
+  background:#24262a;
 }
 .replay-tool-action-icon{
   width:30px;
@@ -886,9 +873,9 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   flex:0 0 30px;
   display:grid;
   place-items:center;
-  border:1px solid #3a3f48;
+  border:1px solid #3a3e46;
   border-radius:6px;
-  color:#b5bac3;
+  color:#b9bec4;
 }
 .replay-tool-action-icon svg{
   width:17px;
@@ -904,7 +891,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   display:block;
 }
 .replay-tool-action strong{
-  color:#e9eaec;
+  color:var(--color-gray-200);
   font-size:11px;
   line-height:1.2;
   font-weight:650;
@@ -930,13 +917,13 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border:1px solid #32363e;
   border-radius:7px;
   background:#1c1f24;
-  color:#b9bec7;
+  color:#b9bec4;
   box-shadow:none;
 }
 .replay-tools-panel .replay-convert-btn:hover:not(:disabled){
   border-color:#525864;
-  background:#23262c;
-  color:#f1f2f4;
+  background:#24262a;
+  color:var(--color-ink-50);
   transform:none;
   box-shadow:none;
 }
@@ -962,7 +949,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   align-items:center;
   justify-content:center;
   padding:24px;
-  background:rgba(4,6,9,.74);
+  background:rgba(3,5,8,.74);
   backdrop-filter:blur(10px);
   -webkit-backdrop-filter:blur(10px);
 }
@@ -977,7 +964,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   align-items:center;
   justify-content:center;
   padding:24px;
-  background:rgba(4,6,9,.76);
+  background:rgba(3,5,8,.76);
   backdrop-filter:blur(12px);
   -webkit-backdrop-filter:blur(12px);
 }
@@ -990,8 +977,8 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   overflow:auto;
   border:1px solid #3a3e46;
   border-radius:11px;
-  background:#15171b;
-  color:#eceef1;
+  background:var(--color-ink-880);
+  color:var(--color-ink-50);
   box-shadow:0 30px 90px rgba(0,0,0,.58);
 }
 .replay-hud-live-head{
@@ -1002,7 +989,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   justify-content:space-between;
   gap:24px;
   border-bottom:1px solid #30343b;
-  background:#181a1e;
+  background:var(--color-ink-850);
 }
 .replay-hud-live-kicker{
   margin-bottom:7px;
@@ -1012,7 +999,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 }
 .replay-hud-live-head h2{
   margin:0;
-  color:#f2f3f5;
+  color:var(--color-neutral-100);
   font-size:25px;
   line-height:1.05;
   font-weight:680;
@@ -1020,7 +1007,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 }
 .replay-hud-live-head p{
   margin:8px 0 0;
-  color:#9197a1;
+  color:#92969e;
   font-size:12px;
   line-height:1.55;
   font-weight:500;
@@ -1032,18 +1019,18 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   padding:0;
   display:grid;
   place-items:center;
-  border:1px solid #3b3f47;
+  border:1px solid #3a3e46;
   border-radius:7px;
   background:#202329;
-  color:#aeb3bc;
+  color:#aab2bd;
   font-size:26px;
   line-height:1;
   font-weight:250;
 }
 .replay-hud-live-close:hover{
-  border-color:#555b65;
-  background:#272a30;
-  color:#fff;
+  border-color:#525864;
+  background:#292b30;
+  color:var(--color-white);
 }
 .replay-hud-live-body{
   padding:22px 24px 24px;
@@ -1057,8 +1044,8 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   gap:18px;
   border:1px solid #30343b;
   border-radius:7px;
-  background:#1b1e23;
-  color:#8d949e;
+  background:#1c1f24;
+  color:#8d969f;
   font:650 10px/1 var(--font-mono,ui-monospace,monospace);
   letter-spacing:.1em;
 }
@@ -1066,10 +1053,10 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   display:inline-flex;
   align-items:center;
   gap:9px;
-  color:#d9dde3;
+  color:#d9dde2;
 }
 .replay-hud-live-status span.is-offline{
-  color:#a7adb6;
+  color:#a8adb3;
 }
 .replay-hud-live-status i{
   width:8px;
@@ -1079,12 +1066,12 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   box-shadow:0 0 0 4px rgba(53,212,122,.1);
 }
 .replay-hud-live-status span.is-offline i{
-  background:#737b87;
+  background:#717985;
   box-shadow:none;
 }
 .replay-hud-live-status strong{
   font:inherit;
-  color:#777e88;
+  color:#777e87;
 }
 .replay-hud-live-url-field{
   display:block;
@@ -1093,7 +1080,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 .replay-hud-live-url-field > span{
   display:block;
   margin:0 0 8px 2px;
-  color:#858c97;
+  color:#858b95;
   font:650 9px/1.2 var(--font-mono,ui-monospace,monospace);
   letter-spacing:.13em;
 }
@@ -1107,21 +1094,21 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   height:48px;
   min-width:0;
   padding:0 14px;
-  border:1px solid #353941;
+  border:1px solid #363a40;
   border-radius:7px;
   outline:none;
-  background:#101216;
-  color:#cfd3d9;
+  background:#111317;
+  color:#d1d5db;
   font:550 11px/1 var(--font-mono,ui-monospace,monospace);
 }
 .replay-hud-live-url-field input:focus{
-  border-color:#5b626e;
+  border-color:#58626c;
 }
 .replay-hud-live-url-field button{
   border:1px solid #d8dadd;
   border-radius:7px;
-  background:#e6e7e9;
-  color:#15171a;
+  background:var(--color-gray-200);
+  color:var(--color-ink-880);
   font-size:11px;
   font-weight:720;
 }
@@ -1144,27 +1131,27 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border-left:1px solid #30343b;
 }
 .replay-hud-live-steps article > span{
-  color:#747b86;
+  color:#777e87;
   font:650 10px/1.4 var(--font-mono,ui-monospace,monospace);
   letter-spacing:.1em;
 }
 .replay-hud-live-steps strong{
   display:block;
-  color:#e6e8eb;
+  color:var(--color-gray-200);
   font-size:12px;
   line-height:1.35;
   font-weight:680;
 }
 .replay-hud-live-steps p{
   margin:7px 0 0;
-  color:#888f99;
+  color:#89909a;
   font-size:11px;
   line-height:1.55;
   font-weight:480;
 }
 .replay-hud-live-note{
   margin:17px 2px 0;
-  color:#8b929c;
+  color:#89909a;
   font-size:11px;
   line-height:1.55;
   font-weight:500;
@@ -1182,14 +1169,14 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   font-weight:700;
 }
 .replay-hud-live-actions .is-secondary{
-  border:1px solid #3b3f47;
+  border:1px solid #3a3e46;
   background:#202329;
-  color:#c3c7ce;
+  color:#c5c8ce;
 }
 .replay-hud-live-actions .is-primary{
   border:1px solid #dfe1e4;
-  background:#e7e8ea;
-  color:#15171a;
+  background:var(--color-gray-200);
+  color:var(--color-ink-880);
 }
 .replay-hud-live-actions button:hover{
   filter:brightness(1.08);
@@ -1200,8 +1187,8 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   overflow:hidden;
   border:1px solid #3a3e46;
   border-radius:11px;
-  background:#15171b;
-  color:#eceef1;
+  background:var(--color-ink-880);
+  color:var(--color-ink-50);
   box-shadow:0 30px 90px rgba(0,0,0,.58);
 }
 .replay-link-status-head{
@@ -1212,17 +1199,17 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   justify-content:space-between;
   gap:24px;
   border-bottom:1px solid #30343b;
-  background:#181a1e;
+  background:var(--color-ink-850);
 }
 .replay-link-status-kicker{
-  color:#7f8793;
+  color:#7f8792;
   font-size:9px;
   font-weight:700;
   letter-spacing:.17em;
 }
 .replay-link-status-head h2{
   margin:5px 0 0;
-  color:#f3f4f6;
+  color:var(--color-neutral-100);
   font-size:24px;
   line-height:1.1;
   font-weight:680;
@@ -1244,15 +1231,15 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border:1px solid #3a3e46;
   border-radius:7px;
   background:#202329;
-  color:#a7acb5;
+  color:#a8adb3;
   font-size:25px;
   line-height:1;
   font-weight:300;
 }
 .replay-link-status-close:hover{
-  border-color:#555b66;
-  background:#272a30;
-  color:#f4f5f6;
+  border-color:#525864;
+  background:#292b30;
+  color:var(--color-neutral-100);
 }
 .replay-link-status-body{
   padding:20px 24px 18px;
@@ -1261,10 +1248,10 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
 .replay-link-status-summary{
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr)) minmax(112px,.72fr);
-  border:1px solid #31353c;
+  border:1px solid #30343b;
   border-radius:8px;
   overflow:hidden;
-  background:#181a1e;
+  background:var(--color-ink-850);
 }
 .replay-link-status-metric,
 .replay-link-status-state{
@@ -1279,14 +1266,14 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border-right:0;
 }
 .replay-link-status-metric span{
-  color:#747b87;
+  color:#777e87;
   font-size:8px;
   font-weight:700;
   letter-spacing:.13em;
 }
 .replay-link-status-metric strong{
   margin-top:7px;
-  color:#e7e9ec;
+  color:var(--color-gray-200);
   font-size:18px;
   line-height:1;
   font-weight:600;
@@ -1295,7 +1282,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   align-items:center;
   gap:7px;
   flex-direction:row;
-  color:#8c929c;
+  color:#89909a;
 }
 .replay-link-status-state span{
   width:7px;
@@ -1310,18 +1297,18 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   letter-spacing:.09em;
 }
 .replay-link-status-state.is-linked{
-  color:#49d889;
+  color:#4dd486;
 }
 .replay-link-status-state.is-linked span{
   background:#25ca70;
   box-shadow:0 0 10px rgba(37,202,112,.35);
 }
 .replay-link-status-state.is-offline{
-  color:#b3b7bf;
+  color:#b4b7bd;
 }
 .replay-link-chart-shell{
   margin-top:14px;
-  border:1px solid #31353c;
+  border:1px solid #30343b;
   border-radius:8px;
   overflow:hidden;
   background:#111317;
@@ -1332,7 +1319,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   padding:6px;
   gap:6px;
   border-bottom:1px solid #2d3138;
-  background:#181a1e;
+  background:var(--color-ink-850);
 }
 .replay-link-chart-tab{
   min-height:36px;
@@ -1340,19 +1327,19 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   border:1px solid transparent;
   border-radius:6px;
   background:transparent;
-  color:#878d97;
+  color:#858b95;
   font-size:11px;
   font-weight:650;
   box-shadow:none;
 }
 .replay-link-chart-tab:hover{
   background:#202329;
-  color:#c9cdd3;
+  color:#c8cdd3;
 }
 .replay-link-chart-tab.is-active{
-  border-color:#4a4f59;
-  background:#e7e9ec;
-  color:#17191d;
+  border-color:#4b4f57;
+  background:var(--color-gray-200);
+  color:var(--color-ink-850);
 }
 .replay-link-chart-stage{
   position:relative;
@@ -1391,12 +1378,12 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   display:none;
 }
 .replay-link-chart-empty strong{
-  color:#d5d8dd;
+  color:#d8dadd;
   font-size:14px;
   font-weight:650;
 }
 .replay-link-chart-empty span{
-  color:#7f8691;
+  color:#7f8792;
   font-size:11px;
   line-height:1.5;
 }
@@ -1407,7 +1394,7 @@ html.sim-active.mode-daq .daq-control-event-section{ display:flex; }
   align-items:center;
   justify-content:space-between;
   gap:16px;
-  color:#757c87;
+  color:#777e87;
   font-size:9px;
   font-weight:650;
   letter-spacing:.08em;
@@ -1432,9 +1419,9 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     max-height:none !important;
     padding:0 !important;
     overflow:visible !important;
-    border:1px solid rgba(122,128,139,.44) !important;
+    border:1px solid rgba(119,126,135,.44) !important;
     border-radius:10px !important;
-    background:rgba(18,20,24,.96) !important;
+    background:rgba(17,19,23,.96) !important;
     box-shadow:0 18px 52px rgba(0,0,0,.42),0 0 0 1px rgba(255,255,255,.025) inset !important;
     -webkit-backdrop-filter:blur(18px) !important;
     backdrop-filter:blur(18px) !important;
@@ -1482,7 +1469,7 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     position:absolute;
     top:0;
     left:1px;
-    color:#858b96;
+    color:#858b95;
     font:700 9px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
     letter-spacing:.16em;
   }
@@ -1498,18 +1485,18 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     align-items:center !important;
     justify-content:start !important;
     gap:8px !important;
-    border:1px solid #343840 !important;
+    border:1px solid #363a40 !important;
     border-radius:7px !important;
-    background:#1a1d22 !important;
-    color:#c8ccd3 !important;
+    background:#1b1d20 !important;
+    color:#c8cdd3 !important;
     text-align:left !important;
     box-shadow:none !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-dropzone:hover{
-    border-color:#565c67 !important;
+    border-color:#525864 !important;
     background:#202329 !important;
-    color:#f0f1f3 !important;
+    color:var(--color-ink-50) !important;
     transform:none !important;
   }
 
@@ -1527,7 +1514,7 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
   html.replay-ui-active #controlsCard.replay-mode .replay-dropzone-title{
     min-width:0 !important;
     overflow:hidden !important;
-    color:#d8dbe0 !important;
+    color:#d8dadd !important;
     font-size:11px !important;
     font-weight:620 !important;
     line-height:1.2 !important;
@@ -1559,28 +1546,28 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
   html.replay-ui-active #controlsCard.replay-mode .replay-seek-row input[type="range"]{
     height:3px !important;
     min-width:0 !important;
-    background:#41464f !important;
+    background:#3e4851 !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-seek-row input[type="range"]::-webkit-slider-thumb{
     width:11px !important;
     height:11px !important;
-    border:2px solid #15171b !important;
-    background:#f2f3f5 !important;
-    box-shadow:0 0 0 1px #7d838e !important;
+    border:2px solid var(--color-ink-880) !important;
+    background:var(--color-neutral-100) !important;
+    box-shadow:0 0 0 1px #7f8792 !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-seek-row input[type="range"]::-moz-range-thumb{
     width:9px !important;
     height:9px !important;
-    border:2px solid #15171b !important;
-    background:#f2f3f5 !important;
-    box-shadow:0 0 0 1px #7d838e !important;
+    border:2px solid var(--color-ink-880) !important;
+    background:var(--color-neutral-100) !important;
+    box-shadow:0 0 0 1px #7f8792 !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-seek-label{
     min-width:142px !important;
-    color:#a3a8b1 !important;
+    color:#a3a9b0 !important;
     font-size:10px !important;
     text-align:right !important;
     white-space:nowrap !important;
@@ -1604,18 +1591,18 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     min-height:30px !important;
     border:1px solid transparent !important;
     border-radius:6px !important;
-    color:#aeb3bc !important;
+    color:#aab2bd !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-icon-only:hover:not(:disabled){
-    border-color:#363a42 !important;
-    background:#24272c !important;
-    color:#f2f3f5 !important;
+    border-color:#363a40 !important;
+    background:#24262a !important;
+    color:var(--color-neutral-100) !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-icon-only.replay-icon-btn-start{
-    color:#f2f3f5 !important;
-    background:#2b2f36 !important;
+    color:var(--color-neutral-100) !important;
+    background:#2a3036 !important;
     border-color:#464c57 !important;
   }
 
@@ -1634,21 +1621,21 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     padding:0 7px !important;
     border:1px solid transparent !important;
     border-radius:5px !important;
-    color:#8f949d !important;
+    color:#92969e !important;
     font-size:9px !important;
     font-weight:650 !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-speed-buttons .pill.replay-speed-btn:hover{
-    border-color:#343840 !important;
-    background:#22252a !important;
-    color:#d9dce1 !important;
+    border-color:#363a40 !important;
+    background:#24262a !important;
+    color:#d8dadd !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-speed-buttons .pill.replay-speed-btn.is-active{
     border-color:#4c525d !important;
     background:#292d33 !important;
-    color:#f5f6f7 !important;
+    color:var(--color-neutral-100) !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-speed-buttons .replay-alarm-toggle{
@@ -1664,7 +1651,7 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     height:5px !important;
     flex:0 0 5px !important;
     border-radius:50% !important;
-    background:#656b75 !important;
+    background:#656a72 !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-speed-buttons .replay-alarm-toggle.is-active::before{
@@ -1674,7 +1661,7 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
 
   html.replay-ui-active #controlsCard.replay-mode .replay-speed-buttons .replay-alarm-toggle-count{
     min-width:12px !important;
-    color:#aeb3bc !important;
+    color:#aab2bd !important;
     font-variant-numeric:tabular-nums !important;
     text-align:right !important;
   }
@@ -1705,8 +1692,8 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
 
   html.replay-ui-active #controlsCard.replay-mode .replay-dock-close:hover{
     border-color:#3a3e46 !important;
-    background:#24272c !important;
-    color:#f3f4f6 !important;
+    background:#24262a !important;
+    color:var(--color-neutral-100) !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-dock-minimize{
@@ -1737,8 +1724,8 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
 
   html.replay-ui-active #controlsCard.replay-mode .replay-dock-minimize:hover{
     border-color:#3a3e46 !important;
-    background:#24272c !important;
-    color:#f3f4f6 !important;
+    background:#24262a !important;
+    color:var(--color-neutral-100) !important;
   }
 
   html.replay-ui-active #controlsCard.replay-mode .replay-event-panel:not(.hidden){
@@ -1750,9 +1737,9 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     margin:0 !important;
     padding:12px !important;
     overflow:hidden !important;
-    border:1px solid #383c44 !important;
+    border:1px solid var(--color-ink-600) !important;
     border-radius:9px !important;
-    background:rgba(19,21,25,.98) !important;
+    background:rgba(21,22,24,.98) !important;
     box-shadow:0 18px 48px rgba(0,0,0,.42) !important;
   }
 
@@ -1923,7 +1910,7 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     border-bottom:0 !important;
     border-left:0 !important;
     border-radius:0 !important;
-    background:linear-gradient(180deg,#0b0e13 0%,#101217 42%,#111318 100%) !important;
+    background:linear-gradient(180deg,#0b0e13 0%,#111317 42%,#111318 100%) !important;
     box-shadow:none !important;
     transform:none !important;
   }
@@ -2015,12 +2002,12 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
     display:inline-flex !important;
     align-items:center !important;
     justify-content:center !important;
-    border:1px solid rgba(116,122,132,.48) !important;
+    border:1px solid rgba(119,123,130,.48) !important;
     border-bottom:0 !important;
     border-radius:8px 8px 0 0 !important;
     background:rgba(17,19,23,.94) !important;
     box-shadow:0 -7px 20px rgba(0,0,0,.22) !important;
-    color:#c8ccd3 !important;
+    color:#c8cdd3 !important;
     transform:translateX(-50%) !important;
     -webkit-backdrop-filter:blur(14px) !important;
     backdrop-filter:blur(14px) !important;
@@ -2038,9 +2025,9 @@ html.replay-ui-active body .side-nav-mobile .js-controls-open{
   }
 
   html.replay-ui-active.replay-dock-hidden .replay-dock-restore:hover{
-    border-color:#707783 !important;
-    background:#22252a !important;
-    color:#f3f4f6 !important;
+    border-color:#707680 !important;
+    background:#24262a !important;
+    color:var(--color-neutral-100) !important;
   }
 }
 
@@ -2057,7 +2044,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   padding:4px;
   border:1px solid var(--ui-border);
   border-radius:var(--ui-radius);
-  background:#101113;
+  background:var(--color-ink-940);
 }
 .dashboard-section-tab{
   min-width:0;
@@ -2066,19 +2053,19 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   border:0;
   border-radius:6px;
   background:transparent !important;
-  color:#9297a0;
+  color:#92969e;
   box-shadow:none !important;
   font-size:11px;
   line-height:1;
   font-weight:650;
 }
 .dashboard-section-tab:hover{
-  background:#1b1d21 !important;
+  background:#1b1d20 !important;
   color:#d8dadd;
 }
 .dashboard-section-tab.is-active{
-  background:#e8e9eb !important;
-  color:#121315;
+  background:var(--color-gray-200) !important;
+  color:var(--color-ink-940);
 }
 
 @media (min-width:1101px) and (pointer:fine){
@@ -2212,7 +2199,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
 }
 .comm-v3-links path{
   fill:none;
-  stroke:#3c4046;
+  stroke:#3a3e46;
   stroke-width:1.4;
   vector-effect:non-scaling-stroke;
   transition:stroke .18s ease,opacity .18s ease;
@@ -2225,7 +2212,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   opacity:1;
 }
 .comm-v3-links path.is-standby{
-  stroke:#676d76;
+  stroke:#656a72;
   opacity:.78;
 }
 .comm-v3-links path[data-dashboard-link="stage2-ground"].is-standby{
@@ -2233,7 +2220,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   opacity:.72;
 }
 .comm-v3-links path.is-offline{
-  stroke:#34373c;
+  stroke:var(--color-ink-650);
   opacity:.34;
 }
 .comm-v3-route-label{
@@ -2243,10 +2230,10 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   min-height:18px;
   padding:0 6px;
   align-items:center;
-  border:1px solid #3a3e44;
+  border:1px solid var(--color-ink-600);
   border-radius:4px;
-  background:#15171a;
-  color:#747a83;
+  background:var(--color-ink-880);
+  color:#777b82;
   font-size:6px;
   line-height:1;
   font-weight:700;
@@ -2260,8 +2247,8 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   color:#8cc9a8;
 }
 .comm-v3-route-label.is-standby{
-  border-color:#454a51;
-  color:#8d939b;
+  border-color:#474b51;
+  color:#89909a;
 }
 .comm-v3-route-label.is-stage2-direct.is-standby{
   border-color:#4e6559;
@@ -2293,9 +2280,9 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   box-sizing:border-box;
   flex-direction:column;
   justify-content:center;
-  border:1px solid #3a3e44;
+  border:1px solid var(--color-ink-600);
   border-radius:6px;
-  background:#181a1d;
+  background:var(--color-ink-850);
   color:var(--ui-text-soft);
 }
 .comm-v3-node::before{
@@ -2306,10 +2293,10 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   width:4px;
   height:4px;
   border-radius:50%;
-  background:#626872;
+  background:#60656e;
 }
 .comm-v3-node > span{
-  color:#6e747d;
+  color:#6b7280;
   font-size:7px;
   line-height:1;
   font-weight:700;
@@ -2317,7 +2304,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
 }
 .comm-v3-node > strong{
   margin-top:4px;
-  color:#e0e2e6;
+  color:#dfe1e4;
   font-size:12px;
   line-height:1;
   font-weight:650;
@@ -2325,7 +2312,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
 }
 .comm-v3-node > em{
   margin-top:5px;
-  color:#7b818a;
+  color:#777e87;
   font-size:7px;
   line-height:1;
   font-style:normal;
@@ -2390,7 +2377,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   display:block;
   width:23px;
   height:0;
-  border-top:1px solid #6a7078;
+  border-top:1px solid #676d77;
 }
 .comm-v3-legend i.is-wireless{
   border-top-style:dashed;
@@ -2399,7 +2386,7 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   min-width:0;
   margin-left:auto;
   overflow:hidden;
-  color:#717780;
+  color:#707680;
   font-size:8px;
   font-weight:600;
   letter-spacing:.07em;
@@ -2447,10 +2434,10 @@ body.dashboard-view-active #dashboardView :is(.row-top,.row-bottom).hidden{
   border-left:1px solid var(--ui-divider);
 }
 .comm-v3-metrics > button:hover{
-  background:#191b1e;
+  background:var(--color-ink-850);
 }
 .comm-v3-metrics > button.is-active{
-  background:#1d1f22;
+  background:#1b1d20;
 }
 .comm-v3-metrics small{
   grid-column:1/-1;
@@ -2700,8 +2687,8 @@ body.single-stage-mission .pyro-channel-grid{
 .firmware-update-settings-note{
   margin-top:12px;
   padding-top:12px;
-  border-top:1px solid var(--ui-divider, #303238);
-  color:#858a93;
+  border-top:1px solid var(--ui-divider, var(--color-ink-700));
+  color:#858b95;
   font-size:11px;
   line-height:1.55;
 }
@@ -2713,10 +2700,10 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-dialog{
   width:min(520px, calc(100vw - 48px)) !important;
-  max-width:520px !important;
-  border-color:#35383d !important;
+  max-width:520px;
+  border-color:var(--color-ink-650) !important;
   border-radius:8px !important;
-  background:#151618 !important;
+  background:var(--color-ink-900) !important;
   box-shadow:0 26px 80px rgba(0,0,0,.58) !important;
 }
 .firmware-update-header{
@@ -2741,13 +2728,13 @@ body.single-stage-mission .pyro-channel-grid{
   flex-basis:32px !important;
   border:0 !important;
   background:transparent !important;
-  color:#8d929a !important;
+  color:#89909a !important;
   font-size:24px !important;
-  line-height:30px !important;
+  line-height:30px;
 }
 .firmware-update-header .flash-role-config-close:hover{
   background:#202226 !important;
-  color:#e5e7ea !important;
+  color:var(--color-gray-200) !important;
 }
 .firmware-update-body{
   padding:18px 26px 20px;
@@ -2759,7 +2746,7 @@ body.single-stage-mission .pyro-channel-grid{
   gap:16px;
   margin-bottom:12px;
   padding-bottom:12px;
-  border-bottom:1px solid #2b2e32;
+  border-bottom:1px solid #2c2e32;
   color:#777e87;
   font-size:10px;
   font-weight:620;
@@ -2777,27 +2764,27 @@ body.single-stage-mission .pyro-channel-grid{
   gap:3px;
   margin-bottom:12px;
   padding:3px;
-  border:1px solid #303339;
+  border:1px solid var(--color-ink-700);
   border-radius:6px;
-  background:#101113;
+  background:var(--color-ink-940);
 }
 .firmware-update-target button{
   min-height:34px;
   border:0;
   border-radius:4px;
   background:transparent;
-  color:#818791;
+  color:#7f8792;
   font-size:10px;
   font-weight:700;
   letter-spacing:.05em;
 }
 .firmware-update-target button:hover:not(:disabled){
-  color:#d9dce0;
+  color:#d9dde2;
   background:#1b1d20;
 }
 .firmware-update-target button.is-active{
-  background:#e4e6e9;
-  color:#17191c;
+  background:var(--color-gray-200);
+  color:var(--color-ink-880);
 }
 .firmware-update-target button:disabled{
   opacity:.3;
@@ -2811,34 +2798,34 @@ body.single-stage-mission .pyro-channel-grid{
   justify-content:flex-start;
   gap:12px;
   padding:15px 16px;
-  border:1px dashed #484c53;
+  border:1px dashed #474b51;
   border-radius:6px;
-  background:#111214;
-  color:#91969f;
+  background:var(--color-ink-940);
+  color:#92969e;
   box-sizing:border-box;
   box-shadow:none;
   transition:border-color .15s ease, background .15s ease;
 }
 .firmware-update-dropzone:hover,
 .firmware-update-dropzone.is-dragging{
-  border-color:#b9bdc3;
-  background:#181a1d;
+  border-color:#b9bec4;
+  background:var(--color-ink-850);
 }
 .firmware-update-dropzone strong{
-  color:#e7e8ea;
+  color:var(--color-gray-200);
   font-size:12px;
   font-weight:650;
 }
 .firmware-update-dropzone > span:last-child{
   margin-left:auto;
-  color:#747a83;
+  color:#777b82;
   font-size:9px;
   line-height:1.35;
   text-align:right;
 }
 .firmware-update-drop-kicker{
   flex:0 0 auto;
-  color:#767c86;
+  color:#777e87;
   font-family:var(--font-mono, ui-monospace, monospace);
   font-size:8px;
   font-weight:700;
@@ -2852,7 +2839,7 @@ body.single-stage-mission .pyro-channel-grid{
   margin-top:10px;
   padding:11px 0;
   border:0;
-  border-bottom:1px solid #2b2e32;
+  border-bottom:1px solid #2c2e32;
   border-radius:0;
   background:transparent;
 }
@@ -2867,7 +2854,7 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-file-card strong{
   overflow:hidden;
-  color:#e8e9eb;
+  color:var(--color-gray-200);
   font-size:12px;
   font-weight:650;
   text-overflow:ellipsis;
@@ -2875,7 +2862,7 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-file-label,
 .firmware-update-file-meta{
-  color:#858b94;
+  color:#858b95;
   font-size:10px;
 }
 .firmware-update-file-meta{
@@ -2904,14 +2891,14 @@ body.single-stage-mission .pyro-channel-grid{
   height:7px;
   margin-top:4px;
   border-radius:50%;
-  background:#686e77;
+  background:#676d77;
 }
 .firmware-update-check > div{
   min-width:0;
 }
 .firmware-update-check strong{
   display:block;
-  color:#d9dbdf;
+  color:#d8dadd;
   font-size:10px;
   font-weight:650;
 }
@@ -2919,7 +2906,7 @@ body.single-stage-mission .pyro-channel-grid{
   display:block;
   overflow:hidden;
   margin-top:2px;
-  color:#747a84;
+  color:#777b82;
   font-size:9px;
   line-height:1.35;
   text-overflow:ellipsis;
@@ -2937,8 +2924,8 @@ body.single-stage-mission .pyro-channel-grid{
   border-color:transparent;
 }
 .firmware-update-check.is-ready .firmware-update-check-dot{
-  background:#37d878;
-  box-shadow:0 0 10px rgba(55,216,120,.28);
+  background:#35d47a;
+  box-shadow:0 0 10px rgba(53,212,122,.28);
 }
 .firmware-update-check.is-ready b{
   color:#72d79a;
@@ -2947,8 +2934,8 @@ body.single-stage-mission .pyro-channel-grid{
   min-height:16px;
   margin-top:13px;
   padding-top:12px;
-  border-top:1px solid #2b2e32;
-  color:#8f959e;
+  border-top:1px solid #2c2e32;
+  color:#8d969f;
   font-size:10px;
   line-height:1.5;
 }
@@ -2986,7 +2973,7 @@ body.single-stage-mission .pyro-channel-grid{
   display:none !important;
 }
 .firmware-update-confirm-kicker{
-  color:#8f969f;
+  color:#8d969f;
   font-family:var(--font-mono, ui-monospace, monospace);
   font-size:9px;
   font-weight:750;
@@ -2995,13 +2982,13 @@ body.single-stage-mission .pyro-channel-grid{
 .firmware-update-confirm-view > strong{
   display:block;
   margin-top:9px;
-  color:#f0f1f3;
+  color:var(--color-ink-50);
   font-size:19px;
   font-weight:650;
 }
 .firmware-update-confirm-view > p{
   margin:8px 0 0;
-  color:#9298a1;
+  color:#92969e;
   font-size:11px;
   line-height:1.55;
 }
@@ -3009,13 +2996,13 @@ body.single-stage-mission .pyro-channel-grid{
   display:grid;
   grid-template-columns:.8fr 1fr 1.4fr;
   margin-top:18px;
-  border-top:1px solid #30343a;
-  border-bottom:1px solid #30343a;
+  border-top:1px solid #30343b;
+  border-bottom:1px solid #30343b;
 }
 .firmware-update-confirm-summary > div{
   min-width:0;
   padding:12px 10px;
-  border-right:1px solid #30343a;
+  border-right:1px solid #30343b;
 }
 .firmware-update-confirm-summary > div:first-child{
   padding-left:0;
@@ -3029,7 +3016,7 @@ body.single-stage-mission .pyro-channel-grid{
   display:block;
 }
 .firmware-update-confirm-summary span{
-  color:#757b85;
+  color:#777e87;
   font-size:9px;
   font-weight:700;
   letter-spacing:.09em;
@@ -3037,7 +3024,7 @@ body.single-stage-mission .pyro-channel-grid{
 .firmware-update-confirm-summary strong{
   overflow:hidden;
   margin-top:7px;
-  color:#e4e6e9;
+  color:var(--color-gray-200);
   font-size:11px;
   font-weight:650;
   text-overflow:ellipsis;
@@ -3049,7 +3036,7 @@ body.single-stage-mission .pyro-channel-grid{
   border:0;
   border-radius:0;
   background:transparent;
-  color:#858c95;
+  color:#858b95;
   font-size:10px;
   line-height:1.5;
 }
@@ -3061,17 +3048,17 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-confirm-actions button{
   min-height:42px;
-  border:1px solid #3c4047;
+  border:1px solid #3a3e46;
   border-radius:5px;
-  background:#24272b;
-  color:#e8e9eb;
+  background:#24262a;
+  color:var(--color-gray-200);
   font-size:12px;
   font-weight:650;
 }
 .firmware-update-confirm-actions button:last-child{
-  border-color:#e5e7ea;
-  background:#e5e7ea;
-  color:#17181a;
+  border-color:var(--color-gray-200);
+  background:var(--color-gray-200);
+  color:var(--color-ink-880);
 }
 .firmware-update-blocked-view{
   display:block;
@@ -3089,13 +3076,13 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-blocked-view > strong{
   margin-top:10px;
-  color:#eceef0;
+  color:var(--color-neutral-150);
   font-size:18px;
   font-weight:650;
 }
 .firmware-update-blocked-view > p{
   margin:7px 0 0;
-  color:#8e949d;
+  color:#8d969f;
   font-size:11px;
 }
 .firmware-update-blocked-view ul{
@@ -3118,10 +3105,10 @@ body.single-stage-mission .pyro-channel-grid{
   align-self:flex-end;
   min-width:132px;
   min-height:42px;
-  border:1px solid #43474e;
+  border:1px solid #474b51;
   border-radius:5px;
   background:#25282d;
-  color:#eceef0;
+  color:var(--color-neutral-150);
   font-size:12px;
   font-weight:650;
 }
@@ -3142,7 +3129,7 @@ body.single-stage-mission .pyro-channel-grid{
 .firmware-update-progress-heading h2{
   min-width:0;
   margin:0;
-  color:#f5f6f7;
+  color:var(--color-neutral-100);
   font-size:20px;
   line-height:1.25;
   font-weight:650;
@@ -3150,7 +3137,7 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-progress-heading strong{
   flex:0 0 auto;
-  color:#f0f1f3;
+  color:var(--color-ink-50);
   font-size:30px;
   line-height:1;
   font-weight:350;
@@ -3158,7 +3145,7 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-progress-file{
   margin:16px 0 13px;
-  color:#aeb3ba;
+  color:#aeb2b8;
   font-size:12px;
   line-height:1.35;
   font-weight:550;
@@ -3167,14 +3154,14 @@ body.single-stage-mission .pyro-channel-grid{
   height:5px;
   overflow:hidden;
   border-radius:2px;
-  background:#2a2d31;
+  background:#2c2e32;
 }
 .firmware-update-progress-track i{
   display:block;
   width:0;
   height:100%;
   border-radius:inherit;
-  background:#e9ebee;
+  background:var(--color-gray-200);
   transition:width .16s linear, background-color .16s ease;
 }
 .firmware-update-progress-meta{
@@ -3183,7 +3170,7 @@ body.single-stage-mission .pyro-channel-grid{
   justify-content:space-between;
   gap:16px;
   margin-top:11px;
-  color:#9da3ab;
+  color:#9ca3af;
   font-size:11px;
   line-height:1.35;
   font-weight:560;
@@ -3193,13 +3180,13 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-progress-meta strong{
   margin-left:4px;
-  color:#c6c9ce;
+  color:#c5c8ce;
   font-weight:560;
   font-variant-numeric:tabular-nums;
 }
 .firmware-update-progress-meta > span:last-child{
   flex:0 0 auto;
-  color:#c6c9ce;
+  color:#c5c8ce;
   font-variant-numeric:tabular-nums;
 }
 .firmware-update-progress-estimate{
@@ -3216,7 +3203,7 @@ body.single-stage-mission .pyro-channel-grid{
 }
 .firmware-update-progress-estimate strong{
   flex:0 0 auto;
-  color:#e3e5e8;
+  color:var(--color-gray-200);
   font-size:12px;
   font-weight:560;
   letter-spacing:0;
@@ -3226,7 +3213,7 @@ body.single-stage-mission .pyro-channel-grid{
   margin-top:18px;
   margin-bottom:0;
   padding-top:16px;
-  border-top:1px solid #2b2e32;
+  border-top:1px solid #2c2e32;
   color:#777e87;
   font-size:11px;
   line-height:1.5;
@@ -3251,22 +3238,22 @@ body.firmware-update-locked #firmwareUpdateOverlay{
 
 /* Dual-stage gyro zero confirmation. */
 html body #gyroZeroOverlay{
-  align-items:center !important;
-  justify-content:center !important;
+  align-items:center;
+  justify-content:center;
   padding:24px !important;
 }
 html body #gyroZeroOverlay > .gyro-zero-dialog{
   width:min(560px, calc(100vw - 48px)) !important;
   max-width:560px !important;
-  min-width:0 !important;
+  min-width:0;
   min-height:0 !important;
-  height:auto !important;
+  height:auto;
   margin:auto !important;
   padding:26px !important;
-  border:1px solid #383b41 !important;
+  border:1px solid var(--color-ink-600) !important;
   border-radius:8px !important;
-  background:#17181a !important;
-  color:#f1f2f4 !important;
+  background:var(--color-ink-880) !important;
+  color:var(--color-ink-50) !important;
   box-shadow:0 24px 70px rgba(0,0,0,.5) !important;
   overflow:hidden !important;
   text-align:left !important;
@@ -3281,65 +3268,31 @@ html body #gyroZeroOverlay > .gyro-zero-dialog::after{
   align-items:baseline;
   gap:14px;
   padding-bottom:18px;
-  border-bottom:1px solid #303238;
+  border-bottom:1px solid var(--color-ink-700);
 }
 .gyro-zero-kicker{
-  color:#8c929c;
+  color:#89909a;
   font:700 10px/1 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
   letter-spacing:.14em;
 }
 html body #gyroZeroOverlay .confirm-title{
   margin:0 !important;
-  color:#f4f5f6 !important;
-  font-size:22px !important;
+  color:var(--color-neutral-100) !important;
+  font-size:22px;
   font-weight:700 !important;
   line-height:1.2 !important;
   text-align:left !important;
 }
 html body #gyroZeroOverlay .confirm-text{
   margin:20px 0 0 !important;
-  color:#b8bcc3 !important;
-  font-size:14px !important;
+  color:#b9bec4 !important;
+  font-size:14px;
   line-height:1.65 !important;
   text-align:left !important;
 }
 html body #gyroZeroOverlay .confirm-text strong{
-  color:#f3f4f6 !important;
+  color:var(--color-neutral-100) !important;
   font-weight:700 !important;
-}
-.gyro-zero-stage-guide{
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:10px;
-  margin-top:18px;
-}
-.gyro-zero-stage-guide > div{
-  display:grid;
-  grid-template-columns:1fr auto;
-  grid-template-rows:auto auto;
-  gap:5px 12px;
-  padding:15px 16px;
-  border:1px solid #34373d;
-  border-radius:6px;
-  background:#1d1f22;
-}
-.gyro-zero-stage-guide span{
-  color:#aeb2ba;
-  font-size:12px;
-  font-weight:700;
-  letter-spacing:.08em;
-}
-.gyro-zero-stage-guide strong{
-  grid-row:1 / 3;
-  grid-column:2;
-  align-self:center;
-  color:#f2f3f5;
-  font-size:24px;
-  font-weight:500;
-}
-.gyro-zero-stage-guide small{
-  color:#747a84;
-  font-size:11px;
 }
 .gyro-zero-note{
   margin-top:16px;
@@ -3351,7 +3304,7 @@ html body #gyroZeroOverlay .gyro-zero-actions{
   display:grid !important;
   grid-template-columns:1fr 2fr;
   gap:10px !important;
-  width:100% !important;
+  width:100%;
   margin:22px 0 0 !important;
 }
 html body #gyroZeroOverlay .gyro-zero-actions button{
@@ -3368,14 +3321,14 @@ html body #gyroZeroOverlay .gyro-zero-actions button{
   text-decoration:none !important;
 }
 html body #gyroZeroOverlay .gyro-zero-actions .confirm-cancel{
-  border:1px solid #383b41 !important;
-  background:#222428 !important;
-  color:#c4c7cd !important;
+  border:1px solid var(--color-ink-600) !important;
+  background:#202226 !important;
+  color:#c5c8ce !important;
 }
 html body #gyroZeroOverlay .gyro-zero-actions .loadcell-primary{
-  border:1px solid #d1d3d6 !important;
-  background:#e7e8ea !important;
-  color:#17181a !important;
+  border:1px solid #d0d2d6 !important;
+  background:var(--color-gray-200) !important;
+  color:var(--color-ink-880) !important;
 }
 html body #gyroZeroOverlay .gyro-zero-actions button:disabled{
   cursor:wait !important;
@@ -3398,15 +3351,12 @@ html body #gyroZeroOverlay .gyro-zero-actions button:disabled{
     display:block;
     margin-bottom:8px;
   }
-  .gyro-zero-stage-guide{
-    grid-template-columns:1fr;
-  }
   html body #gyroZeroOverlay .gyro-zero-actions{
-    grid-template-columns:1fr !important;
+    grid-template-columns:1fr;
   }
   .firmware-update-dialog{
     width:calc(100vw - 28px) !important;
-    max-width:none !important;
+    max-width:none;
     border-radius:10px !important;
   }
   .firmware-update-header{
@@ -3443,7 +3393,7 @@ html body #gyroZeroOverlay .gyro-zero-actions button:disabled{
   .firmware-update-confirm-summary > div:last-child{
     padding:11px 0;
     border-right:0;
-    border-bottom:1px solid #2e3136;
+    border-bottom:1px solid #2d3035;
   }
   .firmware-update-confirm-summary > div:last-child{
     border-bottom:0;
@@ -3470,16 +3420,16 @@ html body #gyroZeroOverlay .gyro-zero-actions button:disabled{
   gap:18px;
   width:100%;
   padding:8px;
-  border:1px solid #30343a;
+  border:1px solid #30343b;
   border-radius:10px;
-  background:#111316;
+  background:#111317;
 }
 .hardware-target-selector[hidden]{
   display:none !important;
 }
 .hardware-target-label{
   padding-left:10px;
-  color:#8f949d;
+  color:#92969e;
   font-size:12px;
   font-weight:700;
   letter-spacing:.08em;
@@ -3496,18 +3446,18 @@ html body #gyroZeroOverlay .gyro-zero-actions button:disabled{
   border:0;
   border-radius:7px;
   background:transparent;
-  color:#8e939c;
+  color:#8d969f;
   font:700 13px/1 var(--font-sans, sans-serif);
   letter-spacing:.06em;
   cursor:pointer;
 }
 .hardware-target-tabs button:hover{
-  background:#1b1e22;
+  background:#1b1d20;
   color:#d8dadd;
 }
 .hardware-target-tabs button.is-active{
-  background:#e5e6e8;
-  color:#17181a;
+  background:var(--color-gray-200);
+  color:var(--color-ink-880);
 }
 .hardware-target-tabs button:disabled{
   cursor:default;
@@ -3522,12 +3472,12 @@ html body #gyroZeroOverlay .gyro-zero-actions button:disabled{
   margin:4px 0 2px;
 }
 html:not(.phone-landscape-layout) body #rebootConfirmOverlay .hardware-target-selector{
-  grid-column:1 / -1 !important;
-  grid-row:3 !important;
+  grid-column:1 / -1;
+  grid-row:3;
   margin-top:14px !important;
 }
 html:not(.phone-landscape-layout) body #rebootConfirmOverlay #rebootConfirmActions{
-  grid-row:4 !important;
+  grid-row:4;
 }
 
 /* Sequence timer: use a quiet, humanist display face instead of the heavy

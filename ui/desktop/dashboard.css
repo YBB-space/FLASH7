@@ -36,7 +36,7 @@
     align-items:center !important;
     border:0 !important;
     border-bottom:1px solid var(--ui-divider) !important;
-    background:#191a1d !important;
+    background:var(--color-ink-850) !important;
   }
   body.dashboard-view-active #dashboardView .motor-card > .quick-data-body{
     min-height:0 !important;
@@ -68,7 +68,7 @@
     box-shadow:none !important;
   }
   body.dashboard-view-active #dashboardView .stage-overview-panel .stage-telemetry-card.is-selected{
-    border-color:#555a63 !important;
+    border-color:#525864 !important;
     background:#15181d !important;
   }
   body.dashboard-view-active #dashboardView .stage-telemetry-metrics > span,
@@ -93,7 +93,7 @@
     min-width:0;
     min-height:0;
     height:100%;
-    background:#151618;
+    background:var(--color-ink-900);
   }
   body.dashboard-view-active #dashboardView .stage-selected-primary{
     display:grid;
@@ -101,7 +101,7 @@
     min-width:0;
     min-height:0;
     border-right:1px solid var(--ui-divider);
-    background:#17181a;
+    background:var(--color-ink-880);
   }
   body.dashboard-view-active #dashboardView .stage-selected-primary-item{
     display:flex;
@@ -137,7 +137,7 @@
   }
   body.dashboard-view-active #dashboardView .stage-selected-primary-value strong{
     overflow:hidden;
-    color:#f2f3f5;
+    color:var(--color-neutral-100);
     font-size:28px;
     font-weight:540;
     line-height:1;
@@ -146,7 +146,7 @@
   }
   body.dashboard-view-active #dashboardView .stage-selected-primary-value i,
   body.dashboard-view-active #dashboardView .stage-selected-detail-value i{
-    color:#8f959e;
+    color:#8d969f;
     font-size:9px;
     font-style:normal;
     font-weight:560;
@@ -193,7 +193,7 @@
     white-space:nowrap;
   }
   body.dashboard-view-active #dashboardView .stage-selected-detail-value strong{
-    color:#e3e5e8;
+    color:var(--color-gray-200);
     font-size:15px;
     font-weight:560;
     line-height:1;
@@ -208,7 +208,7 @@
     .stage-selected-primary-value strong,
     .stage-selected-detail-value strong
   ){
-    color:#8a9099;
+    color:#89909a;
   }
 
   /* Charts keep the data prominent and remove unnecessary badge-shaped chrome. */
@@ -282,8 +282,8 @@
    */
   html:not(.phone-landscape-layout) body #settingsOverlay > .settings-dialog{
     width:min(1000px,calc(100vw - 64px)) !important;
-    max-width:1000px !important;
-    height:min(720px,calc(100dvh - 64px)) !important;
+    max-width:1000px;
+    height:min(720px,calc(100dvh - 64px));
     border-radius:var(--ui-radius) !important;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-body{
@@ -297,8 +297,8 @@
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-nav-title{
     margin:1px 0 9px !important;
     color:var(--ui-faint) !important;
-    font-size:9px !important;
-    font-weight:700 !important;
+    font-size:9px;
+    font-weight:700;
     letter-spacing:.16em !important;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-nav-btn{
@@ -310,15 +310,15 @@
     padding:0 8px 2px 0 !important;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel{
-    min-width:0 !important;
+    min-width:0;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel > .settings-group:not(.fw-info-group):not(.flash-link-settings-group){
-    margin:0 !important;
+    margin:0;
     padding:0 0 18px !important;
     border:0 !important;
-    border-radius:0 !important;
+    border-radius:0;
     background:transparent !important;
-    box-shadow:none !important;
+    box-shadow:none;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel > .settings-group:not(.fw-info-group):not(.flash-link-settings-group) + .settings-group{
     padding-top:19px !important;
@@ -327,29 +327,29 @@
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-group-title{
     margin:0 0 8px !important;
     color:var(--ui-muted) !important;
-    font-size:9px !important;
-    line-height:1 !important;
-    font-weight:700 !important;
+    font-size:9px;
+    line-height:1;
+    font-weight:700;
     letter-spacing:.14em !important;
-    text-transform:uppercase !important;
+    text-transform:uppercase;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel > .settings-group:not(.fw-info-group):not(.flash-link-settings-group) .settings-row{
     min-height:56px !important;
     padding:10px 2px !important;
-    align-items:center !important;
-    border-bottom:1px solid #25272b !important;
+    align-items:center;
+    border-bottom:1px solid #24262a !important;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel > .settings-group:not(.fw-info-group):not(.flash-link-settings-group) .settings-row:last-child{
     border-bottom:0 !important;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel > .settings-group:not(.fw-info-group):not(.flash-link-settings-group) .settings-label{
-    font-size:12px !important;
-    font-weight:600 !important;
+    font-size:12px;
+    font-weight:600;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay .settings-panel > .settings-group:not(.fw-info-group):not(.flash-link-settings-group) .hint-mini{
     margin-top:4px !important;
-    font-size:9px !important;
-    line-height:1.4 !important;
+    font-size:9px;
+    line-height:1.4;
   }
   html:not(.phone-landscape-layout) body #settingsOverlay :is(
     .settings-select,

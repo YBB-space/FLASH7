@@ -14,7 +14,7 @@
     box-sizing:border-box !important;width:min(350px,100%) !important;min-width:0 !important;max-width:none !important;
     height:auto !important;min-height:0 !important;max-height:100% !important;margin:0 !important;padding:16px !important;gap:0 !important;
     overflow:auto !important;overscroll-behavior:contain;transform:none !important;
-    border:1px solid #35383d !important;border-radius:10px !important;background:#151618 !important;color:#eef0f3 !important;
+    border:1px solid var(--color-ink-650) !important;border-radius:10px !important;background:var(--color-ink-900) !important;color:var(--color-ink-50) !important;
     box-shadow:none !important;text-align:left !important;scrollbar-width:thin;scrollbar-color:#ffffff30 transparent;
   }
   .side-modal:not(#_):not(#_) > :first-child > *{flex-shrink:0 !important}
@@ -25,17 +25,17 @@
   .side-modal-icon{display:block;position:absolute;top:17px;left:16px;width:26px;height:26px;fill:none;stroke:#c8cdd3;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
   .side-modal:not(#_):not(#_) :is(.settings-header,.launcher-header,.connection-guide-header,.mobile-chart-picker-head,.flash-role-config-header,.replay-link-status-head,.replay-hud-live-head){display:contents !important}
   .side-modal:not(#_):not(#_) :is(.confirm-title,.disconnect-title,.brownout-warning-title,.ws-alert-title,.settings-title,.launcher-title,.mobile-chart-picker-title,.flash-role-config-title,.connection-guide-header h2,.replay-link-status-head h2,.replay-hud-live-head h2,.replay-legacy-protocol-title){
-    display:block !important;min-height:0 !important;height:auto !important;margin:0 !important;padding:0 0 0 38px !important;border:0 !important;background:transparent !important;color:#eef0f3 !important;
+    display:block !important;min-height:0 !important;height:auto !important;margin:0 !important;padding:0 0 0 38px !important;border:0 !important;background:transparent !important;color:var(--color-ink-50) !important;
     font-size:17px !important;font-weight:600 !important;line-height:28px !important;letter-spacing:-.02em !important;text-align:left !important;
   }
   .side-modal:not(#_):not(#_) :is(.confirm-text,.disconnect-text,.brownout-warning-text,.ws-alert-text,.confirm-note,.launcher-note,.connection-sheet-desc,.connection-sheet-note,.agent-help-intro,.flash-role-config-copy,.replay-legacy-protocol-copy,.replay-legacy-protocol-file){
     max-width:none !important;margin:12px 0 0 !important;padding:0 !important;border:0 !important;background:transparent !important;color:#a8adb3 !important;
     font-size:12px !important;font-weight:400 !important;line-height:1.6 !important;letter-spacing:-.01em !important;text-align:left !important;word-break:keep-all;
   }
-  .side-modal:not(#_):not(#_) :is(.confirm-text,.disconnect-text,.confirm-note) strong{color:#dfe3e7 !important;font-weight:600 !important}
+  .side-modal:not(#_):not(#_) :is(.confirm-text,.disconnect-text,.confirm-note) strong{color:#dfe1e4 !important;font-weight:600 !important}
   .side-modal:not(#_):not(#_) :is(.settings-header,.launcher-header) + :is(.launcher-note,.connection-sheet-body){margin-top:0 !important}
   .side-modal:not(#_):not(#_) :is(.brownout-warning-check,.mission-arm-risk-stage){
-    margin:12px 0 0 !important;padding:10px 12px !important;border:1px solid #35383d !important;border-radius:6px !important;background:#1b1d20 !important;
+    margin:12px 0 0 !important;padding:10px 12px !important;border:1px solid var(--color-ink-650) !important;border-radius:6px !important;background:#1b1d20 !important;
     color:#c8cdd3 !important;font-size:11px !important;line-height:1.5 !important;text-align:left !important;
   }
   .side-modal:not(#_):not(#_) .mission-arm-risk-stage{color:#ef7180 !important}
@@ -55,7 +55,7 @@
   :is(.side-modal,#controlCenterPanel.is-detail #controlCenterContent .control-center-surface):not(#_):not(#_) :is(.brownout-warning-confirm,.connection-sheet-primary,.connection-guide-action,.replay-legacy-protocol-continue,.launcher-auto-btn,.ws-alert-close-btn){margin-top:16px !important}
   :is(.side-modal,#controlCenterPanel.is-detail #controlCenterContent .control-center-surface):not(#_):not(#_) button:disabled{opacity:.45 !important}
   :is(.side-modal,#controlCenterPanel.is-detail #controlCenterContent .control-center-surface):not(#_):not(#_):not(#_) button:is(#rebootConfirmBtn,.longpress-btn,.pyro-hold-button,.stage2-early-apogee-eject,.launcher-auto-btn,#exportLeaveConfirm,#launcherAutoConfirm,#dataResetHoldBtn,#flashLinkIdentityResetConfirm){
-    border-color:#b23a45 !important;background:#b23a45 !important;color:#fff !important;
+    border-color:#b23a45 !important;background:#b23a45 !important;color:var(--color-white) !important;
   }
   :is(.side-modal,#controlCenterPanel.is-detail #controlCenterContent .control-center-surface):not(#_):not(#_):not(#_) button:is(.confirm-cancel,.force-cancel-link,.flash-role-config-secondary,.is-secondary,.data-reset-cancel,#mobileChartPickerReset,#dataDownloadConfirmCancel){
     position:static !important;order:9;display:flex !important;align-items:center !important;justify-content:center !important;width:100% !important;height:auto !important;min-height:34px !important;
@@ -70,7 +70,7 @@
     border:0 !important;border-radius:6px !important;background:transparent !important;color:#a8adb3 !important;box-shadow:none !important;font-size:0 !important;line-height:1.4 !important;text-align:center !important;
   }
   .side-modal:not(#_):not(#_) :is(.settings-close-btn,.launcher-close-btn,.connection-guide-close,.mobile-chart-picker-close,.replay-link-status-close,.replay-hud-live-close,.flash-role-config-close)::after{content:"닫기" !important;font-size:12px !important}
-  .side-modal:not(#_):not(#_) :is(.settings-close-btn,.launcher-close-btn,.connection-guide-close,.mobile-chart-picker-close,.replay-link-status-close,.replay-hud-live-close,.flash-role-config-close):hover{color:#eee !important;text-decoration:underline !important}
+  .side-modal:not(#_):not(#_) :is(.settings-close-btn,.launcher-close-btn,.connection-guide-close,.mobile-chart-picker-close,.replay-link-status-close,.replay-hud-live-close,.flash-role-config-close):hover{color:var(--color-neutral-150) !important;text-decoration:underline !important}
   .side-modal:not(#_):not(#_) :is(.settings-close-btn,.launcher-close-btn,.connection-guide-close,.mobile-chart-picker-close,.replay-link-status-close,.replay-hud-live-close,.flash-role-config-close) > *{display:none !important}
   .side-modal:not(#_):not(#_) .lockout-close{display:none !important}
 
@@ -87,22 +87,22 @@
   .side-modal:not(#_):not(#_) .launcher-arrow-btn{width:100% !important;min-width:0 !important;height:46px !important;border-radius:6px !important}
   .side-modal:not(#_):not(#_) .launcher-auto-row{width:100% !important;margin:0 !important;padding:0 !important}
   .side-modal:not(#_):not(#_) .inspection-footer{margin-top:16px !important;padding-top:12px !important;border-top:1px solid #ffffff14 !important}
-  .side-modal:not(#_):not(#_) .agent-help-detail{margin:0 !important;padding:12px !important;border:1px solid #35383d !important;border-radius:6px !important;background:#1b1d20 !important;font-size:12px !important}
+  .side-modal:not(#_):not(#_) .agent-help-detail{margin:0 !important;padding:12px !important;border:1px solid var(--color-ink-650) !important;border-radius:6px !important;background:#1b1d20 !important;font-size:12px !important}
   .side-modal:not(#_):not(#_) .mobile-chart-picker-grid{display:grid !important;grid-template-columns:1fr 1fr !important;gap:2px 12px !important}
-  .side-modal:not(#_):not(#_) .mobile-chart-option{display:flex !important;align-items:center !important;gap:8px !important;min-height:30px !important;padding:0 !important;color:#dfe3e7 !important;font-size:12px !important}
-  .side-modal:not(#_):not(#_) .mobile-chart-option input{margin:0 !important;accent-color:var(--chart-color,#eee)}
-  .side-modal:not(#_):not(#_) .agent-help-summary{margin:0 0 8px !important;padding:9px 12px !important;border-radius:6px !important;font-size:12px !important;line-height:1.5 !important}
+  .side-modal:not(#_):not(#_) .mobile-chart-option{display:flex !important;align-items:center !important;gap:8px !important;min-height:30px !important;padding:0 !important;color:#dfe1e4 !important;font-size:12px !important}
+  .side-modal:not(#_):not(#_) .mobile-chart-option input{margin:0 !important;accent-color:var(--chart-color,var(--color-neutral-150))}
+  .side-modal:not(#_):not(#_) .agent-help-summary{margin:0 0 8px !important;padding:9px 12px !important;border-radius:6px !important;font-size:12px !important;line-height:1.5}
   .side-modal:not(#_):not(#_) .sequence-condition-row{display:flex !important;align-items:center !important;gap:12px !important;min-height:32px;border-top:1px solid #ffffff12;color:#a8adb3 !important;font-size:12px !important}
   .side-modal:not(#_):not(#_) .sequence-condition-row:first-child{border-top:0}
   .side-modal:not(#_):not(#_) .sequence-condition-dot{display:none !important}
   .side-modal:not(#_):not(#_) .sequence-condition-value{margin-left:auto;color:#ef7180 !important;text-align:right}
-  .side-modal:not(#_):not(#_) .sequence-condition-row.is-ok .sequence-condition-value{color:#eef0f3 !important}
+  .side-modal:not(#_):not(#_) .sequence-condition-row.is-ok .sequence-condition-value{color:var(--color-ink-50) !important}
   .side-modal:not(#_):not(#_) .mission-standby-review-grid{display:block !important;margin:12px 0 0 !important}
   .side-modal:not(#_):not(#_) .mission-standby-review-grid > div{display:flex !important;align-items:baseline !important;justify-content:space-between !important;gap:14px !important;min-height:0 !important;padding:7px 0 !important;border:0 !important;border-top:1px solid #ffffff12 !important}
   .side-modal:not(#_):not(#_) .mission-standby-review-grid span{flex:0 0 auto !important;color:#a8adb3 !important;font-size:11px !important;white-space:nowrap}
-  .side-modal:not(#_):not(#_) .mission-standby-review-grid strong{color:#eef0f3 !important;font-size:11px !important;font-weight:600 !important;line-height:1.5 !important;text-align:right !important;word-break:keep-all}
+  .side-modal:not(#_):not(#_) .mission-standby-review-grid strong{color:var(--color-ink-50) !important;font-size:11px !important;font-weight:600 !important;line-height:1.5 !important;text-align:right !important;word-break:keep-all}
   .side-modal:not(#_):not(#_) .stage2-early-apogee-heading{margin:0 !important;padding:0 !important;border:0 !important}
-  .side-modal:not(#_):not(#_) .stage2-early-apogee-status{display:block !important;margin:12px 0 0 !important;padding:2px 12px !important;border:1px solid #35383d !important;border-radius:6px !important;background:#1b1d20 !important}
+  .side-modal:not(#_):not(#_) .stage2-early-apogee-status{display:block !important;margin:12px 0 0 !important;padding:2px 12px !important;border:1px solid var(--color-ink-650) !important;border-radius:6px !important;background:#1b1d20 !important}
   .side-modal:not(#_):not(#_) .stage2-early-apogee-status > div{display:flex !important;align-items:baseline !important;justify-content:space-between !important;gap:12px !important;padding:7px 0 !important;border:0 !important}
   .side-modal:not(#_):not(#_) .stage2-early-apogee-status > div + div{border-top:1px solid #ffffff12 !important}
   .side-modal:not(#_):not(#_) .stage2-early-apogee-status strong{margin:0 !important;font-size:12px !important;white-space:nowrap}
@@ -117,10 +117,10 @@
   .side-modal:not(#_):not(#_) .ignition-warning-illustration{width:100% !important;height:auto !important;max-height:none !important;margin:12px 0 0 !important;border-radius:6px !important;overflow:hidden !important}
   .side-modal:not(#_):not(#_) .ignition-warning-illustration img{display:block !important;position:static !important;width:100% !important;height:auto !important;max-height:none !important;object-fit:contain !important;transform:none !important}
   #controlCenterPanel.is-detail #controlCenterContent #dataResetConfirmOverlay:not(#_) .mobile-chart-picker-body{padding:0 !important}
-  #controlCenterPanel.is-detail #controlCenterContent .flash-link-report-visual-pane:not(#_){grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) !important;gap:6px !important;padding-inline:8px !important}
+  #controlCenterPanel.is-detail #controlCenterContent .flash-link-report-visual-pane:not(#_){grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:6px !important;padding-inline:8px !important}
   #controlCenterPanel.is-detail #controlCenterContent .flash-link-report-visual-pane:not(#_) > *{min-width:0 !important;width:auto !important}
   #controlCenterPanel.is-detail #controlCenterContent :is(#chipTempOverlay,#perfOverlay):not(#_) .chiptemp-summary > *{padding-inline:7px !important;min-width:0 !important}
-  #controlCenterPanel.is-detail #controlCenterContent :is(#chipTempOverlay,#perfOverlay):not(#_) .chiptemp-summary > * > *{font-size:11px !important;white-space:nowrap !important}
+  #controlCenterPanel.is-detail #controlCenterContent :is(#chipTempOverlay,#perfOverlay):not(#_) .chiptemp-summary > * > *{font-size:11px !important;white-space:nowrap}
 
   .side-modal:not(#_):not(#_):not(#_) :is(.settings-header,.launcher-header,.connection-guide-header,.mobile-chart-picker-head,.flash-role-config-header,.replay-link-status-head,.replay-hud-live-head) + *{margin-top:12px !important}
   /* The layout above forces display, so states set by the tools' own code are restated last. */
@@ -138,15 +138,15 @@
   /* Tools opened from CONTROL */
   body #controlCenterPanel.is-detail:not(#_){
     --center-button-radius:6px;--center-card-radius:8px;top:var(--side-card-top);right:auto;bottom:auto;left:var(--side-card-left);width:min(350px,calc(100vw - 36px));
-    max-height:calc(100dvh - var(--camera-bar-height,36px) - 18px);padding:16px;border-color:#35383d;border-radius:10px;background:#151618;
+    max-height:calc(100dvh - var(--camera-bar-height,36px) - 18px);padding:16px;border-color:var(--color-ink-650);border-radius:10px;background:var(--color-ink-900);
+    gap:0;
   }
   body #controlCenterPanel:not(.is-detail) > .side-modal-icon{display:none}
-  body #controlCenterPanel.is-detail:not(#_){gap:0}
   body #controlCenterPanel.is-detail:not(#_) > .alarm-history-header{display:contents}
-  body #controlCenterPanel.is-detail:not(#_) > .alarm-history-header > strong{flex:0 0 28px;margin:0 0 12px;padding-left:38px;color:#eef0f3;font-size:17px;font-weight:600;line-height:28px;letter-spacing:-.02em}
+  body #controlCenterPanel.is-detail:not(#_) > .alarm-history-header > strong{flex:0 0 28px;margin:0 0 12px;padding-left:38px;color:var(--color-ink-50);font-size:17px;font-weight:600;line-height:28px;letter-spacing:-.02em}
   body #controlCenterPanel.is-detail:not(#_) > #controlCenterContent{flex:0 1 auto;min-height:0;max-height:none}
   body #controlCenterPanel.is-detail:not(#_) .control-center-close{order:2;flex:0 0 auto;width:100%;min-height:34px;margin:8px 0 0;padding:8px;color:#a8adb3;font-size:12px;line-height:1.4;text-align:center}
-  body #controlCenterPanel.is-detail:not(#_) .control-center-close:hover{color:#eee;text-decoration:underline}
+  body #controlCenterPanel.is-detail:not(#_) .control-center-close:hover{color:var(--color-neutral-150);text-decoration:underline}
   body #controlCenterPanel.is-detail:not(#_) .control-center-close:disabled{display:none}
   #controlCenterPanel.is-detail #controlCenterContent .control-center-surface:not(#_):not(#_):not(#_):not(#_) :is([data-panel-close],#loadcellCancelBtn,#firmwareUpdateCancel){display:none !important}
   #controlCenterPanel.is-detail #controlCenterContent .control-center-surface:not(#_):not(#_) :is(.reboot-actions,.confirm-actions,.data-reset-actions,.flash-role-config-actions):not(:has(> button:not([data-panel-close]))){display:none !important}
@@ -167,11 +167,11 @@
   #controlCenterPanel.is-detail #controlCenterContent:not(#_) #pyroControlOverlay .pyro-control-selector{margin-bottom:16px !important}
   #controlCenterPanel.is-detail #controlCenterContent:not(#_) #settingsOverlay :is(.settings-group,.settings-panel .settings-card){margin:0 !important;padding:14px 0 6px !important;border:0 !important;border-top:1px solid #ffffff14 !important;border-radius:0 !important;background:transparent !important}
   #controlCenterPanel.is-detail #controlCenterContent:not(#_) .control-center-surface :is(.flash-role-config-panel,.flash-role-identity-section){padding:12px 0 !important;border:0 !important;border-top:1px solid #ffffff14 !important;border-radius:0 !important;background:transparent !important}
-  #controlCenterPanel.is-detail #controlCenterContent:not(#_) :is(#hardwareServoOverlay .hardware-servo-quick-row,#pyroControlOverlay .pyro-channel-grid,#dataListOverlay .data-origin-filter,.hardware-target-tabs){border:1px solid #35383d !important;background:#1b1d20 !important}
+  #controlCenterPanel.is-detail #controlCenterContent:not(#_) :is(#hardwareServoOverlay .hardware-servo-quick-row,#pyroControlOverlay .pyro-channel-grid,#dataListOverlay .data-origin-filter,.hardware-target-tabs){border:1px solid var(--color-ink-650) !important;background:#1b1d20 !important}
   #controlCenterPanel.is-detail #controlCenterContent:not(#_) :is(#pyroControlRunBtn,#pyroControlConfirmOk,#dataStorageDownloadBtn){min-height:38px !important;border-radius:6px !important;font-size:13px !important;font-weight:600 !important}
-  #controlCenterPanel.is-detail #controlCenterContent:not(#_) :is(#pyroControlRunBtn,#pyroControlConfirmOk){border:1px solid #b23a45 !important;background:#b23a45 !important;color:#fff !important}
+  #controlCenterPanel.is-detail #controlCenterContent:not(#_) :is(#pyroControlRunBtn,#pyroControlConfirmOk){border:1px solid #b23a45 !important;background:#b23a45 !important;color:var(--color-white) !important}
   #controlCenterPanel.is-detail #controlCenterContent:not(#_) #dataListOverlay .data-storage-actions{grid-template-columns:minmax(0,1fr) !important;gap:4px !important}
-  #controlCenterPanel.is-detail #controlCenterContent:not(#_) #dataStorageDownloadBtn{border:1px solid #eee !important;background:#eee !important;color:#111 !important}
+  #controlCenterPanel.is-detail #controlCenterContent:not(#_) #dataStorageDownloadBtn{border:1px solid var(--color-neutral-150) !important;background:var(--color-neutral-150) !important;color:var(--color-neutral-950) !important}
   #controlCenterPanel.is-detail #controlCenterContent:not(#_) #dataStorageResetBtn{min-height:34px !important;border:0 !important;background:transparent !important;color:#ef7180 !important;font-size:12px !important;font-weight:400 !important}
 }
 @media(min-width:901px) and (max-width:1250px){body{--side-card-left:12px}}

@@ -3,10 +3,10 @@
    :not(#_) only raises specificity above the compact panel styles. */
 @media(min-width:768px) and (pointer:fine){
   body :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_){
-    --row-line:#ffffff17;--row-button:#2c2f34;--row-button-hover:#383c42;--row-note:#a3a8af;--row-on:#3b74d6;
+    --row-line:#ffffff17;--row-button:#2d3035;--row-button-hover:var(--color-ink-600);--row-note:#a3a9b0;--row-on:#3b74d6;
     position:fixed;inset:0 0 0 auto;box-sizing:border-box;display:flex;flex-direction:column;gap:0;width:min(400px,calc(100vw - 24px));height:auto;max-height:none;
     padding:0 24px;overflow:hidden;transform:none !important;
-    border:0;border-radius:0;background:#1a1c1f;color:#f0f2f4;
+    border:0;border-radius:0;background:var(--color-ink-850);color:var(--color-ink-50);
     font-family:"Helvetica Neue","Inter","Apple SD Gothic Neo","Segoe UI",Arial,sans-serif;
   }
   body :is(#controlCenterPanel,#alarmHistoryPanel).hidden:not(#_):not(#_){display:none}
@@ -14,16 +14,16 @@
   /* Heading, close button and tabs sit outside the scrolling list, so they cannot move, not even on overscroll. */
   :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) > .alarm-history-header{
     position:relative;flex:none;display:flex;align-items:center;justify-content:space-between;
-    min-height:0;margin:0 -24px;padding:20px 24px 12px;border:0;background:#1a1c1f;
+    min-height:0;margin:0 -24px;padding:20px 24px 12px;border:0;background:var(--color-ink-850);
   }
-  :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) > .alarm-history-header strong{color:#fff;font-size:21px;font-weight:650;line-height:32px;letter-spacing:-.02em}
+  :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) > .alarm-history-header strong{color:var(--color-white);font-size:21px;font-weight:650;line-height:32px;letter-spacing:-.02em}
   :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close{
     display:block;position:relative;flex:0 0 32px;width:32px;height:32px;min-height:0;margin-right:-9px;padding:0;border:0;border-radius:8px;
     background:none;box-shadow:none;font-size:0;transform:none;
   }
   :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close:is(:hover,:active){background:none;transform:none}
   :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close:hover::before,
-  :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close:hover::after{background:#fff}
+  :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close:hover::after{background:var(--color-white)}
   :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close::before,
   :is(#controlCenterPanel:not(.is-detail),#alarmHistoryPanel):not(#_) .control-center-close::after{
     content:"";position:absolute;top:50%;left:50%;width:13px;height:1.5px;border-radius:1px;background:#b9bec4;transform:translate(-50%,-50%) rotate(45deg);
@@ -35,17 +35,17 @@
   }
   #controlCenterPanel:not(.is-detail):not(#_):not(#_) #controlCenterHome,
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay:not(#_) .settings-panels{
-    flex:1 1 auto !important;min-height:0 !important;max-height:none !important;box-sizing:border-box !important;width:calc(100% + 48px) !important;max-width:none !important;height:auto !important;margin:0 -24px !important;padding:0 24px 28px !important;overflow:hidden auto !important;overscroll-behavior:contain;
+    flex:1 1 auto !important;min-height:0;max-height:none !important;box-sizing:border-box;width:calc(100% + 48px) !important;max-width:none;height:auto;margin:0 -24px !important;padding:0 24px 28px !important;overflow:hidden auto !important;overscroll-behavior:contain;
   }
   #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent,
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay:not(#_),
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay:not(#_) :is(.settings-dialog,.settings-body){display:flex !important;flex-direction:column !important;flex:1 1 auto !important;gap:0 !important;min-height:0 !important;max-height:none !important;height:auto !important;overflow:visible !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay:not(#_) :is(.settings-dialog,.settings-body){display:flex !important;flex-direction:column;flex:1 1 auto !important;gap:0 !important;min-height:0;max-height:none !important;height:auto;overflow:visible !important}
   /* DAQ mode has its own controls; the flight rows must stay out of it. */
   html.sim-active.mode-daq #controlCenterPanel:not(.is-detail):not(#_):not(#_):not(#_) .control-center-flight-controls{display:none}
 
   /* Section headings */
   #controlCenterPanel:not(.is-detail):not(#_) :is(.control-center-heading,.control-center-command-group h3,.scene3d-heading){
-    display:flex;align-items:baseline;justify-content:space-between;margin:26px 0 4px;padding:0;color:#fff;font-size:14px;font-weight:650;line-height:20px;letter-spacing:-.01em;
+    display:flex;align-items:baseline;justify-content:space-between;margin:26px 0 4px;padding:0;color:var(--color-white);font-size:14px;font-weight:650;line-height:20px;letter-spacing:-.01em;
   }
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-heading:has(+ [hidden]){display:none}
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-command-group{margin:0}
@@ -59,14 +59,14 @@
   #controlCenterPanel:not(.is-detail):not(#_):not(#_) .control-center-tabs:has(+ [hidden]),
   html.sim-active.mode-daq #controlCenterPanel:not(.is-detail):not(#_):not(#_) .control-center-tabs{display:none}
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-tabs{
-    flex:none;display:flex;margin:0 0 8px;padding:3px;border-radius:9px;background:#101114;
+    flex:none;display:flex;margin:0 0 8px;padding:3px;border-radius:9px;background:var(--color-ink-940);
   }
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-tabs > button{
     flex:1 1 auto;min-height:28px;margin:0;padding:0 6px;border:0;border-radius:7px;background:transparent;
     color:#b9bec4;font-family:inherit;font-size:12px;font-weight:550;line-height:28px;letter-spacing:-.01em;white-space:nowrap;transform:none;
   }
-  #controlCenterPanel:not(.is-detail):not(#_) .control-center-tabs > button:hover{color:#fff}
-  #controlCenterPanel:not(.is-detail):not(#_) .control-center-tabs > button[aria-pressed="true"]{background:#363a40;color:#fff}
+  #controlCenterPanel:not(.is-detail):not(#_) .control-center-tabs > button:hover{color:var(--color-white)}
+  #controlCenterPanel:not(.is-detail):not(#_) .control-center-tabs > button[aria-pressed="true"]{background:#363a40;color:var(--color-white)}
   #controlCenterPanel:not(.is-detail):not(#_):not(#_) .control-center-back{margin-top:20px}
   /* A tab with a single group needs no heading that repeats its name. */
   #controlCenterPanel:not(.is-detail):not(#_):not(#_) [data-control-solo]{display:none}
@@ -81,14 +81,14 @@
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle],.control-center-sim-start,.scene3d-presets,.scene3d-zoom,.control-center-scene:not(.daq-valve-section) > summary:not(.alarm-control-more-toggle)){
     position:relative;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;align-items:center;column-gap:16px;row-gap:2px;
     width:100%;min-height:54px;margin:0;padding:9px 0;border:0;border-bottom:1px solid var(--row-line);border-radius:0;
-    background:transparent;color:#f0f2f4;font-family:inherit;text-align:left;letter-spacing:-.01em;transform:none;
+    background:transparent;color:var(--color-ink-50);font-family:inherit;text-align:left;letter-spacing:-.01em;transform:none;
   }
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle],.control-center-sim-start,.control-center-scene > summary){cursor:pointer}
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle]) > svg{display:none}
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle]) > :is(span,strong,small){grid-column:1}
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle]) > :is(span:first-of-type,strong),
   #controlCenterPanel:not(.is-detail):not(#_) :is(.control-center-row-label,.control-center-sim-start strong,.control-center-scene > summary strong){
-    display:block;color:#f0f2f4;font-size:12.5px;font-weight:550;line-height:18px;white-space:normal;
+    display:block;color:var(--color-ink-50);font-size:12.5px;font-weight:550;line-height:18px;white-space:normal;
   }
   #controlCenterPanel:not(.is-detail):not(#_) :is([data-row-action],[data-row-toggle],.control-center-sim-start,.control-center-scene > summary) small,
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-display[data-row-action] > span:first-of-type:last-of-type{
@@ -114,7 +114,7 @@
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-sim-start > b,
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-scene:not(.daq-valve-section) > summary::after{
     content:attr(data-row-action);grid-column:2;grid-row:1/span 2;box-sizing:border-box;min-width:56px;height:30px;padding:0 13px;border-radius:8px;
-    background:var(--row-button);color:#f0f2f4;font-size:12px;font-weight:550;line-height:30px;text-align:center;transition:background-color .14s ease;
+    background:var(--row-button);color:var(--color-ink-50);font-size:12px;font-weight:550;line-height:30px;text-align:center;transition:background-color .14s ease;
   }
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-sim-start > b{content:none}
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-scene:not(.daq-valve-section) > summary::after{content:"열기"}
@@ -129,13 +129,13 @@
 
   /* Switches */
   #controlCenterPanel:not(.is-detail):not(#_) [data-row-toggle]::before{
-    content:"";grid-column:2;grid-row:1/span 2;box-sizing:border-box;width:38px;height:22px;border-radius:11px;background:#0f1012;border:1px solid #474b51;transition:background-color .16s ease,border-color .16s ease;
+    content:"";grid-column:2;grid-row:1/span 2;box-sizing:border-box;width:38px;height:22px;border-radius:11px;background:var(--color-neutral-950);border:1px solid #474b51;transition:background-color .16s ease,border-color .16s ease;
   }
   #controlCenterPanel:not(.is-detail):not(#_) [data-row-toggle]::after{
-    content:"";position:absolute;top:50%;right:19px;width:16px;height:16px;margin-top:-8.5px;border-radius:50%;background:#c3c7cc;transition:right .16s ease,background-color .16s ease;
+    content:"";position:absolute;top:50%;right:19px;width:16px;height:16px;margin-top:-8.5px;border-radius:50%;background:#c5c8ce;transition:right .16s ease,background-color .16s ease;
   }
   #controlCenterPanel:not(.is-detail):not(#_) [data-row-toggle][aria-pressed="true"]::before{background:var(--row-on);border-color:var(--row-on)}
-  #controlCenterPanel:not(.is-detail):not(#_) [data-row-toggle][aria-pressed="true"]::after{right:3px;background:#fff}
+  #controlCenterPanel:not(.is-detail):not(#_) [data-row-toggle][aria-pressed="true"]::after{right:3px;background:var(--color-white)}
 
   #controlCenterPanel:not(.is-detail):not(#_) .control-center-row-label small{display:block;color:var(--row-note);font-size:11px;font-weight:400;line-height:16px}
   /* Segmented choices and the zoom stepper */
@@ -144,101 +144,101 @@
   #controlCenterPanel:not(.is-detail):not(#_):not(#_) .scene3d-focus > button{min-width:0}
   #controlCenterPanel:not(.is-detail):not(#_):not(#_) .scene3d-zoom{grid-template-columns:minmax(0,1fr) repeat(2,auto);column-gap:0}
   #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets,.scene3d-zoom) > button{
-    display:block;box-sizing:border-box;width:auto;min-width:56px;height:32px;min-height:0;margin:0;padding:0 13px;border:3px solid #101114;border-width:3px 0;border-radius:0;
-    background:#101114;background-clip:padding-box;color:#b9bec4;font-family:inherit;font-size:12px;font-weight:550;line-height:26px;text-align:center;transform:none;
+    display:block;box-sizing:border-box;width:auto;min-width:56px;height:32px;min-height:0;margin:0;padding:0 13px;border:3px solid var(--color-ink-940);border-width:3px 0;border-radius:0;
+    background:var(--color-ink-940);background-clip:padding-box;color:#b9bec4;font-family:inherit;font-size:12px;font-weight:550;line-height:26px;text-align:center;transform:none;
   }
   #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets > button:first-of-type,.scene3d-zoom > button:first-of-type){border-left-width:3px;border-radius:9px 0 0 9px}
   #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets > button:last-of-type,.scene3d-zoom > button:last-of-type){border-right-width:3px;border-radius:0 9px 9px 0}
-  #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets,.scene3d-zoom) > button:hover:not(:disabled){color:#fff}
-  #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets > button[aria-pressed="true"]){background-color:#363a40;color:#fff;border-radius:9px;border-width:3px}
+  #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets,.scene3d-zoom) > button:hover:not(:disabled){color:var(--color-white)}
+  #controlCenterPanel:not(.is-detail):not(#_) :is(.scene3d-presets > button[aria-pressed="true"]){background-color:#363a40;color:var(--color-white);border-radius:9px;border-width:3px}
   #controlCenterPanel:not(.is-detail):not(#_) .scene3d-zoom > button{grid-column:auto;min-width:40px;font-size:17px;font-weight:400}
 
   /* Settings in the same drawer: one row of tabs, then the same headings, rows, buttons and switches.
      The settings styles these replace are !important, so these have to be too. */
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-body{gap:0 !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav{
-    position:static !important;flex:none !important;display:flex !important;flex-flow:row nowrap !important;gap:0 !important;margin:0 0 8px !important;box-sizing:border-box !important;
-    padding:3px !important;border-radius:9px !important;background:#101114 !important;
+    position:static !important;flex:none !important;display:flex !important;flex-flow:row nowrap !important;gap:0 !important;margin:0 0 8px !important;box-sizing:border-box;
+    padding:3px !important;border-radius:9px !important;background:var(--color-ink-940) !important;
   }
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav-btn{
     flex:1 1 auto !important;min-height:28px !important;padding:0 6px !important;border:0 !important;border-radius:7px !important;background:transparent !important;
-    color:#b9bec4 !important;font-size:12px !important;font-weight:550 !important;line-height:28px !important;letter-spacing:-.01em !important;white-space:nowrap !important;transform:none !important;
+    color:#b9bec4 !important;font-size:12px;font-weight:550;line-height:28px;letter-spacing:-.01em;white-space:nowrap;transform:none;
   }
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav-btn:hover{color:#fff !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav-btn.active{background:#363a40 !important;color:#fff !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav-btn:hover{color:var(--color-white) !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav-btn.active{background:#363a40 !important;color:var(--color-white) !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay :is(.settings-group,.settings-card){margin:0 !important;padding:0 !important;border:0 !important;border-radius:0 !important;background:transparent !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay :is(.settings-group-title,.flash-link-section-title){
-    display:block !important;margin:26px 0 4px !important;padding:0 !important;border:0 !important;color:#fff !important;
-    font-family:inherit !important;font-size:14px !important;font-weight:650 !important;line-height:20px !important;letter-spacing:-.01em !important;text-transform:none !important;
+    display:block !important;margin:26px 0 4px !important;padding:0 !important;border:0 !important;color:var(--color-white) !important;
+    font-family:inherit;font-size:14px;font-weight:650;line-height:20px;letter-spacing:-.01em !important;text-transform:none;
   }
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-row{
-    box-sizing:border-box !important;display:flex !important;align-items:center !important;justify-content:space-between !important;gap:16px !important;
+    box-sizing:border-box;display:flex !important;align-items:center !important;justify-content:space-between !important;gap:16px !important;
     min-height:54px !important;margin:0 !important;padding:9px 0 !important;border:0 !important;border-bottom:1px solid var(--row-line) !important;border-radius:0 !important;background:transparent !important;
   }
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-row > div:first-child{flex:1 1 auto !important;min-width:0 !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-label{color:#f0f2f4 !important;font-size:12.5px !important;font-weight:550 !important;line-height:18px !important;letter-spacing:-.01em !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay :is(.hint-mini,.firmware-update-settings-note){margin:2px 0 0 !important;color:var(--row-note) !important;font-size:11px !important;font-weight:400 !important;line-height:16px !important;letter-spacing:-.01em !important;word-break:keep-all}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-label{color:var(--color-ink-50) !important;font-size:12.5px !important;font-weight:550 !important;line-height:18px;letter-spacing:-.01em !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay :is(.hint-mini,.firmware-update-settings-note){margin:2px 0 0 !important;color:var(--row-note) !important;font-size:11px;font-weight:400;line-height:16px;letter-spacing:-.01em;word-break:keep-all}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .hint-mini strong{color:inherit !important;font-weight:550 !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .firmware-update-settings-note{padding:10px 0 !important;border:0 !important;border-bottom:1px solid var(--row-line) !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-row > .settings-desc{flex:0 1 auto !important;color:#c8cdd2 !important;font-family:inherit !important;font-size:12px !important;text-align:right !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-row > .settings-desc{flex:0 1 auto !important;color:#c8cdd3 !important;font-family:inherit;font-size:12px !important;text-align:right !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay :is(.settings-btn,.settings-select){
-    box-sizing:border-box !important;flex:0 0 auto !important;width:auto !important;min-width:56px !important;max-width:190px !important;height:30px !important;min-height:30px !important;margin:0 !important;padding:0 13px !important;
-    border:0 !important;border-radius:8px !important;background-color:var(--row-button) !important;color:#f0f2f4 !important;
-    font-family:inherit !important;font-size:12px !important;font-weight:550 !important;line-height:30px !important;letter-spacing:-.01em !important;white-space:nowrap !important;box-shadow:none !important;transform:none !important;
+    box-sizing:border-box;flex:0 0 auto !important;width:auto !important;min-width:56px !important;max-width:190px !important;height:30px !important;min-height:30px !important;margin:0 !important;padding:0 13px !important;
+    border:0 !important;border-radius:8px !important;background-color:var(--row-button) !important;color:var(--color-ink-50) !important;
+    font-family:inherit !important;font-size:12px !important;font-weight:550 !important;line-height:30px;letter-spacing:-.01em !important;white-space:nowrap;box-shadow:none !important;transform:none;
   }
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-select{
-    -webkit-appearance:none !important;appearance:none !important;min-width:92px !important;padding-right:30px !important;
+    -webkit-appearance:none;appearance:none;min-width:92px !important;padding-right:30px !important;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23a3a8af' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") !important;
     background-repeat:no-repeat !important;background-position:right 10px center !important;background-size:12px !important;
   }
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay :is(.settings-btn,.settings-select):hover:not(:disabled){background-color:var(--row-button-hover) !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-btn-danger{color:#ef7180 !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch{position:relative !important;flex:0 0 38px !important;align-self:center !important;width:38px !important;height:22px !important;margin:0 !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch .slider{inset:0 !important;box-sizing:border-box !important;border:1px solid #474b51 !important;border-radius:11px !important;background:#0f1012 !important;box-shadow:none !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch .slider::before{content:"" !important;top:2px !important;bottom:auto !important;left:2px !important;width:16px !important;height:16px !important;border:0 !important;border-radius:50% !important;background:#c3c7cc !important;box-shadow:none !important;transform:none !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch{position:relative !important;flex:0 0 38px !important;align-self:center;width:38px !important;height:22px !important;margin:0 !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch .slider{inset:0 !important;box-sizing:border-box;border:1px solid #474b51 !important;border-radius:11px !important;background:var(--color-neutral-950) !important;box-shadow:none}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch .slider::before{content:"" !important;top:2px;bottom:auto;left:2px;width:16px;height:16px;border:0;border-radius:50%;background:#c5c8ce !important;box-shadow:none;transform:none}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch input:checked + .slider{border-color:var(--row-on) !important;background:var(--row-on) !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch input:checked + .slider::before{background:#fff !important;transform:translateX(16px) !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .switch input:checked + .slider::before{background:var(--color-white) !important;transform:translateX(16px)}
 
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-nav-btn{width:auto !important}
   /* Link: the product name is the heading, its switch looks like every other switch. */
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-overview{padding:22px 0 14px !important;border:0 !important;border-bottom:1px solid var(--row-line) !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-overview .settings-group-title{margin:0 !important;color:var(--row-note) !important;font-size:11px !important;font-weight:400 !important;line-height:16px !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-overview-title{font-size:18px !important;font-weight:650 !important;line-height:26px !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-overview .settings-group-title{margin:0 !important;color:var(--row-note) !important;font-size:11px;font-weight:400;line-height:16px}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-overview-title{font-size:18px;font-weight:650;line-height:26px}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay #flashLinkEnabledPill{
-    position:relative !important;flex:0 0 38px !important;box-sizing:border-box !important;width:38px !important;min-width:38px !important;height:22px !important;min-height:22px !important;padding:0 !important;
-    border:1px solid #474b51 !important;border-radius:11px !important;background:#0f1012 !important;font-size:0 !important;box-shadow:none !important;transform:none !important;
+    position:relative !important;flex:0 0 38px !important;box-sizing:border-box;width:38px !important;min-width:38px !important;height:22px !important;min-height:22px !important;padding:0 !important;
+    border:1px solid #474b51 !important;border-radius:11px !important;background:var(--color-neutral-950) !important;font-size:0;box-shadow:none;transform:none;
   }
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay #flashLinkEnabledPill::before{content:"" !important;position:absolute !important;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#c3c7cc !important;transition:transform .16s ease}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay #flashLinkEnabledPill::before{content:"" !important;position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#c5c8ce !important;transition:transform .16s ease}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay #flashLinkEnabledPill.is-on{border-color:var(--row-on) !important;background:var(--row-on) !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay #flashLinkEnabledPill.is-on::before{background:#fff !important;transform:translateX(16px)}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status{flex:0 0 auto !important;display:grid !important;gap:2px !important;text-align:right !important;white-space:nowrap !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status > *{white-space:nowrap !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay #flashLinkEnabledPill.is-on::before{background:var(--color-white) !important;transform:translateX(16px)}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status{flex:0 0 auto !important;display:grid !important;gap:2px !important;text-align:right !important;white-space:nowrap}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-node-status > *{white-space:nowrap}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="fw"]{padding-top:20px !important}
   body.flight-dashboard-view-active #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"]{padding-top:12px !important}
 
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-detail-list{display:block !important}
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .flash-link-detail-list .settings-row{width:100% !important;padding-inline:0 !important;border-left:0 !important}
-  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .serial-pill{min-width:0 !important;width:auto !important;justify-content:flex-end !important;padding:0 !important;border:0 !important;background:none !important}
+  #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .serial-pill{min-width:0;width:auto !important;justify-content:flex-end !important;padding:0 !important;border:0 !important;background:none !important}
 
   #controlCenterPanel.is-settings:not(#_) #controlCenterContent #settingsOverlay .settings-panel{margin-top:-8px !important}
 
   /* View tab: the general settings button look must not box these rows and segments. */
   #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is([data-row-action],[data-row-toggle]){border:0 !important;border-bottom:1px solid var(--row-line) !important;border-radius:0 !important;background:transparent !important}
-  #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is(.scene3d-presets,.scene3d-zoom) > button{border:3px solid #101114 !important;border-width:3px 0 !important;border-radius:0 !important;background:#101114 padding-box !important;color:#b9bec4 !important}
+  #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is(.scene3d-presets,.scene3d-zoom) > button{border:3px solid var(--color-ink-940) !important;border-width:3px 0 !important;border-radius:0 !important;background:var(--color-ink-940) padding-box !important;color:#b9bec4 !important}
   #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is(.scene3d-presets,.scene3d-zoom) > button:first-of-type{border-left-width:3px !important;border-radius:9px 0 0 9px !important}
   #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is(.scene3d-presets,.scene3d-zoom) > button:last-of-type{border-right-width:3px !important;border-radius:0 9px 9px 0 !important}
-  #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is(.scene3d-presets,.scene3d-zoom) > button:hover{color:#fff !important}
-  #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] .scene3d-presets > button[aria-pressed="true"]{border-width:3px !important;border-radius:9px !important;background-color:#363a40 !important;color:#fff !important}
+  #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] :is(.scene3d-presets,.scene3d-zoom) > button:hover{color:var(--color-white) !important}
+  #controlCenterPanel.is-settings:not(#_):not(#_) #controlCenterContent #settingsOverlay .settings-panel[data-panel="view"] .scene3d-presets > button[aria-pressed="true"]{border-width:3px !important;border-radius:9px !important;background-color:#363a40 !important;color:var(--color-white) !important}
 
   /* Notification center: the same rows, with the kind of notice as an icon on the left and its time on the right.
      Only the list scrolls. */
   #alarmHistoryPanel:not(#_) .alarm-history-section{flex:1 1 auto;min-height:0;border:0;background:none}
   #alarmHistoryPanel:not(#_) .alarm-history-section-header{flex:none;min-height:30px;margin:6px 0 8px;padding:0}
-  #alarmHistoryPanel:not(#_) .alarm-history-section-header strong{color:#fff;font-size:14px;font-weight:650;line-height:20px;letter-spacing:-.01em}
+  #alarmHistoryPanel:not(#_) .alarm-history-section-header strong{color:var(--color-white);font-size:14px;font-weight:650;line-height:20px;letter-spacing:-.01em}
   #alarmHistoryPanel:not(#_) .alarm-history-section-header span{color:var(--row-note);font-family:inherit;font-size:12px;font-weight:400;line-height:20px;font-variant-numeric:tabular-nums}
   #alarmHistoryPanel:not(#_) .alarm-history-section-header button{
     min-width:56px;height:30px;min-height:0;padding:0 13px;border:0;border-radius:8px;background:var(--row-button);
-    color:#f0f2f4;font-family:inherit;font-size:12px;font-weight:550;line-height:30px;letter-spacing:-.01em;transition:background-color .14s ease;
+    color:var(--color-ink-50);font-family:inherit;font-size:12px;font-weight:550;line-height:30px;letter-spacing:-.01em;transition:background-color .14s ease;
   }
   #alarmHistoryPanel:not(#_) .alarm-history-section-header button:hover:not(:disabled){background:var(--row-button-hover)}
   #alarmHistoryPanel:not(#_) .alarm-history-section-header button:disabled{opacity:.38;cursor:not-allowed}
@@ -255,7 +255,7 @@
   #alarmHistoryPanel:not(#_) .tone-error .alarm-history-icon{stroke:#ef7180}
   #alarmHistoryPanel:not(#_) .tone-ignite .alarm-history-icon{stroke:#f0955a}
   #alarmHistoryPanel:not(#_) .alarm-history-item-meta{gap:16px}
-  #alarmHistoryPanel:not(#_) .alarm-history-item:not(.daq-control-event-item) .alarm-history-item-meta strong{color:#f0f2f4;font-size:12.5px;font-weight:550;line-height:18px;letter-spacing:-.01em}
+  #alarmHistoryPanel:not(#_) .alarm-history-item:not(.daq-control-event-item) .alarm-history-item-meta strong{color:var(--color-ink-50);font-size:12.5px;font-weight:550;line-height:18px;letter-spacing:-.01em}
   #alarmHistoryPanel:not(#_) .alarm-history-item-meta time{color:var(--row-note);font-family:inherit;font-size:11px;font-weight:400;line-height:18px;font-variant-numeric:tabular-nums}
   #alarmHistoryPanel:not(#_) .alarm-history-item:not(.daq-control-event-item) p{margin:0;color:var(--row-note);font-size:11px;line-height:16px}
   #alarmHistoryPanel:not(#_) .alarm-history-empty{min-height:160px;color:var(--row-note);font-size:12px}

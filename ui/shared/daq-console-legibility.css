@@ -84,7 +84,7 @@
 .daq-sequence-track::before{content:none}
 .daq-console .daq-sequence-track>i{display:block;flex:1 1 16px;min-width:12px;height:1px;margin:0 clamp(10px,1.8vw,28px);background:var(--ui-line)}
 .daq-console .daq-sequence-track>span{display:flex;position:relative;align-items:center;flex-direction:row;flex:0 0 auto;gap:8px;min-width:0;color:var(--ui-muted)}
-.daq-console .daq-sequence-track>span b{display:block;box-sizing:border-box;flex:0 0 auto;width:7px;height:7px;margin:0;border:1px solid #77818a;border-radius:50%;background:var(--ui-bg)}
+.daq-console .daq-sequence-track>span b{display:block;box-sizing:border-box;flex:0 0 auto;width:7px;height:7px;margin:0;border:1px solid #777e87;border-radius:50%;background:var(--ui-bg)}
 .daq-console .daq-sequence-track>span em{font:550 11px/1.2 "SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-style:normal;white-space:nowrap}
 .daq-console .daq-sequence-track>span.is-complete{color:color-mix(in srgb,var(--ui-text) 65%,var(--ui-muted) 35%)}
 .daq-console .daq-sequence-track>span.is-complete b{background:#929da5;border-color:#929da5}
