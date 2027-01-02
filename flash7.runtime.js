@@ -1123,6 +1123,11 @@ if (typeof window !== "undefined") {
         vz + (w * tz) + (x * ty) - (y * tx)
       ];
     }
+    // Smallest turn between two normalized attitudes.
+    function quatAngleRad(a, b){
+      const dot = Math.abs((a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]) + (a[3] * b[3]));
+      return 2 * Math.acos(clampLocal(dot, -1, 1));
+    }
     function quatFromRenderEuler(pitchDeg, yawDeg, rollDeg){
       const qX = quatFromAxisAngle([1,0,0], (Number(rollDeg) || 0) * DEG_TO_RAD);
       const qY = quatFromAxisAngle([0,1,0], (Number(pitchDeg) || 0) * DEG_TO_RAD);
@@ -1195,11 +1200,7 @@ if (typeof window !== "undefined") {
       );
       if(smooth && gyroUiAttitudeReady){
         const current = quatNormalize(gyroUiAttitudeQuat);
-        const dot = Math.abs(
-          (current[0] * target[0]) + (current[1] * target[1]) +
-          (current[2] * target[2]) + (current[3] * target[3])
-        );
-        const angleDeg = 2 * Math.acos(clampLocal(dot, -1, 1)) * RAD_TO_DEG;
+        const angleDeg = quatAngleRad(current, target) * RAD_TO_DEG;
         const response = angleDeg > 35 ? 0.58 : (angleDeg > 8 ? 0.38 : 0.24);
         gyroUiAttitudeQuat = quatSlerpShortest(current, target, response);
       }else{
@@ -1486,10 +1487,10 @@ if (typeof window !== "undefined") {
         if(mesh && applyGyroRocketMeshToGl(mesh)){
           applyGyroRecoveryMesh(mesh,profile.key);
           target.loadedRocketKey=profile.key;
-          renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+          renderGyroGl();
         }else{
           target.failedRocketKey=profile.key;
-          if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")) renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+          if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")) renderGyroGl();
         }
       });
     }
@@ -1650,23 +1651,14 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           bottom = Math.max(0, Math.round(window.innerHeight - rect.bottom));
         }
       }
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-left", left + "px");
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-top", top + "px");
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-right", right + "px");
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-bottom", bottom + "px");
-      el.gyro3dViewport.style.setProperty("position", "fixed", "important");
-      el.gyro3dViewport.style.setProperty("left", left + "px", "important");
-      el.gyro3dViewport.style.setProperty("top", top + "px", "important");
-      el.gyro3dViewport.style.setProperty("right", right + "px", "important");
-      el.gyro3dViewport.style.setProperty("bottom", bottom + "px", "important");
-      el.gyro3dViewport.style.setProperty("width", "auto", "important");
-      el.gyro3dViewport.style.setProperty("height", "auto", "important");
-      el.gyro3dViewport.style.setProperty("z-index", "4200", "important");
-      el.gyro3dViewport.style.setProperty("border-radius", "0", "important");
-      el.gyro3dViewport.style.setProperty("cursor", "grab", "important");
-
-      let hudLeft = window.innerWidth <= 900 ? 12 : 14;
-      el.gyro3dViewport.style.setProperty("--gyro3d-hud-left", hudLeft + "px");
+      const {style} = el.gyro3dViewport;
+      for(const [side, value] of Object.entries({left, top, right, bottom})){
+        style.setProperty("--gyro3d-expand-" + side, value + "px");
+        style.setProperty(side, value + "px", "important");
+      }
+      const fixed = {position:"fixed", width:"auto", height:"auto", "z-index":"4200", "border-radius":"0", cursor:"grab"};
+      for(const [name, value] of Object.entries(fixed)) style.setProperty(name, value, "important");
+      style.setProperty("--gyro3d-hud-left", (window.innerWidth <= 900 ? 12 : 14) + "px");
     }
     function syncGyroExpandButton(){
       if(!el.gyro3dExpandBtn) return;
@@ -1694,35 +1686,16 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         gyroViewportExpandedAt = Date.now();
         gyroViewportLastTapAt = 0;
         gyroSceneView.userAdjusted = true;
-        el.gyro3dViewport.style.setProperty("position", "fixed", "important");
-        el.gyro3dViewport.style.setProperty("left", "0px", "important");
-        el.gyro3dViewport.style.setProperty("top", "0px", "important");
-        el.gyro3dViewport.style.setProperty("right", "0px", "important");
-        el.gyro3dViewport.style.setProperty("bottom", "0px", "important");
-        el.gyro3dViewport.style.setProperty("width", "auto", "important");
-        el.gyro3dViewport.style.setProperty("height", "auto", "important");
-        el.gyro3dViewport.style.setProperty("z-index", "4200", "important");
-        el.gyro3dViewport.style.setProperty("border-radius", "0", "important");
         updateGyroExpandedViewportBounds();
         syncExpandedHud();
       }else{
         gyroViewportExpandedAt = 0;
         gyroViewportLastTapAt = 0;
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-left");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-top");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-right");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-bottom");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-hud-left");
-        el.gyro3dViewport.style.removeProperty("position");
-        el.gyro3dViewport.style.removeProperty("left");
-        el.gyro3dViewport.style.removeProperty("top");
-        el.gyro3dViewport.style.removeProperty("right");
-        el.gyro3dViewport.style.removeProperty("bottom");
-        el.gyro3dViewport.style.removeProperty("width");
-        el.gyro3dViewport.style.removeProperty("height");
-        el.gyro3dViewport.style.removeProperty("z-index");
-        el.gyro3dViewport.style.removeProperty("border-radius");
-        el.gyro3dViewport.style.removeProperty("cursor");
+        // Everything that updateGyroExpandedViewportBounds sets.
+        for(const name of [
+          "--gyro3d-expand-left", "--gyro3d-expand-top", "--gyro3d-expand-right", "--gyro3d-expand-bottom", "--gyro3d-hud-left",
+          "position", "left", "top", "right", "bottom", "width", "height", "z-index", "border-radius", "cursor"
+        ]) el.gyro3dViewport.style.removeProperty(name);
         restoreGyroViewportFromBody();
       }
       if(!next){
@@ -2311,7 +2284,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       bindGyroViewportInteractions();
       resizeGyroGl();
-      renderGyroGl(0,0,0);
+      renderGyroGl();
       syncGyroRocketMesh();
     }
 
@@ -2591,6 +2564,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         if(isFinite(value)) return value;
       }
       return NaN;
+    }
+    // A field that the sender left out, or sent as text, stays empty instead of turning into zero.
+    function optionalNumber(value){
+      return value != null && isFinite(Number(value)) ? Number(value) : null;
     }
     function readGyroFusionBaroAltitude(data){
       if(!data || typeof data !== "object") return NaN;
@@ -3457,11 +3434,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         );
         const current = quatNormalize(gyroAttitudeQuat);
         const target = quatNormalize(targetQuat);
-        const dot = Math.abs(
-          (current[0] * target[0]) + (current[1] * target[1]) +
-          (current[2] * target[2]) + (current[3] * target[3])
-        );
-        const angleRad = 2 * Math.acos(clampLocal(dot, -1, 1));
+        const angleRad = quatAngleRad(current, target);
         const lowMotion = rateMagDps < 5;
         const maxStepDeg = lowMotion
           ? 1.5
@@ -3824,10 +3797,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
     }
 
-    function renderGyroGl(pitchDeg, yawDeg, rollDeg){
+    function renderGyroGl(){
       if(!gyroGl) return;
       syncGyroRocketMesh();
-      yawDeg = getGyroDisplayYawDeg(yawDeg);
       resizeGyroGl();
       if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")){
         renderWelcomeVehiclePreview();
@@ -4407,7 +4379,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       ctx.closePath();
     }
 
-    function renderGyroPreview(pitchDeg, yawDeg, rollDeg){
+    function renderGyroPreview(){
       if(!el.gyroGlPreview || !el.gyroGl) return;
       if(el.gyroGlPreview === el.gyroGl) return;
       if(!isFlightModeUi() && !isPhoneLandscapeLayout()) return;
@@ -4486,9 +4458,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const draw=time=>{
         liveGyroRenderRaf = 0;
         if(document.hidden) return;
-        if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        if(claimGyroSceneFrame(time)) renderGyroGl();
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview();
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         updateLauncherPitchAngle(getGyroDisplayPitchDeg());
         if(gyroGl&&getGyroPreviewMode()==="3d"&&Date.now()<gyroSceneMotionUntil)liveGyroRenderRaf=requestAnimationFrame(draw);
@@ -4506,17 +4478,17 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           return !!(state && state.points && state.points.length);
         });
         if(retainedTrajectory){
-          if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          if(gyroGl) renderGyroGl();
           renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroPreview();
           renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
           return;
         }
         resetGyroAttitudeState();
         if(!gyroSceneView.userAdjusted) resetGyroCameraPose(true);
-        if(gyroGl) renderGyroGl(0, 0, 0);
+        if(gyroGl) renderGyroGl();
         renderNavBall(0, 0, 0);
-        renderGyroPreview(0, 0, 0);
+        renderGyroPreview();
         renderNavBallPreview(0, 0, 0);
       });
     }
@@ -4767,6 +4739,12 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       1:createStageTelemetryState(1),
       2:createStageTelemetryState(2)
     };
+    // Each sample is laid over the one before it. After a change between board, simulation and replay that would keep
+    // the battery, the switches and the speed of the other source.
+    function resetStageTelemetry(){
+      stageTelemetryStore[1] = createStageTelemetryState(1);
+      stageTelemetryStore[2] = createStageTelemetryState(2);
+    }
     let stageTelemetryModeActive = false;
     let dashboardTelemetryStageId = 1;
     let cameraHudActiveStageId = 1;
@@ -6513,7 +6491,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           }
           if(stageId === 2 && !flashLinkUiStage2Mode) return;
           recordStageTelemetrySample(stageId, sample);
-          handleMissionAlarmTelemetry(sample, src, isReplaySample, stageId);
+          handleMissionAlarmTelemetry(sample, isReplaySample, stageId);
         });
         updateAutomaticActiveStage(data);
       }else{
@@ -6697,8 +6675,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       setCameraStageSeparating(false);
       if(renderNow && gyroGl){
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroGl();
+        renderGyroPreview();
       }
     }
 
@@ -6711,8 +6689,8 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         cameraStageSeparationProgress = clampLocal(elapsedMs / 1800, 0, 1);
         setCameraStageSeparating(true);
         if(gyroGl){
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
+          renderGyroPreview();
         }
         if(cameraStageSeparationProgress < 1){
           cameraStageSeparationAutoRaf = requestAnimationFrame(renderFrame);
@@ -6794,12 +6772,12 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           cameraStageSeparationCountdownUntil = 0;
           cameraStageSeparationTriggerAt = 0;
           setCameraStageSeparating(false);
-          if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          if(gyroGl) renderGyroGl();
           syncCameraHud();
           return;
         }
         cameraStageSeparationProgress = Math.max(0, Math.min(1, elapsedMs / 1800));
-        if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        if(gyroGl) renderGyroGl();
         cameraStageSeparationManualRaf = requestAnimationFrame(renderFrame);
       };
       cameraStageSeparationManualRaf = requestAnimationFrame(renderFrame);
@@ -7653,7 +7631,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       syncDesktopSplitEntry();
     }
-    function syncWelcomeConnectScreen(connected){
+    function syncWelcomeConnectScreen(){
       if(!el.welcomeConnectScreen) return;
       if(simEnabled || isReplayScreenActive || isReplayDataSourceActive){
         setWelcomeConnectVisible(false);
@@ -7756,7 +7734,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
             scheduleWsReconnect("welcome board search wifi");
           }
           setWelcomeConnectStatus("connected", connectedBoardRoleLabel() + " 연결 완료");
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           showToast("보드를 찾았습니다", "success", {key:"welcome-board-search"});
           return;
         }
@@ -7766,7 +7744,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           if(ok){
             if(!wsConnected && !wsRetryTimer) scheduleWsReconnect("welcome board search wifi");
             setWelcomeConnectStatus("connected", "Wi-Fi 연결 완료");
-            syncWelcomeConnectScreen(true);
+            syncWelcomeConnectScreen();
             showToast("Wi-Fi로 보드를 찾았습니다", "success", {key:"welcome-board-search"});
             return;
           }
@@ -7798,7 +7776,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         updateSerialPill();
         if(serialConnected){
           setWelcomeConnectStatus("connected", "USB 연결 완료");
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           showToast("USB로 보드와 연결됐습니다", "success", {key:"welcome-board-search"});
           return;
         }
@@ -8028,7 +8006,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       if(!el.disconnectOverlay) return;
       if(!isMobileLayout() && !simEnabled && !isReplayDataSourceActive){
         hideDisconnectOverlay();
-        syncWelcomeConnectScreen(false);
+        syncWelcomeConnectScreen();
         return;
       }
       if(isMobileLayout() && !groundStationConnectionEstablished){
@@ -8208,9 +8186,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       if(statusMapState && !statusMapState.hasLiveFix){
         const gpsSeenKnown = latestTelemetry && latestTelemetry.gps_seen != null;
         const gpsSeen = gpsSeenKnown ? (Number(latestTelemetry.gps_seen) === 1) : true;
-        const gpsAgeMs = latestTelemetry && isFinite(Number(latestTelemetry.gps_age_ms))
-          ? Math.max(0, Number(latestTelemetry.gps_age_ms))
-          : NaN;
+        // The board sends 0xFFFFFFFF until the first position.
+        const reportedAgeMs = latestTelemetry ? latestTelemetry.gps_age_ms : null;
+        const gpsAgeMs = reportedAgeMs != null && reportedAgeMs < 0xFFFFFFFF ? Math.max(0, reportedAgeMs) : NaN;
         if(!gpsSeen){
           push({
             key:"gps-module",
@@ -8353,7 +8331,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       if(el.agentHelpList){
         el.agentHelpList.innerHTML = "";
         el.agentHelpList.classList.toggle("hidden", issues.length === 0);
-        issues.forEach((issue, index)=>{
+        issues.forEach((issue)=>{
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "agent-help-issue";
@@ -8627,7 +8605,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         setWifiConnectWizardStage("success");
         showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
         if(welcomeConnectAttempted){
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
         }
         return;
       }
@@ -8724,13 +8702,13 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       if(!isVisibleOverlay(el.serialConnectOverlay)){
         // Closed meanwhile: a stage that stays behind would keep the automatic connection from trying again.
         serialConnectStage = "idle";
-        syncWelcomeConnectScreen(serialConnected);
+        syncWelcomeConnectScreen();
         return;
       }
       if(serialConnected){
         setSerialConnectWizardStage("success");
         if(welcomeConnectAttempted){
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
         }
       }else{
         setSerialConnectWizardStage("fail");
@@ -8838,7 +8816,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         if(!isCurrent()) return;
         if(isVerifiedBoardTransportConnected()){
           if(!wsConnected && !wsRetryTimer) scheduleWsReconnect(reason || "auto wifi");
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           return;
         }
         if(!wsConnected && !wsRetryTimer) scheduleWsReconnect(reason || "auto wifi");
@@ -8848,7 +8826,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         }catch(_e){}
         if(!isCurrent()) return;
         if(wifiReachable && isVerifiedBoardTransportConnected()){
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           return;
         }
 
@@ -8875,7 +8853,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         }
       }finally{
         autoWifiConnectBusy = false;
-        syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+        syncWelcomeConnectScreen();
       }
     }
     function startAutoWifiConnectLoop(){
@@ -9062,6 +9040,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const wasEnabled = simEnabled;
       simEnabled = !!enabled;
       if(!simEnabled) stopCountdownAudio();
+      if(wasEnabled !== simEnabled){
+        resetStageTelemetry();
+        resetQuickFlightMetricsState();
+      }
       document.documentElement.classList.toggle("sim-active", simEnabled);
       resetParachuteDeployState();
       // Never leave the simulated launch site on the map as if it were a real fix.
@@ -11524,17 +11506,18 @@ function updateDaqMockUi(force){
         return null;
       }
     }
+    async function requestFlashLinkViaSerial(path, prefix){
+      const reply = await requestSerialCommandAck(
+        path,
+        (evt)=>String(evt.message || "").toUpperCase().indexOf(prefix) === 0,
+        {timeoutMs:1800, writeTimeoutMs:900}
+      );
+      if(!reply || !reply.ok) throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
+      return reply;
+    }
     async function requestFlashLinkDeviceApi(path, serialAckPrefix){
       if(serialConnected && serialWriter){
-        const prefix = String(serialAckPrefix || "").toUpperCase();
-        const reply = await requestSerialCommandAck(
-          path,
-          (evt)=>String(evt.message || "").toUpperCase().indexOf(prefix) === 0,
-          {timeoutMs:1800, writeTimeoutMs:900}
-        );
-        if(!reply || !reply.ok){
-          throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
-        }
+        const reply = await requestFlashLinkViaSerial(path, String(serialAckPrefix || "").toUpperCase());
         return parseFlashLinkDevicePayload(reply.message);
       }
       const url = (getApiBaseForCommands() || "") + path;
@@ -11664,15 +11647,7 @@ function updateDaqMockUi(force){
       flashLinkDeviceRequestBusy = true;
       try{
         if(serialConnected && serialWriter){
-          const prefix = action === "bind" ? "FLASH_LINK_BIND" : "FLASH_LINK_UNBIND";
-          const reply = await requestSerialCommandAck(
-            path,
-            (evt)=>String(evt.message || "").toUpperCase().indexOf(prefix) === 0,
-            {timeoutMs:1800, writeTimeoutMs:900}
-          );
-          if(!reply || !reply.ok){
-            throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
-          }
+          await requestFlashLinkViaSerial(path, action === "bind" ? "FLASH_LINK_BIND" : "FLASH_LINK_UNBIND");
         }else{
           const reply = await requestBoardCommandHttp(path, 2400);
           if(!reply.ok) throw new Error(reply.reason);
@@ -12960,7 +12935,7 @@ function updateDaqMockUi(force){
         updateMotorInfoPanel();
       }
       syncMobileBoardHeader();
-      syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+      syncWelcomeConnectScreen();
 
       if(typeof updateFindingBuzzerUi === "function") updateFindingBuzzerUi();
     }
@@ -13842,6 +13817,14 @@ function updateDaqMockUi(force){
       }
     }
 
+    // Repeats the status pill of the header, with its status-* colour. Without a text it stays hidden.
+    function copyStatusPill(target, baseClass, text, emptyText){
+      const statusClasses = String(el.statusPill && el.statusPill.className || "").split(/\s+/).filter((name)=>/^status-/.test(name));
+      target.className = [baseClass, ...statusClasses].join(" ");
+      target.textContent = text || emptyText;
+      target.classList.toggle("hidden", !text);
+    }
+
     function syncCountdownInlineStatus(){
       if(!el.countdownInlineStatus || !el.countdownInlineStatusText || !el.countdownInlineStatusPill) return;
       const statusTextRaw = (el.statusText && el.statusText.textContent) ? el.statusText.textContent.trim() : "";
@@ -13852,23 +13835,7 @@ function updateDaqMockUi(force){
         el.countdownInlineStatusText.textContent = statusText;
       }
 
-      const pillClasses = ["countdown-inline-status-pill"];
-      if(el.statusPill){
-        const clsList = (el.statusPill.className || "").split(/\s+/);
-        for(const cls of clsList){
-          if(!cls || cls === "hidden") continue;
-          if(/^status-/.test(cls)) pillClasses.push(cls);
-        }
-      }
-      el.countdownInlineStatusPill.className = pillClasses.join(" ");
-
-      if(pillText){
-        el.countdownInlineStatusPill.textContent = pillText;
-        el.countdownInlineStatusPill.classList.remove("hidden");
-      }else{
-        el.countdownInlineStatusPill.textContent = "";
-        el.countdownInlineStatusPill.classList.add("hidden");
-      }
+      copyStatusPill(el.countdownInlineStatusPill, "countdown-inline-status-pill", pillText, "");
 
       const hasContent = !!(statusText || pillText);
       el.countdownInlineStatus.classList.toggle("hidden", !hasContent);
@@ -13905,22 +13872,7 @@ function updateDaqMockUi(force){
       if(el.gyro3dHudTimeCompact) el.gyro3dHudTimeCompact.textContent = compactTimeText;
       if(el.gyro3dHudClockCompact) el.gyro3dHudClockCompact.classList.toggle("hidden", !showCompactClock);
 
-      const pillClasses = ["countdown-inline-status-pill", "gyro3d-expanded-hud-pill"];
-      if(el.statusPill){
-        const clsList = (el.statusPill.className || "").split(/\s+/);
-        for(const cls of clsList){
-          if(!cls || cls === "hidden") continue;
-          if(/^status-/.test(cls)) pillClasses.push(cls);
-        }
-      }
-      el.gyro3dHudStatusPill.className = pillClasses.join(" ");
-      if(pillTextRaw){
-        el.gyro3dHudStatusPill.textContent = pillTextRaw;
-        el.gyro3dHudStatusPill.classList.remove("hidden");
-      }else{
-        el.gyro3dHudStatusPill.textContent = "--";
-        el.gyro3dHudStatusPill.classList.add("hidden");
-      }
+      copyStatusPill(el.gyro3dHudStatusPill, "countdown-inline-status-pill gyro3d-expanded-hud-pill", pillTextRaw, "--");
       if(el.gyro3dHudStatusInline){
         const hasContent = !!(statusText || pillTextRaw);
         el.gyro3dHudStatusInline.classList.toggle("hidden", !hasContent);
@@ -13959,7 +13911,7 @@ function updateDaqMockUi(force){
       syncMobileBoardHeader();
       
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
-      syncWelcomeConnectScreen(connected);
+      syncWelcomeConnectScreen();
     }
 
     function updateWifiInfoUI(info){
@@ -13986,8 +13938,8 @@ function updateDaqMockUi(force){
       const staIp = info.sta_ip || "";
       const ipLabel = (staIp && staIp !== "0.0.0.0") ? staIp : apIp;
       const staCount = (info.sta_count != null) ? String(info.sta_count) : "-";
-      const rssiVal = Number(info.rssi);
-      const rssiLabel = (isFinite(rssiVal) && rssiVal > -100) ? (rssiVal + " dBm") : "-";
+      const rssiVal = firstFiniteNumber([info.rssi]);
+      const rssiLabel = rssiVal < 0 && rssiVal > -100 ? (rssiVal + " dBm") : "-";
 
       if(el.wifiMode) el.wifiMode.textContent = mode;
       if(el.wifiSsid) el.wifiSsid.textContent = ssidLabel || "-";
@@ -15069,7 +15021,7 @@ function updateDaqMockUi(force){
       }
       
       updateMobileControlPills();
-      syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+      syncWelcomeConnectScreen();
     }
 
     function isControlUnlocked(){
@@ -15230,7 +15182,7 @@ function updateDaqMockUi(force){
         setTimeout(()=>{
           if(!document.body.classList.contains("camera-gyro-plus-layout")) return;
           resizeGyroGl();
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
         }, delay);
       });
     }
@@ -15256,7 +15208,7 @@ function updateDaqMockUi(force){
           if(gyroPlusLayout && (mountChanged || enteringGyroPlus)) activateCameraGyroPlusViewport();
           requestAnimationFrame(()=>{
             resizeGyroGl();
-            renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+            renderGyroGl();
           });
           return;
         }
@@ -15278,7 +15230,7 @@ function updateDaqMockUi(force){
         }
         requestAnimationFrame(()=>{
           resizeGyroGl();
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
         });
         return;
       }
@@ -15357,28 +15309,25 @@ function updateDaqMockUi(force){
         el.launcherOpenBtns.forEach(btn=>btn.classList.toggle("is-active", launcherActive));
       }
     }
+    // The launcher, the mission and the inspection open in the control card, in place of a replay or the developer tools.
+    function clearControlsCard(){
+      if(isReplayScreenActive) exitReplayMode();
+      if(el.controlsCard) el.controlsCard.classList.remove("devtools-mode");
+      if(el.controlsHeader) el.controlsHeader.classList.remove("hidden");
+    }
+    function markControlsPanel(name, panel, active){
+      if(el.controlsCard) el.controlsCard.classList.toggle(name + "-mode", active);
+      if(panel) panel.setAttribute("aria-hidden", active ? "false" : "true");
+      syncControlsPanelTitle();
+    }
     function setLauncherPanelVisible(show){
       launcherPanelActive = !!show;
       if(launcherPanelActive){
         setMissionPanelVisible(false);
         setInspectionPanelVisible(false);
-        if(isReplayScreenActive){
-          exitReplayMode();
-        }
-        if(el.controlsCard){
-          el.controlsCard.classList.remove("devtools-mode");
-        }
-        if(el.controlsHeader){
-          el.controlsHeader.classList.remove("hidden");
-        }
+        clearControlsCard();
       }
-      if(el.controlsCard){
-        el.controlsCard.classList.toggle("launcher-mode", launcherPanelActive);
-      }
-      if(el.launcherPanel){
-        el.launcherPanel.setAttribute("aria-hidden", launcherPanelActive ? "false" : "true");
-      }
-      syncControlsPanelTitle();
+      markControlsPanel("launcher", el.launcherPanel, launcherPanelActive);
       if(!launcherPanelActive){
         stopLauncherAuto();
       }
@@ -15391,24 +15340,10 @@ function updateDaqMockUi(force){
         setOverlayVisible(el.missionOverlay, false);
         setLauncherPanelVisible(false);
         setInspectionPanelVisible(false);
-        if(isReplayScreenActive){
-          exitReplayMode();
-        }
-        if(el.controlsCard){
-          el.controlsCard.classList.remove("devtools-mode");
-        }
-        if(el.controlsHeader){
-          el.controlsHeader.classList.remove("hidden");
-        }
+        clearControlsCard();
         resetMissionToPresetList();
       }
-      if(el.controlsCard){
-        el.controlsCard.classList.toggle("mission-mode", missionPanelActive);
-      }
-      if(el.missionPanel){
-        el.missionPanel.setAttribute("aria-hidden", missionPanelActive ? "false" : "true");
-      }
-      syncControlsPanelTitle();
+      markControlsPanel("mission", el.missionPanel, missionPanelActive);
       updateNavActionState();
     }
     function setInspectionPanelVisible(show){
@@ -15417,23 +15352,9 @@ function updateDaqMockUi(force){
         setOverlayVisible(el.inspectionOverlay, false);
         setLauncherPanelVisible(false);
         setMissionPanelVisible(false);
-        if(isReplayScreenActive){
-          exitReplayMode();
-        }
-        if(el.controlsCard){
-          el.controlsCard.classList.remove("devtools-mode");
-        }
-        if(el.controlsHeader){
-          el.controlsHeader.classList.remove("hidden");
-        }
+        clearControlsCard();
       }
-      if(el.controlsCard){
-        el.controlsCard.classList.toggle("inspection-mode", inspectionPanelActive);
-      }
-      if(el.inspectionPanel){
-        el.inspectionPanel.setAttribute("aria-hidden", inspectionPanelActive ? "false" : "true");
-      }
-      syncControlsPanelTitle();
+      markControlsPanel("inspection", el.inspectionPanel, inspectionPanelActive);
       updateNavActionState();
     }
     function resetControlsModesOnClose(){
@@ -15525,16 +15446,9 @@ function updateDaqMockUi(force){
       pill.textContent = label;
     }
 
-    function setInspectionItemState(key,state,label){
+    function setInspectionItemState(key, state){
       setInspectionStepInfo(key);
-      if(!state){
-        setInspectionStatusPills("idle");
-        return;
-      }
-      if(state==="running") setInspectionStatusPills("running");
-      else if(state==="ok") setInspectionStatusPills("ok");
-      else if(state==="bad") setInspectionStatusPills("bad");
-      else if(state==="skip") setInspectionStatusPills("skip");
+      setInspectionStatusPills(state || "idle");
     }
 
     function setInspectionResult(text, state){
@@ -15557,7 +15471,7 @@ function updateDaqMockUi(force){
       inspectionState="idle";
       inspectionLastFailedKeys = [];
       if(INSPECTION_STEPS.length){
-        setInspectionItemState(INSPECTION_STEPS[0].key,"", t("inspectionWait"));
+        setInspectionItemState(INSPECTION_STEPS[0].key, "");
       }
       setInspectionResult(t("inspectionIdleText"),"neutral");
       updateInspectionPill();
@@ -15578,7 +15492,7 @@ function updateDaqMockUi(force){
       let hasFail=false;
       const failedKeys = [];
       for(const step of INSPECTION_STEPS){
-        setInspectionItemState(step.key,"running", t("inspectionChecking"));
+        setInspectionItemState(step.key, "running");
         await delay(320);
         let ok=false;
         let skipped=false;
@@ -15588,9 +15502,9 @@ function updateDaqMockUi(force){
           skipped = true;
         }
         if(skipped){
-          setInspectionItemState(step.key, "skip", t("inspectionSkip"));
+          setInspectionItemState(step.key, "skip");
         }else{
-          setInspectionItemState(step.key, ok ? "ok" : "bad", ok ? t("inspectionOk") : t("inspectionNeed"));
+          setInspectionItemState(step.key, ok ? "ok" : "bad");
         }
         if(!ok && !skipped){
           hasFail=true;
@@ -15721,7 +15635,7 @@ function updateDaqMockUi(force){
       const validRaw = data.gps_time_valid ?? data.gpsTimeValid ?? data.time_valid ?? null;
       const fixRaw = data.gps_fix ?? data.gpsFix ?? data.fix ?? null;
       if(validRaw == null && fixRaw == null) return;
-      const utcMs = Number(utcRaw);
+      const utcMs = optionalNumber(utcRaw);
       const valid = validRaw === true ||
         validRaw === 1 ||
         String(validRaw).trim().toLowerCase() === "1" ||
@@ -17341,7 +17255,7 @@ function syncWelcomeVehiclePreview(){
     mount.appendChild(viewport);
     viewport.classList.add("is-welcome-preview-mounted");
   }
-  renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+  renderGyroGl();
 }
 // A detached copy keeps the home text on screen while the live welcome state resets.
 function createWelcomeExitLayer(){
@@ -17353,7 +17267,7 @@ function createWelcomeExitLayer(){
   const picture=layer.querySelector("canvas");
   if(picture){
     // WebGL contents only survive until the next composite, so draw and copy together.
-    renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+    renderGyroGl();
     picture.width=gyroGl.canvas.width;picture.height=gyroGl.canvas.height;
     picture.getContext("2d")?.drawImage(gyroGl.canvas,0,0);
   }
@@ -17399,7 +17313,7 @@ function enterWelcomeSimulationWithPreview(mode){
     try{
       const done=document.hidden || !simEnabled || performance.now()-transition.startedAt>=transition.duration;
       if(done) welcomeVehicleTransition=null;
-      renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+      renderGyroGl();
       if(done) finish();
       else requestAnimationFrame(draw);
     }catch(error){
@@ -17477,7 +17391,7 @@ function selectWelcomeFlight(){
 function clearWelcomeSimulation(){
   setWelcomeSimulationMode(null);
   selectWelcomeFlight();
-  syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+  syncWelcomeConnectScreen();
 }
 function openWelcomeMissionSettings(){
   if(!isWelcomeStartVisible() || welcomeBoardSearchBusy) return;
@@ -17836,7 +17750,7 @@ function requestGyroSceneRender(){
   const draw = time=>{
     gyroSceneView.frame = 0;
     if(document.hidden || !gyroGl) return;
-    if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+    if(claimGyroSceneFrame(time)) renderGyroGl();
     // Rendering may already have asked for the next frame; a second request would double them every time.
     if(!gyroSceneView.frame && Date.now() < gyroSceneView.animateUntil){
       gyroSceneView.frame = requestAnimationFrame(draw);
@@ -19117,6 +19031,11 @@ function readEjectionReport(data){
   return {deployment,primary:deployment>=2 && !(flags&(1<<3)),secondary:(deployment>=3 || !!(flags&(1<<5))) && !(flags&(1<<6))};
 }
 
+// Over the radio the vehicle reports its ejections in its own part of the frame, which the frame of the ground board carries.
+function getEjectionTelemetry(data){
+  return (stageTelemetryModeActive && stageTelemetryStore[1].data) || data;
+}
+
 // Received telemetry (live or replay). First ejection opens the drogue, a second one the main canopy.
 function updateGyroRecoverySignals(data,now=Date.now()){
   const state=gyroRecoveryState;
@@ -19519,7 +19438,7 @@ function hasRocketLeftPad(){
 // Collects those values from a telemetry sample. Two-stage missions report their ejections through stage 1.
 function recordFlightTelemetry(data, motionData, {now, st, phaseInfo, altitudeM, speedMps}){
   const finite = value=>value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
-  const singleStage = isSingleStageMission(), signals = (stageTelemetryModeActive && stageTelemetryStore[1].data) || data;
+  const singleStage = isSingleStageMission(), signals = getEjectionTelemetry(data);
   const report = readEjectionReport(signals), channel = parachuteDeployLatched ? parachuteDeployChannel : 0;
   const phase = phaseInfo ? FLIGHT_PHASE_CODE_NAMES.indexOf(phaseInfo.phase) : -1;
   const reportedRate = readTelemetryVerticalSpeedMps(motionData);
@@ -21646,7 +21565,7 @@ function initMissionOperations(appScope) {
           syncChartHeightToControls(0);
           scheduleStatusMapRefresh();
           resizeGyroGl();
-          if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          if(gyroGl) renderGyroGl();
         });
         return;
       }
@@ -22028,34 +21947,26 @@ function initDesktopSplitEntry(){
       return !!getFullscreenElement();
     }
 
-    function requestDocumentFullscreen(){
-      const root = document.documentElement;
-      if(!root) return Promise.resolve(false);
-      const fn = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+    // Resolves to whether the browser did it. Older browsers answer without a promise, and some have no full screen at all.
+    function callFullscreen(owner, fn){
       if(typeof fn !== "function") return Promise.resolve(false);
       try{
-        const ret = fn.call(root);
-        if(ret && typeof ret.then === "function"){
-          return ret.then(()=>true).catch(()=>false);
-        }
-        return Promise.resolve(true);
-      }catch(e){
+        const ret = fn.call(owner);
+        return ret && typeof ret.then === "function"
+          ? ret.then(()=>true).catch(()=>false)
+          : Promise.resolve(true);
+      }catch(_err){
         return Promise.resolve(false);
       }
     }
 
+    function requestDocumentFullscreen(){
+      const root = document.documentElement;
+      return callFullscreen(root, root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen));
+    }
+
     function exitDocumentFullscreen(){
-      const fn = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
-      if(typeof fn !== "function") return Promise.resolve(false);
-      try{
-        const ret = fn.call(document);
-        if(ret && typeof ret.then === "function"){
-          return ret.then(()=>true).catch(()=>false);
-        }
-        return Promise.resolve(true);
-      }catch(e){
-        return Promise.resolve(false);
-      }
+      return callFullscreen(document, document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen);
     }
 
     function isMobileImmersiveEnabled(){
@@ -22189,9 +22100,18 @@ function initDesktopSplitEntry(){
       }
     }
 
+    // A phone starts without the control card.
+    function stowMobileControls(){
+      if(!isMobileLayout()) return;
+      hideControlsModal();
+      if(el.controlsCard) el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
+      if(el.controlsOverlay) el.controlsOverlay.classList.add("hidden");
+    }
+
     function applyTabletControlsLayout(){
       if(!el.controlsCard) return;
       const active = isTabletControlsLayout();
+      const wasActive = document.documentElement.classList.contains("tablet-controls-layout");
       document.documentElement.classList.toggle("tablet-controls-layout", active);
       document.documentElement.classList.toggle("tablet-controls-open", active && tabletControlsOpen);
       if(!active){
@@ -22199,7 +22119,8 @@ function initDesktopSplitEntry(){
         el.controlsCard.classList.remove("tablet-collapsed");
         el.controlsCard.setAttribute("aria-expanded", "true");
         document.documentElement.classList.remove("tablet-controls-open");
-        resetControlsModesOnClose();
+        // A window on a computer can pass the tablet widths as well: there is no tablet panel to close, and a replay goes on.
+        if(wasActive) resetControlsModesOnClose();
         setTimeout(()=>{
           refreshChartLayout();
           redrawCharts();
@@ -22275,9 +22196,9 @@ function initDesktopSplitEntry(){
         setTimeout(()=>{
           resizeGyroGl();
           if(gyroGl){
-            renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+            renderGyroGl();
           }
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroPreview();
           renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
           scheduleStatusMapRefresh();
           refreshChartLayout();
@@ -22294,7 +22215,7 @@ function initDesktopSplitEntry(){
       applyMobileImmersiveMode(false);
       syncControlsToggleButtonsForSettings();
       syncStatusMapInteractionMode();
-      syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+      syncWelcomeConnectScreen();
       if(!active && !isMobileLayout()){
         hideMobileControlsPanel();
       }
@@ -22548,12 +22469,12 @@ function bindPlatformLayoutEvents(scope){
     syncMobileMapPreviewMount();
     if(gyroGl){
       resizeGyroGl();
-      renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+      renderGyroGl();
     }
     refreshChartLayout();
     scheduleStatusMapRefresh();
     renderChipTempModal();
-    syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+    syncWelcomeConnectScreen();
   }
 
   function scheduleLayout(){
@@ -22698,7 +22619,7 @@ function bindPlatformLayoutEvents(scope){
       return Math.sqrt((x * x) + (y * y) + (z * z));
     }
 
-    function getChartPlotBox(width, height){
+    function getChartPlotBox(width){
       return {
         left: Math.max(24, Math.min(32, Math.round(width * 0.058))),
         top: 4,
@@ -22889,7 +22810,7 @@ function bindPlatformLayoutEvents(scope){
     // Axes for one value scale over the visible time window; returns the plot edges and value-to-pixel functions.
     function drawChartFrame(canvasId, size, indices, timeMeta, range){
       const {w:width, h:height, ctx} = size;
-      const plotBox = getChartPlotBox(width, height);
+      const plotBox = getChartPlotBox(width);
       const {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight} = getChartPlotArea(width, height, plotBox);
       const yAxis = buildNiceTicks(range.min, range.max, height < 220 ? 4 : 5);
       const yMin = yAxis.min;
@@ -23141,7 +23062,7 @@ function bindPlatformLayoutEvents(scope){
       const xMin = timeMeta ? timeMeta.min : 0;
       const xMax = timeMeta ? timeMeta.max : Math.max(1, indices.end - indices.start);
       const xSpan = (xMax - xMin) || 1;
-      const basePlotBox = getChartPlotBox(width, height);
+      const basePlotBox = getChartPlotBox(width);
       const plotBox = Object.assign({}, basePlotBox, {right:Math.max(basePlotBox.right, 44)});
       const {plotLeft, plotRight, plotBottom, plotWidth, plotHeight} = getChartPlotArea(width, height, plotBox);
       const xAxis = buildNiceTicks(xMin, xMax, width < 300 ? 3 : (width < 460 ? 4 : 5));
@@ -24365,10 +24286,14 @@ function bindPlatformLayoutEvents(scope){
       isReplayDataSourceActive = (next === DATA_SOURCE_REPLAY);
       // Readings of a recording and of a connected board never fill in for each other.
       clearBoardReadings();
+      resetStageTelemetry();
       if(isReplayDataSourceActive){
         prepareReplayMissionRuntime();
       }else{
-        resetReplayMissionRuntime();
+        // The board must not go on with the trajectory, the charts and the rows of a recording. Played again, the
+        // recording is worked out anew up to its position.
+        resetReplayBuffers();
+        replayState.lastIndex = -1;
       }
       updateInspectionAccess();
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
@@ -25255,7 +25180,7 @@ function bindPlatformLayoutEvents(scope){
       scheduleReplayTick(nextDelayMs);
     }
 
-    function pauseReplayPlayback(opts){
+    function pauseReplayPlayback(){
       clearReplayTimer();
       resetReplayClock();
       resetReplayVirtualCountdownState();
@@ -25276,6 +25201,10 @@ function bindPlatformLayoutEvents(scope){
         replayState.lastIndex = -1;
       }
       if(replayState.lastIndex < 0){
+        if(replayState.index > 0){
+          seekReplayToIndex(replayState.index - 1, true);
+          return;
+        }
         resetReplayBuffers();
       }
       setActiveDataSource(DATA_SOURCE_REPLAY);
@@ -25293,7 +25222,7 @@ function bindPlatformLayoutEvents(scope){
       const shouldResume = !!resumePlayback;
       const taskToken = ++replaySeekTaskToken;
       replaySeekDisplayIndex = index;
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       setActiveDataSource(DATA_SOURCE_REPLAY);
       const currentIndex = replayState.lastIndex;
       if(currentIndex === index && replayState.index === index + 1){
@@ -25351,8 +25280,7 @@ function bindPlatformLayoutEvents(scope){
           );
         }
       })().catch((err)=>{
-        if(taskToken !== replaySeekTaskToken) return;
-        
+        console.error("replay seek", err);
       }).finally(()=>{
         if(taskToken !== replaySeekTaskToken) return;
         setReplaySeekProcessingUi(false);
@@ -25534,7 +25462,7 @@ function bindPlatformLayoutEvents(scope){
       const baseIndex = Math.max(0, launchIndex - 1);
       const baseFrame = replayState.samples[baseIndex] || launchFrame;
 
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       setActiveDataSource(DATA_SOURCE_REPLAY);
       resetReplayBuffers();
       replayState.index = launchIndex;
@@ -25813,7 +25741,7 @@ function bindPlatformLayoutEvents(scope){
       if(!isVerifiedBoardTransportConnected()){
         setWelcomeConnectStatus("idle", "연결 대기중");
       }
-      syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+      syncWelcomeConnectScreen();
     }
 
     function exitReplayMode(options){
@@ -25823,7 +25751,7 @@ function bindPlatformLayoutEvents(scope){
       setReplayDockHidden(false);
       cancelReplaySeekProcessing();
       isReplayScreenActive = false;
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       sendBoardMissionSimControl(false).catch(()=>{});
       setActiveDataSource(DATA_SOURCE_LIVE);
       
@@ -26045,7 +25973,7 @@ function bindPlatformLayoutEvents(scope){
       pressure:[
         "pressure_mpa", "pressurempa", "압력_mpa", "압력mpa", "pressure_v", "pressurev", "압력_v", "압력v", "pv",
         "airpressurepa", "airpressurekpa", "airpressurebar", "airpressure",
-        "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
+        "pressurepa", "pressurekpa", "pressurebar", "pressure", "p", "baro_pressure_mpa"
       ],
       gpsLat:[
         "gps_lat", "gpslat", "gpslatitude", "nav_lat", "latitude", "lat",
@@ -26083,7 +26011,9 @@ function bindPlatformLayoutEvents(scope){
       loopMs:["loop_ms", "루프_ms", "lt"],
       hz:["hx_hz", "hz"],
       cpuUs:["cpu_us", "cpu", "ct"],
-      sw:["switch", "스위치", "s"],
+      batteryV:["battery_v"],
+      rssiDbm:["rssi_dbm"],
+      sw:["switch", "스위치", "s", "arm_effective", "arm"],
       swPhysical:["arm_physical", "armphysical", "physical_arm", "sp"],
       armLock:["arm_lock", "armlock", "al"],
       ic:["ign_ok", "점화_정상", "ic", "igniter"],
@@ -26095,9 +26025,24 @@ function bindPlatformLayoutEvents(scope){
       tdMs:["td_ms", "tdms", "td"],
       elapsedMs:["elapsed_ms", "경과_ms", "elapsed"],
       relTimeSec:[
-        "rel_time_s", "상대시간_s", "reltime", "time_axis", "time", "times", "timesec", "timesecs", "timesseconds",
+        "rel_time_s", "상대시간_s", "elapsed_s", "경과_s", "reltime", "time_axis", "time", "times", "timesec", "timesecs", "timesseconds",
         "time_s", "time_sec", "time_seconds"
-      ]
+      ],
+      // Only the RAW sheet of a motor test report has this column, and only the one of a flight report the others below.
+      ignitionWindow:["유효추력_구간", "is_ignition_window"],
+      origin:["origin"],
+      deploymentState:["deployment_state"],
+      deploymentFlags:["deployment_flags"],
+      accelRawG:["flight_accel_raw_g"],
+      accelFilteredG:["coast_accel_filtered_g"],
+      fastVerticalSpeedMps:["fast_vertical_speed_mps"],
+      displayVerticalSpeedMps:["display_vertical_speed_mps"],
+      apogeeM:["recent_apogee_m"],
+      coastHoldMs:["coast_hold_ms"],
+      descentHoldMs:["descent_hold_ms"],
+      transitionReason:["transition_reason"],
+      transitionAtMs:["transition_at_ms"],
+      backupExecuted:["backup_executed"]
     });
     // A file without any of these columns cannot be replayed.
     const REPLAY_SIGNAL_COLUMNS = Object.freeze([
@@ -26138,6 +26083,7 @@ function bindPlatformLayoutEvents(scope){
       return {
         has,
         cell,
+        isBlank:(row, key)=>String(cell(row, key) ?? "").trim() === "",
         headerOf,
         number:(row, key, fallback)=>replayToNumber(cell(row, key), fallback),
         binary:(row, key)=>replayToBinary(cell(row, key), 0)
@@ -26181,6 +26127,30 @@ function bindPlatformLayoutEvents(scope){
       if(tsMs == null) return previousMs == null ? 0 : (previousMs + 100);
       return previousMs != null && tsMs <= previousMs ? previousMs + 1 : tsMs;
     }
+    // What the board recorded about the flight, as buildAvionicsRawRow wrote it; null for any other file.
+    function readReplayFlightRecord(table, row){
+      if(!table.has("deploymentState")) return null;
+      const number = (key)=>table.number(row, key, null);
+      const origin = String(table.cell(row, "origin") || "").trim().toLowerCase();
+      const reason = String(table.cell(row, "transitionReason") || "").trim().toUpperCase();
+      const reasonCode = FLIGHT_TRANSITION_REASON_NAMES.indexOf(reason);
+      return {
+        ...(origin ? {data_origin:origin === "avionics" ? "avionics" : "local"} : {}),
+        report_elapsed_ms:number("elapsedMs"),
+        deployment_state:number("deploymentState"),
+        deployment_flags:number("deploymentFlags"),
+        flight_accel_raw_g:number("accelRawG"),
+        flight_accel_filtered_g:number("accelFilteredG"),
+        flight_fast_vertical_speed_mps:number("fastVerticalSpeedMps"),
+        flight_display_vertical_speed_mps:number("displayVerticalSpeedMps"),
+        apogee_m:number("apogeeM"),
+        coast_hold_ms:number("coastHoldMs"),
+        descent_hold_ms:number("descentHoldMs"),
+        flight_transition_reason:reasonCode >= 0 ? reasonCode : replayToNumber(reason.replace("REASON_", ""), null),
+        flight_transition_at_ms:number("transitionAtMs"),
+        backup_executed:number("backupExecuted")
+      };
+    }
     // lastFinite carries the last usable value of a channel over a gap in the file.
     function buildReplaySample(table, row, signals, lastFinite){
       const hold = (key)=>{
@@ -26188,6 +26158,8 @@ function bindPlatformLayoutEvents(scope){
         return lastFinite[key] ?? null;
       };
       const hasSpeed = signals.speedMps != null;
+      const phaseName = table.has("flightPhase") ? String(table.cell(row, "flightPhase") || "").trim().toUpperCase() : null;
+      const namedPhaseCode = FLIGHT_PHASE_CODE_NAMES.indexOf(phaseName);
       return {
         t:hold("t"),
         p:hold("p"),
@@ -26209,16 +26181,21 @@ function bindPlatformLayoutEvents(scope){
         lt:table.number(row, "loopMs", 0),
         hz:table.number(row, "hz", 0),
         ct:table.number(row, "cpuUs", 0),
+        vbatt:table.number(row, "batteryV", null),
+        fl_rssi_dbm:table.number(row, "rssiDbm", null),
         s:table.binary(row, "sw"),
-        sp:table.has("swPhysical") ? table.binary(row, "swPhysical") : null,
-        al:table.has("armLock") ? table.binary(row, "armLock") : null,
+        sp:table.isBlank(row, "swPhysical") ? null : table.binary(row, "swPhysical"),
+        al:table.isBlank(row, "armLock") ? null : table.binary(row, "armLock"),
         ic:table.binary(row, "ic"),
         r:table.number(row, "relay", 0),
         gs:table.binary(row, "gs"),
         st:table.number(row, "state", 0),
-        flight_phase:table.has("flightPhase") ? String(table.cell(row, "flightPhase") || "").trim().toUpperCase() : null,
-        flight_phase_code:table.number(row, "flightPhaseCode", null),
-        td:table.has("tdMs") ? table.number(row, "tdMs", 0) : null
+        flight_phase:phaseName,
+        flight_phase_code:table.number(row, "flightPhaseCode", namedPhaseCode >= 0 ? namedPhaseCode : null),
+        td:table.has("tdMs") ? table.number(row, "tdMs", 0) : null,
+        ...(table.has("ignitionWindow")
+          ? {report_elapsed_ms:table.number(row, "elapsedMs", null), report_ignition_window:table.binary(row, "ignitionWindow")}
+          : readReplayFlightRecord(table, row))
       };
     }
 
@@ -26241,10 +26218,12 @@ function bindPlatformLayoutEvents(scope){
       if(!samples.length){
         throw new Error("리플레이 가능한 샘플이 없습니다.");
       }
+      // The RAW sheet of a flight report begins with the launch.
+      if(table.has("deploymentState")) samples[0].sample.report_launch_row = 1;
       return samples;
     }
 
-    function replaySelectSheetPath(entries){
+    function replaySelectSheetPath(entries, wantedName = "raw"){
       const workbookXml = replayZipText(entries, "xl/workbook.xml");
       const relsXml = replayZipText(entries, "xl/_rels/workbook.xml.rels");
       let preferred = null;
@@ -26265,13 +26244,49 @@ function bindPlatformLayoutEvents(scope){
           const name = String(sheet.getAttribute("name") || "").trim().toLowerCase();
           const path = rid ? relMap[rid] : null;
           if(path && !fallback) fallback = path;
-          if(path && (name === "raw" || name.indexOf("raw") >= 0)){
+          if(path && (name === wantedName || name.indexOf(wantedName) >= 0)){
             preferred = path;
           }
         });
-        if(!preferred) preferred = fallback;
+        if(!preferred && wantedName === "raw") preferred = fallback;
       }
       return preferred ? replayNormalizeZipPath(preferred) : null;
+    }
+
+    // The RAW sheet begins with the launch and has no alarms. So the events of the launch, which were a change from the row
+    // before it, and the alarms come back from the EVENT sheet. Both are found by their flight time.
+    function replayRestoreReportEvents(entries, sharedStrings, samples){
+      const launchRow = samples[0].sample;
+      const path = launchRow.report_launch_row ? replaySelectSheetPath(entries, "event") : null;
+      if(!path) return;
+      const missionRow = samples.map((entry)=>entry.sample).find((sample)=>sample.st === 3 && sample.td >= 0);
+      const launchMs = missionRow ? missionRow.report_elapsed_ms - missionRow.td : launchRow.report_elapsed_ms;
+      for(const [, tPlus, tag, cell] of replayReadSheetRows(replayZipText(entries, path), sharedStrings)){
+        const time = /^T\+(\d+):(\d+\.\d+)$/.exec(tPlus || "");
+        if(!time) continue;
+        const elapsedMs = launchMs + Number(time[1]) * 60000 + Number(time[2]) * 1000;
+        const entry = samples.find(({sample})=>sample.report_elapsed_ms != null && sample.report_elapsed_ms >= elapsedMs - 1);
+        if(!entry) continue;
+        const {sample} = entry, text = String(cell || ""), split = text.indexOf(": ");
+        if(sample === launchRow) (sample.report_launch_events ||= []).push([tag, text]);
+        if(tag === "MISSION_ALARM") (sample.mission_alarm_events ||= []).push({title:text.slice(0, Math.max(0, split)), message:text.slice(split < 0 ? 0 : split + 2)});
+      }
+    }
+
+    // What the RAW sheet of a motor test does not have: the log, and the ignition delay that the board measured itself.
+    function replayRestoreMotorTest(entries, sharedStrings, samples){
+      const records = samples.map((entry)=>entry.sample);
+      if(records[0].report_ignition_window == null) return;
+      const readSheet = (name)=>{
+        const path = replaySelectSheetPath(entries, name);
+        return path ? replayReadSheetRows(replayZipText(entries, path), sharedStrings) : [];
+      };
+      records[0].report_log = readSheet("event").slice(1).map((row)=>[0, 1, 2].map((column)=>String(row[column] ?? "")));
+      const [header = [], summary = []] = readSheet("ign_summary");
+      const delaySec = replayToNumber(summary[replayFindHeaderIndex(header, ["점화_지연_s", "ignition_delay_s"])], null);
+      if(delaySec == null) return;
+      records.filter((sample)=>sample.report_ignition_window)
+        .forEach((sample)=>Object.assign(sample, {ignition_delay_ms:delaySec * 1000, ignition_delay_valid:1}));
     }
 
     async function parseReplayXlsx(file){
@@ -26296,7 +26311,11 @@ function bindPlatformLayoutEvents(scope){
           if(!sheetXml) continue;
           const rows = replayReadSheetRows(sheetXml, sharedStrings);
           const samples = replayBuildSamples(rows);
-          if(samples.length) return samples;
+          if(samples.length){
+            replayRestoreReportEvents(entries, sharedStrings, samples);
+            replayRestoreMotorTest(entries, sharedStrings, samples);
+            return samples;
+          }
         }catch(err){
           lastErr = err;
         }
@@ -26880,7 +26899,7 @@ function bindPlatformLayoutEvents(scope){
     function decodeReplaySamplePayload(dv, payloadOffset, headerTsMs, recVersion, recType, payloadSize){
       if((recVersion === 1 || recVersion === 0) &&
                  (recType === 1 || recType === 0) &&
-                 payloadSize >= REPLAY_BIN_SAMPLE_PAYLOAD_BYTES) return decodeReplayLegacySample(dv, payloadOffset, headerTsMs);
+                 payloadSize >= REPLAY_BIN_SAMPLE_PAYLOAD_BYTES) return decodeReplayLegacySample(dv, payloadOffset);
       if(recVersion === 5 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V5_PAYLOAD_BYTES) return decodeReplayV5Sample(dv, payloadOffset, headerTsMs);
       if((recVersion === 4 || recVersion === 6) &&
                  recType === 1 &&
@@ -26892,7 +26911,7 @@ function bindPlatformLayoutEvents(scope){
       return null;
     }
 
-    function decodeReplayLegacySample(dv, payloadOffset, headerTsMs){
+    function decodeReplayLegacySample(dv, payloadOffset){
       const base = payloadOffset;
       const sample = {
         t: dv.getFloat32(base + 0, true),
@@ -26994,6 +27013,8 @@ function bindPlatformLayoutEvents(scope){
       sample.gps_lat = gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000);
       sample.gps_lon = gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000);
       sample.gps_alt = gpsAltCm === -2147483648 ? null : (gpsAltCm / 100);
+      // Earlier versions of this app saved a missing position as 0, 0 at 0 m.
+      if(gpsLatE7 === 0 && gpsLonE7 === 0) sample.gps_lat = sample.gps_lon = sample.gps_alt = null;
       sample.gps_age_ms = dv.getUint16(base + 64, true);
       sample.gps_fix = (gpsFlags >>> 0) & 1;
       sample.gps_seen = (gpsFlags >>> 1) & 1;
@@ -27124,7 +27145,7 @@ function bindPlatformLayoutEvents(scope){
         }
         prevRawTs = rawTsMs;
 
-        if(!isFinite(Number(sample.alt_m))){
+        if(optionalNumber(sample.alt_m) == null){
           const pressureMpa = replayNormalizePressureMpaForAltitude(sample.p);
           if(isFinite(pressureMpa)){
             if(!isFinite(originPressureMpa) || !(originPressureMpa > 0)){
@@ -27708,9 +27729,17 @@ function bindPlatformLayoutEvents(scope){
           gy: asFiniteOrNull(sample.gy),
           gz: asFiniteOrNull(sample.gz),
           lt: asFiniteOrNull(sample.lt),
-          elapsed: relMs,
+          // A reopened report keeps its own clock: samples may have arrived later than they were measured.
+          elapsed: asFiniteOrNull(sample.report_elapsed_ms) ?? relMs,
+          report_launch_row:sample.report_launch_row ? 1 : 0,
+          report_launch_events:sample.report_launch_events || null,
+          report_log:sample.report_log || null,
+          ignition_delay_ms:asFiniteOrNull(sample.ignition_delay_ms),
+          ignition_delay_valid:sample.ignition_delay_valid ? 1 : 0,
           hz: asFiniteOrNull(sample.hz),
           ct: asFiniteOrNull(sample.ct),
+          battery_v: readBatteryVoltage(sample),
+          rssi_dbm: readLinkRssiDbm(sample),
           s: asFiniteOrNull(sample.s),
           sp: asFiniteOrNull(sample.sp ?? sample.arm_physical),
           al: asFiniteOrNull(sample.al ?? sample.arm_lock),
@@ -27887,8 +27916,7 @@ function bindPlatformLayoutEvents(scope){
       });
       const altitudeMValues = source.map((frame)=>{
         const sample = frame && frame.sample;
-        const altitudeM = Number(sample && sample.alt_m);
-        return isFinite(altitudeM) ? altitudeM : NaN;
+        return optionalNumber(sample && sample.alt_m) ?? NaN;
       });
       const finiteAltitudes = altitudeMValues.filter((value)=>isFinite(value));
       if(finiteAltitudes.length < 3) return source;
@@ -27904,6 +27932,28 @@ function bindPlatformLayoutEvents(scope){
           : null;
       });
       return source;
+    }
+
+    // Exponential smoothing along the recording (direction 1) or back (-1). Both together leave no delay.
+    function smoothReplaySpeedPass(values, timeMsValues, smoothingTimeMs, direction){
+      const count = values.length;
+      const smoothed = new Float64Array(count).fill(NaN);
+      let previousValue = NaN;
+      let previousTimeMs = NaN;
+      for(let i = direction > 0 ? 0 : count - 1; i >= 0 && i < count; i += direction){
+        const value = Number(values[i]);
+        const timeMs = Number(timeMsValues[i]);
+        if(!isFinite(value) || !isFinite(timeMs)) continue;
+        if(!isFinite(previousValue)){
+          previousValue = value;
+        }else{
+          const dtMs = Math.max(1, (timeMs - previousTimeMs) * direction);
+          previousValue += (value - previousValue) * (1 - Math.exp(-dtMs / smoothingTimeMs));
+        }
+        smoothed[i] = previousValue;
+        previousTimeMs = timeMs;
+      }
+      return smoothed;
     }
 
     function deriveAltitudeSpeedSeries(timeMsValues, altitudeMValues, windowMs = 700){
@@ -27983,42 +28033,8 @@ function bindPlatformLayoutEvents(scope){
       }
 
       const smoothingTimeMs = Math.max(240, Number(windowMs) * 0.5);
-      const forward = new Float64Array(count);
-      const backward = new Float64Array(count);
-      forward.fill(NaN);
-      backward.fill(NaN);
-      let previousValue = NaN;
-      let previousTimeMs = NaN;
-      for(let i = 0; i < count; i++){
-        const value = Number(result[i]);
-        const timeMs = Number(timeMsValues[i]);
-        if(!isFinite(value) || !isFinite(timeMs)) continue;
-        if(!isFinite(previousValue)){
-          previousValue = value;
-        }else{
-          const dtMs = Math.max(1, timeMs - previousTimeMs);
-          const alpha = 1 - Math.exp(-dtMs / smoothingTimeMs);
-          previousValue += (value - previousValue) * alpha;
-        }
-        forward[i] = previousValue;
-        previousTimeMs = timeMs;
-      }
-      previousValue = NaN;
-      previousTimeMs = NaN;
-      for(let i = count - 1; i >= 0; i--){
-        const value = Number(result[i]);
-        const timeMs = Number(timeMsValues[i]);
-        if(!isFinite(value) || !isFinite(timeMs)) continue;
-        if(!isFinite(previousValue)){
-          previousValue = value;
-        }else{
-          const dtMs = Math.max(1, previousTimeMs - timeMs);
-          const alpha = 1 - Math.exp(-dtMs / smoothingTimeMs);
-          previousValue += (value - previousValue) * alpha;
-        }
-        backward[i] = previousValue;
-        previousTimeMs = timeMs;
-      }
+      const forward = smoothReplaySpeedPass(result, timeMsValues, smoothingTimeMs, 1);
+      const backward = smoothReplaySpeedPass(result, timeMsValues, smoothingTimeMs, -1);
       for(let i = 0; i < count; i++){
         const a = forward[i];
         const b = backward[i];
@@ -29507,7 +29523,7 @@ function bindPlatformLayoutEvents(scope){
         return false;
       }finally{
         serialConnectBusy = false;
-        syncWelcomeConnectScreen(serialConnected);
+        syncWelcomeConnectScreen();
       }
     }
 
@@ -30826,6 +30842,8 @@ function bindPlatformLayoutEvents(scope){
     const IGN_POST_WINDOW_MS   = 1000;
     let prevStForIgn = 0;
     const missionAlarmEventKeys = new Set();
+    // Alarms that came since the last row of the flight data; the next row takes them along.
+    let missionAlarmsForNextRow = [];
     const CHART_HISTORY_MAX  = 2000;
     // Keep the main console and OBS HUD on the same visible sample cadence.
     // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
@@ -31115,7 +31133,7 @@ function bindPlatformLayoutEvents(scope){
       return run.count;
     }
 
-    function handleMissionAlarmTelemetry(data, src, isReplaySample, stageIdOverride){
+    function handleMissionAlarmTelemetry(data, isReplaySample, stageIdOverride){
       if(!data || typeof data !== "object") return;
       const resolvedStageId = Number(stageIdOverride) || resolveTelemetryStageId(data);
       const events = Array.isArray(data.mission_alarm_events)
@@ -31142,6 +31160,7 @@ function bindPlatformLayoutEvents(scope){
           const oldestKey = missionAlarmEventKeys.values().next().value;
           if(oldestKey) missionAlarmEventKeys.delete(oldestKey);
         }
+        if(!isReplaySample) missionAlarmsForNextRow.push(Object.assign({}, event));
         const localized = localizeFirmwareMissionAlarm(event.title, event.message);
         const stagePrefix = isSingleStageMission() ? "" : eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
         const title = (/[12]단/.test(localized.title) ? "" : stagePrefix) + localized.title;
@@ -31468,6 +31487,12 @@ function bindPlatformLayoutEvents(scope){
     function readBatteryVoltage(data){
       return optionalNumber(data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv);
     }
+    // Signal strength of the radio in dBm; null without a radio, without a measurement, or when it is old.
+    function readLinkRssiDbm(data){
+      const rssi = firstFiniteNumber([data.stage_rssi_dbm, data.fl_rssi_dbm, data.flash_link_rssi_dbm]);
+      const ageMs = firstFiniteNumber([data.stage_rssi_age_ms, data.fl_rssi_age_ms, data.flash_link_rssi_age_ms]);
+      return rssi > -126 && rssi < 0 && !(ageMs > 6000) ? rssi : null;
+    }
     // 1: the barometer of the vehicle works, 0: it failed, null: unknown. A ground board has none of its own, and one that
     // does not pass on this value would show a failure all the time: over the radio a failure counts only after a 1.
     let wasRadioBarometerSeen = false;
@@ -31595,6 +31620,7 @@ function bindPlatformLayoutEvents(scope){
       chartTimeHistory = [];
       sampleHistory = [];
       logData = [];
+      missionAlarmsForNextRow = [];
       resetReportExported();
       firstSampleMs = null;
       sampleCounter = 0;
@@ -31820,6 +31846,23 @@ function bindPlatformLayoutEvents(scope){
       }
       prevStForIgn=sequenceStateCode;
     }
+    // Ignition and burn of a recording by the same rules, from its rows. What the screen shows stays as it is: that can
+    // be the last test of the board, and the recording need not have been played.
+    function analyzeRecordedIgnition(rows){
+      const shown = [ignitionAnalysis, prevStForIgn, lastBurnSeconds];
+      ignitionAnalysis = createIgnitionAnalysis(null);
+      prevStForIgn = 0;
+      try{
+        for(const row of rows){
+          updateIgnitionAnalysisFromTelemetry(row, {
+            timeMs:Number(row.elapsed), sequenceStateCode:Number(row.st) || 0, p:row.p ?? NaN, thrustVal:row.t ?? NaN, isFastReplaySeek:true
+          });
+        }
+        return ignitionAnalysis;
+      }finally{
+        [ignitionAnalysis, prevStForIgn, lastBurnSeconds] = shown;
+      }
+    }
 
     function buildOverlaySample(data, {isReplaySample, sequenceStateCode, sequenceTimeMs, flightPhaseInfo, quickAltitudeM, quickAltitudeRateMps, quickSpeedMps, quickTotalAccelG, swOn, icOn, thrustVal, p, ab}){
       const fallbackStateText = String(
@@ -31867,16 +31910,12 @@ function bindPlatformLayoutEvents(scope){
       });
     }
 
-    // A field that the sender left out, or sent as text, stays empty instead of turning into zero.
-    function optionalNumber(value){
-      return value != null && isFinite(Number(value)) ? Number(value) : null;
-    }
     function optionalFlag(value){
       return value != null ? (Number(value) ? 1 : 0) : null;
     }
 
     function publishIncomingSample(data, src, isReplaySample, shouldRefreshUi){
-      handleMissionAlarmTelemetry(data, src, isReplaySample, resolveTelemetryStageId(data));
+      handleMissionAlarmTelemetry(data, isReplaySample, resolveTelemetryStageId(data));
       ingestStageTelemetryBundle(data, src, isReplaySample, shouldRefreshUi);
       if(!isReplaySample && data && Array.isArray(data.stage_telemetry)){
         data.stage_telemetry.forEach((stageSample)=>maybeShowBrownoutWarning(stageSample));
@@ -32156,15 +32195,15 @@ function bindPlatformLayoutEvents(scope){
     }
 
     // One line of the exported file. Column names are part of the file format.
-    function buildTelemetryExportRow(data, {sensors, switches, sequence, flight, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz}){
+    function buildTelemetryExportRow(data, motionData, {sensors, switches, sequence, flight, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz}){
       const {p, ax, ay, az, gx, gy, gz, lt, ctUs} = sensors;
       const {swOn, icOn, relayMask, armLockOn, physicalArmKnown, physicalArmOn} = switches;
-      const geo = telemetryGeo || {};
+      const geo = telemetryGeo || {}, ejection = getEjectionTelemetry(data);
       return {
-        time:timeIso,origin:dataOrigin,t:thrustVal,p,alt_m:flight.quickAltitudeM,speed_mps:flight.quickSpeedMps,
+        time:timeIso,source:flightRecordSource(),origin:dataOrigin,t:thrustVal,p,alt_m:flight.quickAltitudeM,speed_mps:flight.quickSpeedMps,
         vertical_speed_mps:flight.quickAltitudeRateMps,
         flight_phase:flight.flightPhaseInfo ? flight.flightPhaseInfo.phase : null,
-        flight_phase_code:optionalNumber(data.flight_phase_code),
+        flight_phase_code:optionalNumber(motionData.flight_phase_code ?? data.flight_phase_code),
         gps_lat:optionalNumber(geo.lat),
         gps_lon:optionalNumber(geo.lon),
         gps_alt:optionalNumber(geo.alt),
@@ -32174,13 +32213,12 @@ function bindPlatformLayoutEvents(scope){
         gps_time_valid:optionalFlag(data.gps_time_valid),
         gps_utc_ms:optionalNumber(data.gps_utc_ms),
         ax,ay,az,gx,gy,gz,lt,elapsed:elapsedMs,hz:hxHz,ct:ctUs,
+        battery_v:readBatteryVoltage(data),rssi_dbm:readLinkRssiDbm(data),
         s:swOn?1:0,sp:physicalArmKnown?(physicalArmOn?1:0):null,al:armLockOn?1:0,
         ic:icOn?1:0,r:relayMask,gs:sequence.gs,st:sequence.sequenceStateCode,td:sequence.sequenceTimeMs,
-        deployment_state:optionalNumber(data.deployment_state),
-        deployment_flags:optionalNumber(data.deployment_flags),
-        mission_alarm_events:Array.isArray(data.mission_alarm_events)
-          ? data.mission_alarm_events.map((event)=>Object.assign({}, event))
-          : []
+        deployment_state:optionalNumber(ejection.deployment_state),
+        deployment_flags:optionalNumber(ejection.deployment_flags),
+        mission_alarm_events:missionAlarmsForNextRow.splice(0)
       };
     }
 
@@ -32281,7 +32319,7 @@ function bindPlatformLayoutEvents(scope){
       const allowClientTplusFallback = isReplaySample || simEnabled;
       updateSequenceStateFromTelemetry({sequenceStateCode, sequenceTimeMs, uw, ab, ar, allowClientTplusFallback});
       updateParachuteDeployState(sequenceStateCode, relayMask, !!ab, timeMs);
-      updateGyroRecoverySignals(data);
+      updateGyroRecoverySignals(isSingleStageMission() ? getEjectionTelemetry(data) : data);
       latestTelemetry = buildLatestTelemetry(data, switches, sequence);
       if(isFirmwareUpdateOpen() && !firmwareUpdateUiBusy) updateFirmwareUpdateUi();
       if(!isFastReplaySeek) updateGpsFixAlarm(data, isReplaySample);
@@ -32355,7 +32393,7 @@ function bindPlatformLayoutEvents(scope){
         sw:swOn?1:0, ic:icOn?1:0, r:relayMask, st:sequenceStateCode, td:sequenceTimeMs
       });
 
-      appendTelemetryExportRow(buildTelemetryExportRow(data, {
+      appendTelemetryExportRow(buildTelemetryExportRow(data, motionTelemetryData, {
         sensors, switches, sequence, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz,
         flight:{quickAltitudeM, quickSpeedMps, quickAltitudeRateMps, flightPhaseInfo}
       }), shouldRefreshUi);
@@ -33128,14 +33166,10 @@ function bindPlatformLayoutEvents(scope){
 
     // The record has no place for the ejection flags: an output that failed is kept as not done, as the screen shows it.
     function readRecordedDeploymentState(data){
-      const {deployment, primary, secondary} = readEjectionReport((stageTelemetryModeActive && stageTelemetryStore[1].data) || data);
+      const {deployment, primary, secondary} = readEjectionReport(getEjectionTelemetry(data));
       return secondary ? Math.max(3, deployment) : Math.min(deployment, primary ? 2 : 1);
     }
     function compactAppDataSample(data, transport, origin, receivedAt){
-      const numberOrNull = (value)=>{
-        const n = Number(value);
-        return isFinite(n) ? n : null;
-      };
       let actualSpeedMps = readTelemetryActualSpeedMps(data);
       if(!isFinite(actualSpeedMps) && gyroPathState && gyroPathState.fusionReady){
         actualSpeedMps = Math.hypot(
@@ -33148,63 +33182,63 @@ function bindPlatformLayoutEvents(scope){
         received_at:receivedAt,
         origin,
         transport:String(transport || "UNKNOWN").toUpperCase(),
-        seq:numberOrNull(data && data.seq),
-        ut:numberOrNull(data && (data.ut ?? data.uptime_ms)),
-        t:numberOrNull(data && (data.t ?? data.thrust)),
-        p:numberOrNull(data && data.p),
-        alt_m:numberOrNull(data && (data.alt_m ?? data.altitude_m)),
-        ax:numberOrNull(data && data.ax),
-        ay:numberOrNull(data && data.ay),
-        az:numberOrNull(data && data.az),
-        gx:numberOrNull(data && data.gx),
-        gy:numberOrNull(data && data.gy),
-        gz:numberOrNull(data && data.gz),
-        roll:numberOrNull(data && data.gr),
-        pitch:numberOrNull(data && data.gp),
-        yaw:numberOrNull(data && data.gyw),
-        ga:numberOrNull(data && data.ga),
-        lt:numberOrNull(data && data.lt),
-        ct:numberOrNull(data && data.ct),
-        st:numberOrNull(data && data.st),
-        td:numberOrNull(data && data.td),
+        seq:optionalNumber(data && data.seq),
+        ut:optionalNumber(data && (data.ut ?? data.uptime_ms)),
+        t:optionalNumber(data && (data.t ?? data.thrust)),
+        p:optionalNumber(data && data.p),
+        alt_m:optionalNumber(data && (data.alt_m ?? data.altitude_m)),
+        ax:optionalNumber(data && data.ax),
+        ay:optionalNumber(data && data.ay),
+        az:optionalNumber(data && data.az),
+        gx:optionalNumber(data && data.gx),
+        gy:optionalNumber(data && data.gy),
+        gz:optionalNumber(data && data.gz),
+        roll:optionalNumber(data && data.gr),
+        pitch:optionalNumber(data && data.gp),
+        yaw:optionalNumber(data && data.gyw),
+        ga:optionalNumber(data && data.ga),
+        lt:optionalNumber(data && data.lt),
+        ct:optionalNumber(data && data.ct),
+        st:optionalNumber(data && data.st),
+        td:optionalNumber(data && data.td),
         flight_phase:data && data.flight_phase ? String(data.flight_phase) : null,
-        flight_phase_code:numberOrNull(data && data.flight_phase_code),
+        flight_phase_code:optionalNumber(data && data.flight_phase_code),
         deployment_state:readRecordedDeploymentState(data),
         speed_mps:isFinite(actualSpeedMps) ? Math.max(0, actualSpeedMps) : null,
-        vertical_speed_mps:numberOrNull(data && (data.vertical_speed_mps ?? data.verticalSpeedMps)),
-        relay:numberOrNull(data && data.r),
-        safety:numberOrNull(data && data.sm),
-        arm:numberOrNull(data && data.s),
-        arm_physical:numberOrNull(data && (data.sp ?? data.arm_physical)),
-        user_wait:numberOrNull(data && data.uw),
-        abort:numberOrNull(data && data.ab),
-        abort_reason:numberOrNull(data && data.ar),
-        mode:numberOrNull(data && (data.m ?? data.opm)),
-        serial_stream:numberOrNull(data && data.ss),
-        baro_valid:numberOrNull(data && data.bo),
-        hx_hz:numberOrNull(data && (data.hx_hz ?? data.hz)),
-        lc_raw:numberOrNull(data && data.lc_raw),
-        lc_raw_ok:numberOrNull(data && data.lc_raw_ok),
-        lc_ready:numberOrNull(data && data.lc_ready),
-        lc_sat:numberOrNull(data && data.lc_sat),
-        lc_offset_ok:numberOrNull(data && data.lc_offset_ok),
-        gps_lat:numberOrNull(data && (data.gps_lat ?? data.gpsLat ?? data.lat)),
-        gps_lon:numberOrNull(data && (data.gps_lon ?? data.gps_lng ?? data.gpsLon ?? data.gpsLng ?? data.lon ?? data.lng)),
-        gps_alt:numberOrNull(data && (data.gps_alt ?? data.gpsAlt ?? data.alt)),
-        gps_age_ms:numberOrNull(data && (data.gps_age_ms ?? data.gpsAgeMs)),
-        gps_fix:numberOrNull(data && (data.gps_fix ?? data.gpsFix ?? data.fix)),
-        gps_seen:numberOrNull(data && (data.gps_seen ?? data.gpsSeen)),
-        gps_ready:numberOrNull(data && (data.gps_ready ?? data.gpsReady)),
-        gps_time_valid:numberOrNull(data && (data.gps_time_valid ?? data.gpsTimeValid)),
-        fl_link:numberOrNull(data && (data.fl_link ?? data.flash_link_connected)),
-        fl_remote_valid:numberOrNull(data && (data.fl_remote_valid ?? data.flash_link_remote_valid)),
-        fl_rx_hz:numberOrNull(data && (data.fl_rx_hz ?? data.flash_link_rx_hz)),
-        fl_loss_permille:numberOrNull(data && (data.fl_loss_permille ?? data.flash_link_loss_permille)),
-        fl_rssi_dbm:numberOrNull(data && (data.fl_rssi_dbm ?? data.flash_link_rssi_dbm)),
-        fl_rssi_age_ms:numberOrNull(data && (data.fl_rssi_age_ms ?? data.flash_link_rssi_age_ms)),
-        fl_stage1:numberOrNull(data && (data.fl_stage1 ?? data.flash_link_stage1_connected)),
-        fl_stage2:numberOrNull(data && (data.fl_stage2 ?? data.flash_link_stage2_connected)),
-        fl_role_code:numberOrNull(data && data.fl_role_code)
+        vertical_speed_mps:optionalNumber(data && (data.vertical_speed_mps ?? data.verticalSpeedMps)),
+        relay:optionalNumber(data && data.r),
+        safety:optionalNumber(data && data.sm),
+        arm:optionalNumber(data && data.s),
+        arm_physical:optionalNumber(data && (data.sp ?? data.arm_physical)),
+        user_wait:optionalNumber(data && data.uw),
+        abort:optionalNumber(data && data.ab),
+        abort_reason:optionalNumber(data && data.ar),
+        mode:optionalNumber(data && (data.m ?? data.opm)),
+        serial_stream:optionalNumber(data && data.ss),
+        baro_valid:optionalNumber(data && data.bo),
+        hx_hz:optionalNumber(data && (data.hx_hz ?? data.hz)),
+        lc_raw:optionalNumber(data && data.lc_raw),
+        lc_raw_ok:optionalNumber(data && data.lc_raw_ok),
+        lc_ready:optionalNumber(data && data.lc_ready),
+        lc_sat:optionalNumber(data && data.lc_sat),
+        lc_offset_ok:optionalNumber(data && data.lc_offset_ok),
+        gps_lat:optionalNumber(data && (data.gps_lat ?? data.gpsLat ?? data.lat)),
+        gps_lon:optionalNumber(data && (data.gps_lon ?? data.gps_lng ?? data.gpsLon ?? data.gpsLng ?? data.lon ?? data.lng)),
+        gps_alt:optionalNumber(data && (data.gps_alt ?? data.gpsAlt ?? data.alt)),
+        gps_age_ms:optionalNumber(data && (data.gps_age_ms ?? data.gpsAgeMs)),
+        gps_fix:optionalNumber(data && (data.gps_fix ?? data.gpsFix ?? data.fix)),
+        gps_seen:optionalNumber(data && (data.gps_seen ?? data.gpsSeen)),
+        gps_ready:optionalNumber(data && (data.gps_ready ?? data.gpsReady)),
+        gps_time_valid:optionalNumber(data && (data.gps_time_valid ?? data.gpsTimeValid)),
+        fl_link:optionalNumber(data && (data.fl_link ?? data.flash_link_connected)),
+        fl_remote_valid:optionalNumber(data && (data.fl_remote_valid ?? data.flash_link_remote_valid)),
+        fl_rx_hz:optionalNumber(data && (data.fl_rx_hz ?? data.flash_link_rx_hz)),
+        fl_loss_permille:optionalNumber(data && (data.fl_loss_permille ?? data.flash_link_loss_permille)),
+        fl_rssi_dbm:optionalNumber(data && (data.fl_rssi_dbm ?? data.flash_link_rssi_dbm)),
+        fl_rssi_age_ms:optionalNumber(data && (data.fl_rssi_age_ms ?? data.flash_link_rssi_age_ms)),
+        fl_stage1:optionalNumber(data && (data.fl_stage1 ?? data.flash_link_stage1_connected)),
+        fl_stage2:optionalNumber(data && (data.fl_stage2 ?? data.flash_link_stage2_connected)),
+        fl_role_code:optionalNumber(data && data.fl_role_code)
       };
     }
 
@@ -33218,23 +33252,25 @@ function bindPlatformLayoutEvents(scope){
       const record = new Uint8Array(REPLAY_BIN_APP_RECORD_V6_BYTES);
       const dv = new DataView(record.buffer);
       const payloadOffset = 16;
-      const p = Number(sample && sample.p);
-      const alt = Number(sample && sample.alt_m);
-      const thrust = Number(sample && sample.t);
-      const hxHz = Number(sample && (sample.hx_hz ?? sample.hz));
-      const lcRaw = Number(sample && sample.lc_raw);
-      const timestamp = Number(sample && sample.ut);
-      const receivedAt = Number(sample && sample.received_at);
-      const loopMs = Number(sample && sample.lt);
-      const cpuUs = Number(sample && sample.ct);
-      const gpsLat = Number(sample && sample.gps_lat);
-      const gpsLon = Number(sample && sample.gps_lon);
-      const gpsAlt = Number(sample && sample.gps_alt);
-      const gpsAgeMs = Number(sample && sample.gps_age_ms);
-      const gpsFix = Number(sample && sample.gps_fix);
-      const gpsSeen = Number(sample && sample.gps_seen);
-      const gpsReady = Number(sample && sample.gps_ready);
-      const gpsTimeValid = Number(sample && sample.gps_time_valid);
+      // A missing value is NaN here, never zero.
+      const field = (name)=>optionalNumber(sample && sample[name]) ?? NaN;
+      const p = field("p");
+      const alt = field("alt_m");
+      const thrust = field("t");
+      const hxHz = firstFiniteNumber([sample && sample.hx_hz, sample && sample.hz]);
+      const lcRaw = field("lc_raw");
+      const timestamp = field("ut");
+      const receivedAt = field("received_at");
+      const loopMs = field("lt");
+      const cpuUs = field("ct");
+      const gpsLat = field("gps_lat");
+      const gpsLon = field("gps_lon");
+      const gpsAlt = field("gps_alt");
+      const gpsAgeMs = field("gps_age_ms");
+      const gpsFix = field("gps_fix");
+      const gpsSeen = field("gps_seen");
+      const gpsReady = field("gps_ready");
+      const gpsTimeValid = field("gps_time_valid");
       const hasGpsLatLon = isFinite(gpsLat) && isFinite(gpsLon);
 
       dv.setUint16(0, REPLAY_BIN_RECORD_MARKER, true);
@@ -33278,7 +33314,7 @@ function bindPlatformLayoutEvents(scope){
 
       let flags = 0;
       if((sample && sample.baro_valid) || (isFinite(p) && p > 0)) flags |= 1 << 0;
-      if((sample && sample.ga) || isFinite(Number(sample && sample.roll))) flags |= 1 << 1;
+      if((sample && sample.ga) || isFinite(field("roll"))) flags |= 1 << 1;
       if(Number(sample && sample.arm)) flags |= 1 << 2;
       if(Number(sample && sample.arm_physical)) flags |= 1 << 13;
       const deploymentState = Math.max(0, Math.min(7, Math.round(Number(sample && sample.deployment_state) || 0)));
@@ -33342,18 +33378,14 @@ function bindPlatformLayoutEvents(scope){
       if(isFinite(gpsTimeValid) && gpsTimeValid !== 0) gpsFlags |= 1 << 3;
       dv.setUint16(payloadOffset + 66, gpsFlags, true);
 
-      const rawLinkRxHz = sample && sample.fl_rx_hz;
-      const rawLinkLossPermille = sample && sample.fl_loss_permille;
-      const rawLinkRssiDbm = sample && sample.fl_rssi_dbm;
-      const rawLinkRssiAgeMs = sample && sample.fl_rssi_age_ms;
-      const linkRxHz = Number(rawLinkRxHz);
-      const linkLossPermille = Number(rawLinkLossPermille);
-      const linkRssiDbm = Number(rawLinkRssiDbm);
-      const linkRssiAgeMs = Number(rawLinkRssiAgeMs);
-      const linkRxValid = rawLinkRxHz != null && isFinite(linkRxHz);
-      const linkLossValid = rawLinkLossPermille != null && isFinite(linkLossPermille);
-      const linkRssiValid = rawLinkRssiDbm != null && isFinite(linkRssiDbm) && linkRssiDbm > -127;
-      const linkRssiAgeValid = rawLinkRssiAgeMs != null && isFinite(linkRssiAgeMs);
+      const linkRxHz = field("fl_rx_hz");
+      const linkLossPermille = field("fl_loss_permille");
+      const linkRssiDbm = field("fl_rssi_dbm");
+      const linkRssiAgeMs = field("fl_rssi_age_ms");
+      const linkRxValid = isFinite(linkRxHz);
+      const linkLossValid = isFinite(linkLossPermille);
+      const linkRssiValid = linkRssiDbm > -127;
+      const linkRssiAgeValid = linkRssiAgeMs < 0xFFFFFFFF;
       dv.setUint16(
         payloadOffset + 68,
         linkRxValid
@@ -33392,7 +33424,7 @@ function bindPlatformLayoutEvents(scope){
       if(linkRxValid) linkFlags |= 1 << 6;
       if(linkLossValid) linkFlags |= 1 << 7;
       dv.setUint16(payloadOffset + 76, linkFlags, true);
-      const actualSpeedMps = Number(sample && sample.speed_mps);
+      const actualSpeedMps = field("speed_mps");
       const encodedActualSpeed = isFinite(actualSpeedMps)
         ? Math.max(0, Math.min(0x7FFE, Math.round(actualSpeedMps * 10)))
         : null;
@@ -34041,7 +34073,7 @@ function bindPlatformLayoutEvents(scope){
     }
     function showLaunchGuardToast(guard){
       if(guard.kind === "storage"){
-        showSequenceStorageGuardToast(true);
+        showSequenceStorageGuardToast();
       }else if(guard.kind === "pyro"){
         showToast("보드의 점화 채널이 CH" + ARAEA_PYRO.ignition + "이 아니어서 시작할 수 없습니다\n이대로 점화하면 사출 화약이 터질 수 있습니다. 보드를 다시 연결하면 앱이 CH" + ARAEA_PYRO.ignition + "로 다시 설정합니다.", "critical", {
           key:"launch-guard-pyro", duration:9000
@@ -34087,7 +34119,7 @@ function bindPlatformLayoutEvents(scope){
       return {level:"ok", pct, blocked:false, label:""};
     }
 
-    function showSequenceStorageGuardToast(force){
+    function showSequenceStorageGuardToast(){
       const guard = getSequenceStorageGuard();
       if(guard.level === "unknown" && guard.blocked){
         showToast("시퀀스를 시작할 수 없습니다\n기체 보드의 저장공간을 확인하지 못했습니다. 무선 연결(A.I LINK)과 두 보드의 펌웨어 버전을 확인하세요.", "critical", {
@@ -34157,7 +34189,7 @@ function bindPlatformLayoutEvents(scope){
         dismissToastByKey("sequence-storage-unknown");
       }
       if(opts.notifyCritical !== false && guard.level === "red"){
-        showSequenceStorageGuardToast(true);
+        showSequenceStorageGuardToast();
       }
       return guard;
     }
@@ -34348,17 +34380,8 @@ function bindPlatformLayoutEvents(scope){
         throw new Error("FLASH_LINK_REMOTE_NOT_ACTIVE");
       }
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      if(canUseSerialForSpiFlash()){
-        try{
-          return await fetchSpiFlashRemoteDataListViaSerial(stageNode);
-        }catch(serialErr){
-          if(serialEnabled) throw serialErr;
-        }
-      }else if(serialEnabled){
-        if(!serialConnected) throw new Error("SERIAL_DISCONNECTED");
-        if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
-        throw new Error("SERIAL_NOT_READY");
-      }
+      const usbReply = await readStorageOverUsb(()=>fetchSpiFlashRemoteDataListViaSerial(stageNode));
+      if(usbReply) return usbReply;
       const nodeQuery = stageNode ? ("?node=" + stageNode) : "";
       return await requestStorageHttp("/storage/spi_flash/remote/list" + nodeQuery, 12000, async (res)=>{
         if(!res.ok) throw new Error("HTTP " + res.status);
@@ -34383,17 +34406,8 @@ function bindPlatformLayoutEvents(scope){
     }
 
     async function fetchSpiFlashDataList(){
-      if(canUseSerialForSpiFlash()){
-        try{
-          return await fetchSpiFlashDataListViaSerial();
-        }catch(serialErr){
-          if(serialEnabled) throw serialErr;
-        }
-      }else if(serialEnabled){
-        if(!serialConnected) throw new Error("SERIAL_DISCONNECTED");
-        if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
-        throw new Error("SERIAL_NOT_READY");
-      }
+      const usbReply = await readStorageOverUsb(()=>fetchSpiFlashDataListViaSerial());
+      if(usbReply) return usbReply;
       try{
         return await requestStorageHttp("/storage/spi_flash/list", 3500, readSpiFlashInfoReply);
       }catch(err){
@@ -34415,6 +34429,16 @@ function bindPlatformLayoutEvents(scope){
 
     let dataListLiveTimer = null;
     let dataListLivePending = false;
+
+    function closeStorageOverlay(overlay){
+      overlay.classList.remove("is-open");
+      if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
+      else setTimeout(()=>{
+        if(overlay.classList.contains("is-open")) return;
+        overlay.classList.add("hidden");
+        overlay.style.display = "none";
+      }, 220);
+    }
 
     function normalizeRemoteDataListItems(info, requestedNodeId){
       const items = info && Array.isArray(info.items) ? info.items : [];
@@ -34731,13 +34755,7 @@ function bindPlatformLayoutEvents(scope){
       const close = ()=>{
         if(resetRunning) return;
         cancelHold();
-        overlay.classList.remove("is-open");
-        if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
-        else setTimeout(()=>{
-          if(overlay.classList.contains("is-open")) return;
-          overlay.classList.add("hidden");
-          overlay.style.display = "none";
-        }, 220);
+        closeStorageOverlay(overlay);
       };
       const completeReset = async()=>{
         if(resetRunning) return;
@@ -35146,13 +35164,7 @@ function bindPlatformLayoutEvents(scope){
         const finish = (ok)=>{
           if(done) return;
           done = true;
-          overlay.classList.remove("is-open");
-          if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
-          else setTimeout(()=>{
-            if(overlay.classList.contains("is-open")) return;
-            overlay.classList.add("hidden");
-            overlay.style.display = "none";
-          }, 220);
+          closeStorageOverlay(overlay);
           if(okBtn) okBtn.onclick = null;
           if(cancelBtn) cancelBtn.onclick = null;
           if(closeBtn) closeBtn.onclick = null;
@@ -35333,13 +35345,7 @@ function bindPlatformLayoutEvents(scope){
         setDocumentScrollLocked(false);
         foldDataList(overlay);
         overlay.classList.remove("is-data-list-expanded");
-        overlay.classList.remove("is-open");
-        if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
-        else setTimeout(()=>{
-          if(overlay.classList.contains("is-open")) return;
-          overlay.classList.add("hidden");
-          overlay.style.display = "none";
-        }, 220);
+        closeStorageOverlay(overlay);
       };
       bindBackdropClose(overlay, close);
       const preventOverviewScroll = (ev)=>{
@@ -35628,6 +35634,20 @@ function bindPlatformLayoutEvents(scope){
       return !!(serialConnected && serialTxEnabled);
     }
 
+    // Null means that Wi-Fi is to be asked. While USB is switched on, its failure is the answer.
+    async function readStorageOverUsb(read){
+      if(canUseSerialForSpiFlash()){
+        try{
+          return await read();
+        }catch(serialErr){
+          if(serialEnabled) throw serialErr;
+          return null;
+        }
+      }
+      if(!serialEnabled) return null;
+      throw new Error(!serialConnected ? "SERIAL_DISCONNECTED" : !serialTxEnabled ? "SERIAL_TX_DISABLED" : "SERIAL_NOT_READY");
+    }
+
     const SPI_FLASH_SERIAL_CHUNK_BYTES = 8192;
 
     // Storage replies are "<prefix> key=value ...". Returns readers for the fields, or null for another reply.
@@ -35757,18 +35777,22 @@ function bindPlatformLayoutEvents(scope){
       return parsed;
     }
 
+    // The last 32 records of a board, one request each. `first` is the answer for record 0.
+    async function collectSpiFlashItems(first, fetchItem){
+      const totalCount = Math.max(0, first.count);
+      const firstIdx = Math.max(0, totalCount - 32);
+      const items = first.item && firstIdx === 0 ? [first.item] : [];
+      for(let idx = Math.max(1, firstIdx); idx < totalCount; idx++){
+        const next = await fetchItem(idx);
+        if(next.item) items.push(next.item);
+      }
+      return {items, session_count:totalCount, listed_from:firstIdx};
+    }
+
     async function fetchSpiFlashDataListViaSerial(){
       const info = await fetchSpiFlashStatusViaSerial();
       const first = await fetchSpiFlashItemViaSerial(0);
-      const items = [];
-      const totalCount = Math.max(0, first.count);
-      const firstIdx = Math.max(0, totalCount - 32);
-      if(first.item && firstIdx === 0) items.push(first.item);
-      for(let idx = Math.max(1, firstIdx); idx < totalCount; idx++){
-        const next = await fetchSpiFlashItemViaSerial(idx);
-        if(next.item) items.push(next.item);
-      }
-      return Object.assign({}, info, {items, session_count:totalCount, listed_from:firstIdx});
+      return Object.assign({}, info, await collectSpiFlashItems(first, fetchSpiFlashItemViaSerial));
     }
 
     async function fetchSpiFlashRemoteItemViaSerial(idx, requestedNodeId){
@@ -35791,22 +35815,14 @@ function bindPlatformLayoutEvents(scope){
     async function fetchSpiFlashRemoteDataListViaSerial(requestedNodeId){
       const stageNode = normalizeStorageStageNode(requestedNodeId);
       const first = await fetchSpiFlashRemoteItemViaSerial(0, stageNode);
-      const items = [];
-      const totalCount = Math.max(0, first.count);
-      const firstIdx = Math.max(0, totalCount - 32);
-      if(first.item && firstIdx === 0) items.push(first.item);
-      for(let idx = Math.max(1, firstIdx); idx < totalCount; idx++){
-        const next = await fetchSpiFlashRemoteItemViaSerial(idx, stageNode);
-        if(next.item) items.push(next.item);
-      }
+      const {items, ...list} = await collectSpiFlashItems(first, (idx)=>fetchSpiFlashRemoteItemViaSerial(idx, stageNode));
       const rawInfo = Object.assign({}, first.status || {}, {
         ok:1,
         remote:1,
         list_available:1,
         list_complete:1,
         stage_node:stageNode,
-        session_count:totalCount,
-        listed_from:firstIdx
+        ...list
       });
       const info = updateRemoteSpiFlashInfo(rawInfo, stageNode) || rawInfo;
       return Object.assign({}, info, {items});
@@ -35977,152 +35993,101 @@ function bindPlatformLayoutEvents(scope){
       return info;
     }
 
-    async function fetchSpiFlashChunkViaSerial(off, len){
+    // One piece of a record over USB, asked up to four times. Errors are `code`_FAIL, _PARSE_FAIL and _MISMATCH.
+    async function requestSpiFlashChunkViaSerial({path, query = "", off, len, maxBytes, ackPrefix, errorPrefixes, parse, code, retryMs, retryStepMs}){
       if(!canUseSerialForSpiFlash()){
         throw new Error("SERIAL_NOT_READY");
       }
       const offInt = Math.max(0, Math.floor(Number(off) || 0));
-      const lenInt = Math.max(1, Math.min(SPI_FLASH_SERIAL_CHUNK_BYTES, Math.floor(Number(len) || 0)));
-      const cmd = "/storage/spi_flash/read?off=" + offInt + "&len=" + lenInt;
+      const lenInt = Math.max(1, Math.min(maxBytes, Math.floor(Number(len) || 0)));
+      const isReply = ({kind, message})=>{
+        const text = String(message || "");
+        return kind === "err"
+          ? errorPrefixes.some((prefix)=>text.indexOf(prefix) === 0)
+          : kind === "ack" && text.indexOf(ackPrefix) === 0;
+      };
       let lastErr = null;
       for(let attempt = 0; attempt < 4; attempt++){
-        const reply = await requestSerialReply(cmd, (evt)=>{
-          const message = String(evt.message || "");
-          if(evt.kind === "err"){
-            return message.indexOf("SPI_FLASH_READ") === 0 ||
-              message.indexOf("SPI_FLASH_CHUNK") === 0;
-          }
-          return evt.kind === "ack" && message.indexOf("SPI_FLASH_CHUNK") === 0;
-        }, 6500, {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
+        const reply = await requestSerialReply(path + "?off=" + offInt + "&len=" + lenInt + query, isReply, 6500,
+          {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
         try{
-          if(!reply.ok){
-            throw new Error(reply.message || reply.kind || "SERIAL_CHUNK_FAIL");
-          }
-          const chunk = parseSpiFlashChunkAckMessage(reply.message);
-          if(!chunk) throw new Error("SERIAL_CHUNK_PARSE_FAIL");
-          if(chunk.off !== offInt || chunk.len <= 0 || chunk.len > lenInt){
-            throw new Error("SERIAL_CHUNK_MISMATCH");
-          }
+          if(!reply.ok) throw new Error(reply.message || reply.kind || code + "_FAIL");
+          const chunk = parse(reply.message);
+          if(!chunk) throw new Error(code + "_PARSE_FAIL");
+          if(chunk.off !== offInt || chunk.len <= 0 || chunk.len > lenInt) throw new Error(code + "_MISMATCH");
           return decodeBase64ToBytes(chunk.b64, chunk.len);
         }catch(err){
           lastErr = err;
-          const reason = String(err && err.message || err || "");
-          if(
-            reason.indexOf("SERIAL_DISCONNECTED") >= 0 ||
-            reason.indexOf("SERIAL_NOT_READY") >= 0 ||
-            reason.indexOf("SERIAL_TX_DISABLED") >= 0
-          ){
-            throw err;
-          }
-          if(attempt < 3){
-            
-            await delay(60 + attempt * 100);
-          }
+          if(/SERIAL_(DISCONNECTED|NOT_READY|TX_DISABLED)/.test(String(err && err.message || err || ""))) throw err;
+          if(attempt < 3) await delay(retryMs + attempt * retryStepMs);
         }
       }
-      throw (lastErr || new Error("SERIAL_CHUNK_FAIL"));
+      throw lastErr;
     }
 
-    async function fetchSpiFlashRemoteChunkViaSerial(off, len, requestedNodeId){
-      if(!canUseSerialForSpiFlash()){
-        throw new Error("SERIAL_NOT_READY");
-      }
-      const offInt = Math.max(0, Math.floor(Number(off) || 0));
-      const lenInt = Math.max(1, Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, Math.floor(Number(len) || 0)));
+    function fetchSpiFlashChunkViaSerial(off, len){
+      return requestSpiFlashChunkViaSerial({
+        path:"/storage/spi_flash/read", off, len, maxBytes:SPI_FLASH_SERIAL_CHUNK_BYTES,
+        ackPrefix:"SPI_FLASH_CHUNK", errorPrefixes:["SPI_FLASH_READ", "SPI_FLASH_CHUNK"],
+        parse:parseSpiFlashChunkAckMessage, code:"SERIAL_CHUNK", retryMs:60, retryStepMs:100
+      });
+    }
+
+    function fetchSpiFlashRemoteChunkViaSerial(off, len, requestedNodeId){
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      const cmd = "/storage/spi_flash/remote/read?off=" + offInt + "&len=" + lenInt +
-        (stageNode ? ("&node=" + stageNode) : "");
-      let lastErr = null;
-      for(let attempt = 0; attempt < 4; attempt++){
-        const reply = await requestSerialReply(cmd, (evt)=>{
-          const message = String(evt.message || "");
-          if(evt.kind === "err"){
-            return message.indexOf("SPI_FLASH_REMOTE_CHUNK") === 0;
-          }
-          return evt.kind === "ack" &&
-            message.indexOf("SPI_FLASH_REMOTE_CHUNK") === 0;
-        }, 6500, {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
-        try{
-          if(!reply.ok){
-            throw new Error(reply.message || reply.kind || "SERIAL_REMOTE_CHUNK_FAIL");
-          }
-          const chunk = parseSpiFlashRemoteChunkAckMessage(reply.message);
-          if(!chunk) throw new Error("SERIAL_REMOTE_CHUNK_PARSE_FAIL");
-          if(chunk.off !== offInt || chunk.len <= 0 || chunk.len > lenInt){
-            throw new Error("SERIAL_REMOTE_CHUNK_MISMATCH");
-          }
-          const bytes = decodeBase64ToBytes(chunk.b64, chunk.len);
-          return bytes;
-        }catch(err){
-          lastErr = err;
-          const reason = String(err && err.message || err || "");
-          if(
-            reason.indexOf("SERIAL_DISCONNECTED") >= 0 ||
-            reason.indexOf("SERIAL_NOT_READY") >= 0 ||
-            reason.indexOf("SERIAL_TX_DISABLED") >= 0
-          ){
-            throw err;
-          }
-          if(attempt < 3){
-            
-            await delay(90 + attempt * 140);
-          }
-        }
-      }
-      throw (lastErr || new Error("SERIAL_REMOTE_CHUNK_FAIL"));
+      return requestSpiFlashChunkViaSerial({
+        path:"/storage/spi_flash/remote/read", query:stageNode ? "&node=" + stageNode : "", off, len, maxBytes:SPI_FLASH_REMOTE_CHUNK_BYTES,
+        ackPrefix:"SPI_FLASH_REMOTE_CHUNK", errorPrefixes:["SPI_FLASH_REMOTE_CHUNK"],
+        parse:parseSpiFlashRemoteChunkAckMessage, code:"SERIAL_REMOTE_CHUNK", retryMs:90, retryStepMs:140
+      });
     }
 
-    async function downloadSpiFlashDumpViaSerial(selectedItem){
-      const info = await fetchSpiFlashStatusViaSerial();
+    // Reads a record of the board piece by piece and saves it as a file with a header. Over USB and over the radio.
+    async function transferSpiFlashRecord(selectedItem, info, {
+      header = {}, chunkBytes, readChunk, emptyCode, buttonText, progressText, fallbackName, doneText, toastKey
+    }){
       const dataBytes = Math.max(0, Number(selectedItem && selectedItem.bytes || 0));
       const baseOffset = Math.max(0, Number(selectedItem && selectedItem.offset || 0));
       const recordCount = Math.max(0, Number(selectedItem && selectedItem.records || 0));
       if(!dataBytes) throw new Error("EMPTY_DATA");
-      const header = buildSpiFlashBinHeader(Object.assign(
-        {},
-        info,
-        selectedItem || {},
-        {used_bytes:dataBytes, record_count:recordCount}
+      const headerBytes = buildSpiFlashBinHeader(Object.assign(
+        {}, info || {}, selectedItem, {used_bytes:dataBytes, record_count:recordCount}, header
       ));
-      const fileBytes = new Uint8Array(header.byteLength + dataBytes);
-      fileBytes.set(header, 0);
-      let off = 0;
+      const fileBytes = new Uint8Array(headerBytes.byteLength + dataBytes);
+      fileBytes.set(headerBytes, 0);
       const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
-      updateStorageDownloadProgress(0, dataBytes, "USB 시리얼 전송 중…", true);
+      let off = 0;
+      updateStorageDownloadProgress(0, dataBytes, progressText, true);
       while(off < dataBytes){
         assertBoardRecordDownloadAllowed();
-        const len = Math.min(SPI_FLASH_SERIAL_CHUNK_BYTES, dataBytes - off);
-        const bytes = await fetchSpiFlashChunkViaSerial(baseOffset + off, len);
-        if(!bytes.byteLength) throw new Error("SERIAL_EMPTY_CHUNK");
-        fileBytes.set(bytes, header.byteLength + off);
+        const bytes = await readChunk(baseOffset + off, Math.min(chunkBytes, dataBytes - off));
+        if(!bytes.byteLength) throw new Error(emptyCode);
+        fileBytes.set(bytes, headerBytes.byteLength + off);
         off += bytes.byteLength;
-        const pct = dataBytes > 0 ? Math.floor((off * 100) / dataBytes) : 100;
-        if(dataDownloadBtn) dataDownloadBtn.textContent = "다운로드 " + pct + "%";
-        
-        updateStorageDownloadProgress(off, dataBytes, "USB 시리얼 전송 중…");
+        if(dataDownloadBtn) dataDownloadBtn.textContent = buttonText + " " + Math.floor((off * 100) / dataBytes) + "%";
+        updateStorageDownloadProgress(off, dataBytes, progressText);
+        if((off % (chunkBytes * 12)) === 0) await delay(0);
       }
 
       updateStorageDownloadProgress(dataBytes, dataBytes, "파일 생성 중…", true);
       const ts = new Date().toISOString().replace(/[:.]/g, "-");
-      const blob = new Blob([fileBytes], {type:"application/octet-stream"});
-      const safeName = String(selectedItem && selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
-      downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("비행 기록을 내려받았습니다", "success", {key:"spi-flash-dump-serial"});
+      const safeName = String(selectedItem.name || fallbackName).replace(/[^A-Za-z0-9_-]+/g, "_");
+      downloadBlobAsFile(new Blob([fileBytes], {type:"application/octet-stream"}), safeName + "_" + ts + ".bin");
+      showToast(doneText, "success", {key:toastKey});
+    }
+
+    async function downloadSpiFlashDumpViaSerial(selectedItem){
+      await transferSpiFlashRecord(selectedItem, await fetchSpiFlashStatusViaSerial(), {
+        chunkBytes:SPI_FLASH_SERIAL_CHUNK_BYTES, readChunk:fetchSpiFlashChunkViaSerial, emptyCode:"SERIAL_EMPTY_CHUNK",
+        buttonText:"다운로드", progressText:"USB 시리얼 전송 중…", fallbackName:"DATA",
+        doneText:"비행 기록을 내려받았습니다", toastKey:"spi-flash-dump-serial"
+      });
     }
 
     async function fetchSpiFlashRemoteChunk(off, len, requestedNodeId){
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      if(canUseSerialForSpiFlash()){
-        try{
-          return await fetchSpiFlashRemoteChunkViaSerial(off, len, stageNode);
-        }catch(serialErr){
-          if(serialEnabled) throw serialErr;
-        }
-      }else if(serialEnabled){
-        if(!serialConnected) throw new Error("SERIAL_DISCONNECTED");
-        if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
-        throw new Error("SERIAL_NOT_READY");
-      }
+      const usbReply = await readStorageOverUsb(()=>fetchSpiFlashRemoteChunkViaSerial(off, len, stageNode));
+      if(usbReply) return usbReply;
       const base = getApiBaseForCommands();
       const offInt = Math.max(0, Math.floor(Number(off) || 0));
       const lenInt = Math.max(1, Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, Math.floor(Number(len) || 0)));
@@ -36150,53 +36115,19 @@ function bindPlatformLayoutEvents(scope){
     }
 
     async function downloadSpiFlashDumpViaFlashLink(selectedItem){
-      const dataBytes = Math.max(0, Number(selectedItem && selectedItem.bytes || 0));
-      const baseOffset = Math.max(0, Number(selectedItem && selectedItem.offset || 0));
-      const recordCount = Math.max(0, Number(selectedItem && selectedItem.records || 0));
       const stageNode = normalizeStorageStageNode(
         selectedItem && (selectedItem.storageStage || selectedItem.stage_node)
       );
-      if(!dataBytes) throw new Error("EMPTY_DATA");
       const stageStorageInfo = stageNode
         ? latestAvionicsStorageByStage[stageNode]
         : latestAvionicsStorageInfo;
       const recordHz = Math.max(1, Number((stageStorageInfo && stageStorageInfo.record_hz) || 200));
-      const header = buildSpiFlashBinHeader(Object.assign(
-        {},
-        stageStorageInfo || {},
-        selectedItem || {},
-        {
-          used_bytes:dataBytes,
-          record_count:recordCount,
-          sample_period_ms:Math.max(1, Math.round(1000 / recordHz)),
-          data_origin_code:1
-        }
-      ));
-      const fileBytes = new Uint8Array(header.byteLength + dataBytes);
-      fileBytes.set(header, 0);
-      const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
-      let off = 0;
-      updateStorageDownloadProgress(0, dataBytes, "A.I LINK 데이터 수신 중…", true);
-      while(off < dataBytes){
-        assertBoardRecordDownloadAllowed();
-        const len = Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, dataBytes - off);
-        const bytes = await fetchSpiFlashRemoteChunk(baseOffset + off, len, stageNode);
-        if(!bytes.byteLength) throw new Error("REMOTE_EMPTY_CHUNK");
-        fileBytes.set(bytes, header.byteLength + off);
-        off += bytes.byteLength;
-        const pct = dataBytes > 0 ? Math.floor((off * 100) / dataBytes) : 100;
-        if(dataDownloadBtn) dataDownloadBtn.textContent = "무선 다운로드 " + pct + "%";
-        
-        updateStorageDownloadProgress(off, dataBytes, "A.I LINK 데이터 수신 중…");
-        if((off % (SPI_FLASH_REMOTE_CHUNK_BYTES * 12)) === 0) await delay(0);
-      }
-
-      updateStorageDownloadProgress(dataBytes, dataBytes, "파일 생성 중…", true);
-      const ts = new Date().toISOString().replace(/[:.]/g, "-");
-      const blob = new Blob([fileBytes], {type:"application/octet-stream"});
-      const safeName = String(selectedItem && selectedItem.name || "FLASH7_AVIONICS").replace(/[^A-Za-z0-9_-]+/g, "_");
-      downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("기체의 비행 기록을 무선으로 내려받았습니다", "success", {key:"spi-flash-dump-remote"});
+      await transferSpiFlashRecord(selectedItem, stageStorageInfo, {
+        header:{sample_period_ms:Math.max(1, Math.round(1000 / recordHz)), data_origin_code:1},
+        chunkBytes:SPI_FLASH_REMOTE_CHUNK_BYTES, readChunk:(off, len)=>fetchSpiFlashRemoteChunk(off, len, stageNode), emptyCode:"REMOTE_EMPTY_CHUNK",
+        buttonText:"무선 다운로드", progressText:"A.I LINK 데이터 수신 중…", fallbackName:"FLASH7_AVIONICS",
+        doneText:"기체의 비행 기록을 무선으로 내려받았습니다", toastKey:"spi-flash-dump-remote"
+      });
     }
 
     async function fetchSpiFlashStatus(opts){
@@ -36886,7 +36817,7 @@ function bindPlatformLayoutEvents(scope){
         showToast(t("inspectionRequiredToast"), "notice");
         return;
       }
-      showSequenceStorageGuardToast(false);
+      showSequenceStorageGuardToast();
       if(lpTimer){ clearInterval(lpTimer); lpTimer=null; }
       releaseLongPressPointerCapture();
       resetLongPressVisual();
@@ -36945,7 +36876,7 @@ function bindPlatformLayoutEvents(scope){
         return;
       }
       if(!el.longPressBtn || !longPressSpinnerEl || lpTimer) return;
-      showSequenceStorageGuardToast(false);
+      showSequenceStorageGuardToast();
       userWaitingLocal=true;
       missionStandbyUiActive=false;
       lpStart=Date.now();
@@ -37203,8 +37134,9 @@ function bindPlatformLayoutEvents(scope){
         updateMissionEditLockUI();
       }
     }
+    // An empty field stays empty instead of turning into zero.
     function parseMissionNumber(raw){
-      const n = Number(raw);
+      const n = firstFiniteNumber([raw]);
       return Number.isFinite(n) ? n : null;
     }
     function sanitizeMissionName(raw){
@@ -38231,6 +38163,7 @@ function bindPlatformLayoutEvents(scope){
             "<span class=\"scratch-text scratch-text--if\">만일</span>" +
             "<select class=\"scratch-field scratch-select scratch-field--if-type\" data-role=\"triggerType\">" +
               missionOptionsHtml([
+                ...(triggerType === "boot" ? [["boot", "부팅"]] : []), // only in missions made elsewhere
                 ["altitude_gte", "고도"],
                 ["sequence_start", "시퀀스 시작"],
                 ["switch_falling", "ARM OFF"],
@@ -38456,25 +38389,21 @@ function bindPlatformLayoutEvents(scope){
       const k = String(kind || "");
       return k === "loop_forever" || k === "loop_count";
     }
+    // A block as its row on the screen shows it, or else as it is kept.
+    function readMissionRow(idx){
+      if(idx == null || idx < 0) return null;
+      const row = el.missionBlockList && el.missionBlockList.querySelector(".mission-block-row[data-block-index=\"" + idx + "\"]");
+      return row
+        ? {rowType:row.getAttribute("data-row-type"), level:row.getAttribute("data-level")}
+        : normalizeMissionBlocks(missionBlocksState)[idx] || null;
+    }
     function missionDragRowTypeFromIndex(idx){
-      if(idx == null || idx < 0) return "";
-      if(el.missionBlockList){
-        const row = el.missionBlockList.querySelector(".mission-block-row[data-block-index=\"" + idx + "\"]");
-        if(row) return normalizeMissionRowType(row.getAttribute("data-row-type"));
-      }
-      const current = normalizeMissionBlocks(missionBlocksState);
-      if(idx >= current.length) return "";
-      return normalizeMissionRowType(current[idx].rowType);
+      const row = readMissionRow(idx);
+      return row ? normalizeMissionRowType(row.rowType) : "";
     }
     function missionRowLevelFromIndex(idx){
-      if(idx == null || idx < 0) return 0;
-      if(el.missionBlockList){
-        const row = el.missionBlockList.querySelector(".mission-block-row[data-block-index=\"" + idx + "\"]");
-        if(row) return normalizeMissionLevel(row.getAttribute("data-level"));
-      }
-      const current = normalizeMissionBlocks(missionBlocksState);
-      if(idx >= current.length) return 0;
-      return normalizeMissionLevel(current[idx].level);
+      const row = readMissionRow(idx);
+      return row ? normalizeMissionLevel(row.level) : 0;
     }
     function missionCanSnapDragToBranch(){
       const paletteKind = missionDraggedPaletteKind();
@@ -40003,17 +39932,6 @@ function bindPlatformLayoutEvents(scope){
       if(nextClass) item.classList.add(nextClass);
       item.dataset.statusClass = nextClass;
     }
-    function setMotorTimeState(valueEl, state){
-      if(!valueEl) return;
-      const item = valueEl.closest(".item");
-      if(!item) return;
-      const nextClass = state ? ("status-time-" + state) : "";
-      const prevClass = item.dataset.statusClass || "";
-      if(prevClass === nextClass) return;
-      item.classList.remove("status-ok","status-warn","status-bad","status-time-ready","status-time-progress");
-      if(nextClass) item.classList.add(nextClass);
-      item.dataset.statusClass = nextClass;
-    }
     function updateMotorInfoPanel(){
       if(!el.batteryStatus || !el.commStatus || !el.motorDelay || !el.motorBurn) return;
       const inFlightMode = isFlightModeUi();
@@ -40061,14 +39979,14 @@ function bindPlatformLayoutEvents(scope){
       }else{
         el.motorBurn.innerHTML = '<span class="num">' + burn + '</span><span class="unit">S</span>';
       }
-      setMotorTimeState(el.motorDelay, Number.isFinite(delaySec) ? "ready" : null);
+      setQuickItemStatus(el.motorDelay, Number.isFinite(delaySec) ? "time-ready" : null);
       let burnState = null;
       if(!inFlightMode && ignitionTimes && ignitionTimes.durationSec != null){
         const burnNumeric = Number(ignitionTimes.durationSec);
         if(Number.isFinite(burnNumeric)){
           const isBurning = (currentSt === 2);
           const increasing = (lastBurnSeconds != null && burnNumeric > lastBurnSeconds);
-          burnState = (isBurning || increasing) ? "progress" : "ready";
+          burnState = (isBurning || increasing) ? "time-progress" : "time-ready";
           lastBurnSeconds = burnNumeric;
         }else{
           lastBurnSeconds = null;
@@ -40076,7 +39994,7 @@ function bindPlatformLayoutEvents(scope){
       }else{
         lastBurnSeconds = null;
       }
-      setMotorTimeState(el.motorBurn, burnState);
+      setQuickItemStatus(el.motorBurn, burnState);
       if(el.statusBar){
         el.statusBar.classList.toggle("is-online", deviceUiOnline);
         el.statusBar.classList.toggle("is-offline", !deviceUiOnline);
@@ -41122,7 +41040,7 @@ function bindPlatformLayoutEvents(scope){
     }
     function flightPhaseCodeFromExportRow(row){
       if(!row || typeof row !== "object") return -1;
-      const rawCode = Number(row.flight_phase_code);
+      const rawCode = Number(row.flight_phase_code ?? NaN); // a missing code is not phase 0
       if(Number.isInteger(rawCode) && rawCode >= 0 && rawCode < FLIGHT_PHASE_CODE_NAMES.length){
         return rawCode;
       }
@@ -41219,6 +41137,10 @@ function bindPlatformLayoutEvents(scope){
           }
         }
       }
+      if(startIndex < 0 && input[0].report_launch_row){
+        startIndex = 0;
+        startReason = "saved_report";
+      }
       if(startIndex < 0){
         const fallbackCandidates = [
           {index:physicalArmOffIndex, reason:"physical_arm_off"},
@@ -41267,6 +41189,19 @@ function bindPlatformLayoutEvents(scope){
         launchTimeMs
       };
     }
+    // Which ejection begins with a row: by the state of the board (2 first, 3 second), the flag of the second one, or an alarm.
+    function detectDeploymentStart(state, flags, previousState, previousFlags, alarmEvents){
+      const entered = (code)=>isFinite(state) && state >= code && !(isFinite(previousState) && previousState >= code);
+      const primaryAlarmDetected = missionAlarmSignalsPrimaryDeployment({mission_alarm_events:alarmEvents});
+      const secondaryAlarmDetected = missionAlarmSignalsSecondaryDeployment({mission_alarm_events:alarmEvents});
+      const secondaryStateEntered = entered(3);
+      const secondaryFlagEntered = (flags & (1 << 5)) !== 0 && (previousFlags & (1 << 5)) === 0;
+      return {
+        primaryAlarmDetected, secondaryAlarmDetected, primaryStateEntered:entered(2), secondaryStateEntered,
+        secondaryDetected:secondaryStateEntered || secondaryFlagEntered || secondaryAlarmDetected
+      };
+    }
+
     function buildStoredFlightEventRows(sourceRows, flightWindow){
       const rows = [[t("hdrTimeIso"), "T_PLUS", t("hdrTag"), t("hdrMessage")]];
       const source = Array.isArray(sourceRows) ? sourceRows : [];
@@ -41348,6 +41283,11 @@ function bindPlatformLayoutEvents(scope){
       for(let index=startIndex; index<=endIndex; index++){
         const row = source[index];
         if(!row) continue;
+        if(index === startIndex && row.report_launch_events){
+          row.report_launch_events.forEach(([tag, message])=>append(row, tag, message));
+          previous = row;
+          continue;
+        }
         const previousPhysical = binary(previous && previous.sp);
         const currentPhysical = binary(row.sp);
         const previousEffective = binary(previous && previous.s);
@@ -41387,14 +41327,8 @@ function bindPlatformLayoutEvents(scope){
         const previousDeploymentState = Number(previous && previous.deployment_state);
         const deploymentFlags = Number(row.deployment_flags) || 0;
         const previousDeploymentFlags = Number(previous && previous.deployment_flags) || 0;
-        const primaryAlarmDetected = missionAlarmSignalsPrimaryDeployment({mission_alarm_events:storedEvents});
-        const secondaryAlarmDetected = missionAlarmSignalsSecondaryDeployment({mission_alarm_events:storedEvents});
-        const primaryStateEntered = isFinite(deploymentState) && deploymentState >= 2 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 2);
-        const secondaryStateEntered = isFinite(deploymentState) && deploymentState >= 3 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 3);
-        const secondaryFlagEntered = (deploymentFlags & (1 << 5)) !== 0 &&
-          (previousDeploymentFlags & (1 << 5)) === 0;
+        const {primaryAlarmDetected, secondaryAlarmDetected, primaryStateEntered, secondaryStateEntered, secondaryDetected} =
+          detectDeploymentStart(deploymentState, deploymentFlags, previousDeploymentState, previousDeploymentFlags, storedEvents);
         if(primaryStateEntered || primaryAlarmDetected){
           const primaryFailed = (deploymentFlags & (1 << 3)) !== 0;
           // Only a two-stage vehicle ejects one second after the separation. The Drogue opens long before the Main.
@@ -41416,7 +41350,7 @@ function bindPlatformLayoutEvents(scope){
           );
           primaryDeploymentLogged = true;
         }
-        if(secondaryStateEntered || secondaryFlagEntered || secondaryAlarmDetected){
+        if(secondaryDetected){
           const secondaryFailed = (deploymentFlags & (1 << 6)) !== 0;
           append(
             row,
@@ -41774,16 +41708,8 @@ function bindPlatformLayoutEvents(scope){
       rawPoints.forEach((point, index)=>{
         const deploymentState = point.deploymentState;
         const deploymentFlags = point.deploymentFlags;
-        const alarmPayload = {mission_alarm_events:point.missionAlarmEvents};
-        const primaryAlarmDetected = missionAlarmSignalsPrimaryDeployment(alarmPayload);
-        const secondaryAlarmDetected = missionAlarmSignalsSecondaryDeployment(alarmPayload);
-        const primaryStateEntered = isFinite(deploymentState) && deploymentState >= 2 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 2);
-        const secondaryStateEntered = isFinite(deploymentState) && deploymentState >= 3 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 3);
-        const secondaryFlagEntered = (deploymentFlags & (1 << 5)) !== 0 &&
-          (previousDeploymentFlags & (1 << 5)) === 0;
-        const secondaryDetected = secondaryStateEntered || secondaryFlagEntered || secondaryAlarmDetected;
+        const {primaryAlarmDetected, primaryStateEntered, secondaryDetected} =
+          detectDeploymentStart(deploymentState, deploymentFlags, previousDeploymentState, previousDeploymentFlags, point.missionAlarmEvents);
         if(!stageSeparationEvent && (primaryAlarmDetected || (primaryStateEntered && !secondaryDetected))){
           stageSeparationEvent = {index, point, inferred:false};
         }
@@ -43003,7 +42929,7 @@ function bindPlatformLayoutEvents(scope){
           });
           ctx.stroke();
         });
-        series.forEach((entry, seriesIndex)=>{
+        series.forEach((entry)=>{
           const transformValue = normalizeSeries
             ? (value)=>((value - entry.sourceMin) / entry.sourceSpan) * 100
             : null;
@@ -43327,7 +43253,8 @@ function bindPlatformLayoutEvents(scope){
         numberOrBlank(row.descent_hold_ms),
         transition === "" ? "" : (FLIGHT_TRANSITION_REASON_NAMES[transition] || ("REASON_" + transition)),
         numberOrBlank(row.flight_transition_at_ms),
-        backupExecuted === "" ? (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0) : backupExecuted
+        backupExecuted === "" ? (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0) : backupExecuted,
+        ...(cells.power || [])
       ];
     }
 
@@ -43422,23 +43349,70 @@ function bindPlatformLayoutEvents(scope){
       showToast(toastText, "success");
     }
 
+    // The received data grows as long as the page is open: simulations, tests on the ground and flights one after another.
+    // A flight begins with its countdown, or with ignition or lift-off when nothing was counted down. The time on the pad
+    // before it belongs to it. A board that restarts in the air does not begin a new one.
+    function splitRecordedFlights(rows){
+      const flights = [];
+      let flight = null, previousState = 0, previousPhase = -1;
+      rows.forEach((row, index)=>{
+        const state = Number(row.st) || 0, phase = flightPhaseCodeFromExportRow(row);
+        const begins = (state === 1 && previousState !== 1) ||
+          (state === 2 && previousState !== 1 && previousState !== 2) ||
+          (phase === 1 && previousPhase === 0 && (flight?.landed || (!flight?.flown && state === 0 && previousState === 0)));
+        if(!flight || row.source !== flight.source || (flight.launched && begins)){
+          const padStart = flight && row.source === flight.source ? flight.lastActive + 1 : index;
+          flight = {source:row.source, start:padStart, end:padStart, lastActive:index - 1, launched:false, flown:false, landed:false};
+          flights.push(flight);
+        }
+        if(phase >= 1 && phase <= 3) flight.flown = true;
+        if(flight.flown || state === 3) flight.launched = true;
+        if(phase === 4) flight.landed = true;
+        if(phase >= 1 || state > 0) flight.lastActive = index;
+        flight.end = index + 1;
+        previousState = state;
+        previousPhase = phase;
+      });
+      return flights;
+    }
+    function selectRowsOfSource(rows, source){
+      const own = rows.filter((row)=>row.source === source);
+      return own.length ? own : rows.slice();
+    }
+    // The newest flight of the board, or of the simulation while that is running. The other one only when there is no such flight.
+    function selectReportFlight(rows){
+      const current = flightRecordSource();
+      const flights = splitRecordedFlights(rows).filter((flight)=>flight.launched).reverse();
+      const flight = flights.find((item)=>item.source === current) || flights[0];
+      return {
+        rows:flight ? rows.slice(flight.start, flight.end) : selectRowsOfSource(rows, current),
+        flightCount:flights.filter((item)=>item.source === flight.source).length
+      };
+    }
+
     // Rows, flight window, dates and file name shared by both reports; null (with a notice) when nothing can be saved.
     function readReportExportSource(){
       const now = new Date();
       const usingReplay = !!(isReplayScreenActive && replayState && Array.isArray(replayState.samples) && replayState.samples.length > 0);
-      const sourceRows = usingReplay ? buildReplayExportRows() : (Array.isArray(logData) ? logData.slice() : []);
-      if(!sourceRows.length){
+      const collectedRows = usingReplay ? buildReplayExportRows() : logData;
+      if(!collectedRows.length){
         showToast("저장할 데이터가 없습니다\n보드를 연결하거나 비행 기록을 먼저 불러오세요.", "warn");
         return null;
       }
+      // A motor test takes the rows of the source that the ignition on the screen came from.
+      const measuredRows = selectRowsOfSource(collectedRows, (ignitionAnalysis.hasData && ignitionAnalysis.source) || flightRecordSource());
       const isFlight = isFlightModeUi() ||
         (usingReplay && (replayState.dataMode || inferReplayDataMode(replayState.samples)) === "flight") ||
-        sourceRows.some((row)=>flightPhaseCodeFromExportRow(row) >= 1);
+        measuredRows.some((row)=>flightPhaseCodeFromExportRow(row) >= 1);
+      const {rows:sourceRows, flightCount} = isFlight ? selectReportFlight(collectedRows) : {rows:measuredRows, flightCount:0};
       const flightWindow = isFlight ? selectFlightRecordWindow(sourceRows) : null;
       const rows = isFlight ? flightWindow.rows : sourceRows;
       if(!rows.length){
         showToast("보고서를 만들 수 없습니다\n데이터에서 비행이 시작된 시점을 찾지 못했습니다.", "warn", {key:"flight-export-window"});
         return null;
+      }
+      if(flightCount > 1){
+        showToast("발사 기록이 " + flightCount + "개 있습니다\n가장 최근 기록으로 보고서를 만듭니다.", "notice", {key:"flight-export-newest"});
       }
       if(isFlight && !flightWindow.landed){
         showToast("착지 기록이 없습니다\n마지막으로 받은 데이터까지 보고서에 넣습니다.", "notice", {key:"flight-export-incomplete"});
@@ -43450,12 +43424,13 @@ function bindPlatformLayoutEvents(scope){
       const launchTimeMs = isFlight && flightWindow.launchTimeMs != null && isFinite(Number(flightWindow.launchTimeMs))
         ? Number(flightWindow.launchTimeMs)
         : startMs;
-      const date = isFlight && hasCalendarTime ? new Date(launchTimeMs) : now;
+      const isRecorded = isFlight || usingReplay;
+      const date = isRecorded && hasCalendarTime ? new Date(launchTimeMs) : now;
       const testLabel = safeReportName((el.missionTestCount && el.missionTestCount.value) || "NA");
       const subject = isFlight
         ? "FLIGHT_AVIONICS"
         : "DAQ_" + safeReportName(selectedMotorName || (el.missionName && el.missionName.value) || "NO_MOTOR");
-      const dateSuffix = isFlight && !hasCalendarTime ? "NO_DATE" : formatReportDate(date, "", "_", "");
+      const dateSuffix = isRecorded && !hasCalendarTime ? "NO_DATE" : formatReportDate(date, "", "_", "");
       const digits = getStorageExportDigits();
       return {
         now, usingReplay, isFlight, sourceRows, flightWindow, rows,
@@ -43505,15 +43480,27 @@ function bindPlatformLayoutEvents(scope){
         return (Date.parse(row.time) - source.launchTimeMs) / 1000;
       };
     }
-    function buildAvionicsFlightHeader(){
+    // ARAEA-I only. The charts address the other columns by their letter, so these stand behind them.
+    const ARAEA_POWER_COLUMNS = Object.freeze(["BATTERY_V", "RSSI_DBM"]);
+    const ARAEA_FLIGHT_COLUMNS = Object.freeze(["ALTITUDE_FT", "MACH", ...ARAEA_POWER_COLUMNS]);
+    const metersToFeet = (meters)=>meters == null ? null : meters / .3048;
+    // Height of the launch point above sea level by GPS, for the speed of sound: the last position before the flight.
+    function findReportLaunchSiteAltitudeM(source){
+      const known = (row)=>row && row.gps_alt != null && Number(row.gps_fix ?? 1) !== 0 && isFinite(Number(row.gps_alt));
+      const before = source.sourceRows.slice(0, source.flightWindow.startIndex + 1).filter(known);
+      const row = before[before.length - 1] || source.rows.find(known);
+      return row ? Number(row.gps_alt) : 0;
+    }
+    function buildAvionicsFlightHeader(singleStage){
       return [
-        t("hdrElapsedMs"), t("hdrFlightPhase"), t("hdrAltitudeM"), "FLIGHT_ACCEL_G", "SPEED_MPS",
+        t("hdrElapsedS"), t("hdrFlightPhase"), t("hdrAltitudeM"), "FLIGHT_ACCEL_G", "SPEED_MPS",
         "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis",
-        "GYRO_X_DPS", "GYRO_Y_DPS", "GYRO_Z_DPS"
+        "GYRO_X_DPS", "GYRO_Y_DPS", "GYRO_Z_DPS",
+        ...(singleStage ? ARAEA_FLIGHT_COLUMNS : [])
       ];
     }
     // Column order of buildAvionicsRawRow.
-    function buildAvionicsRawHeader(){
+    function buildAvionicsRawHeader(singleStage){
       return [
         t("hdrTimeIso"), "ORIGIN", "BARO_PRESSURE_MPA",
         t("hdrGpsLat"), t("hdrGpsLon"), t("hdrGpsAlt"),
@@ -43527,17 +43514,20 @@ function bindPlatformLayoutEvents(scope){
         "FLIGHT_ACCEL_RAW_G", "COAST_ACCEL_FILTERED_G",
         "FAST_VERTICAL_SPEED_MPS", "DISPLAY_VERTICAL_SPEED_MPS",
         "RECENT_APOGEE_M", "COAST_HOLD_MS", "DESCENT_HOLD_MS",
-        "TRANSITION_REASON", "TRANSITION_AT_MS", "BACKUP_EXECUTED"
+        "TRANSITION_REASON", "TRANSITION_AT_MS", "BACKUP_EXECUTED",
+        ...(singleStage ? ARAEA_POWER_COLUMNS : [])
       ];
     }
     // The flight and raw sheets, with the value ranges and the time axis of their charts.
-    function buildAvionicsReportTables(source, flight){
-      const flightRows = [buildAvionicsFlightHeader()];
-      const rawRows = [buildAvionicsRawHeader()];
+    function buildAvionicsReportTables(source, flight, singleStage){
+      const flightRows = [buildAvionicsFlightHeader(singleStage)];
+      const rawRows = [buildAvionicsRawHeader(singleStage)];
       const ranges = {
         altitude:createReportRange(), speed:createReportRange(),
-        acceleration:createReportRange(), gyro:createReportRange()
+        acceleration:createReportRange(), gyro:createReportRange(),
+        mach:createReportRange(), battery:createReportRange(), rssi:createReportRange()
       };
+      const launchSite = singleStage ? {pad:{altM:findReportLaunchSiteAltitudeM(source)}} : null;
       const timeAxis = createReportTimeAxis();
       const flightTimeSec = createReportFlightClock(source, flight.launchElapsedSec);
       source.rows.forEach((row, index)=>{
@@ -43553,6 +43543,16 @@ function bindPlatformLayoutEvents(scope){
         ranges.speed.add(speedMps);
         ranges.acceleration.add(accelG);
         gyro.forEach((value)=>ranges.gyro.add(value));
+        let power = null, derived = null;
+        if(singleStage){
+          const mach = isFinite(speedMps) ? calculateFlightMach(launchSite, speedMps, isFinite(altitudeM) ? altitudeM : 0) : NaN;
+          const batteryV = row.battery_v > 0 ? Number(row.battery_v) : NaN, rssiDbm = rowFiniteOrNaN(row.rssi_dbm);
+          ranges.mach.add(mach);
+          ranges.battery.add(batteryV);
+          ranges.rssi.add(rssiDbm);
+          power = [numberOrBlank(batteryV, 2), numberOrBlank(rssiDbm, 1)];
+          derived = [numberOrBlank(metersToFeet(altitudeM), 1), numberOrBlank(mach, 3)];
+        }
         flightRows.push([
           numberOrBlank(flightSec, 3),
           flightPhaseTextFromExportRow(row, currentLang),
@@ -43562,12 +43562,13 @@ function bindPlatformLayoutEvents(scope){
           numberOrBlank(descentSpeedMps, 2),
           numberOrBlank(terminalSpeedMps, 2),
           "",
-          ...gyro.map((value)=>numberOrBlank(value, 3))
+          ...gyro.map((value)=>numberOrBlank(value, 3)),
+          ...(singleStage ? [...derived, ...power] : [])
         ]);
         rawRows.push(buildAvionicsRawRow(row, {
           pressure:source.metric(rowFiniteOrNaN(row.p)),
           rawAltitudeM:flight.rawAltitudeM[index],
-          altitudeM, speedMps, descentSpeedMps, terminalSpeedMps
+          altitudeM, speedMps, descentSpeedMps, terminalSpeedMps, power
         }));
       });
       return {flightRows, rawRows, ranges, timeAxis};
@@ -43629,10 +43630,11 @@ function bindPlatformLayoutEvents(scope){
       sampleGapSec:1.5,    // over a longer gap in the data nothing is measured (assumption)
       touchdownM:3         // height above the landing place that counts as touchdown (assumption)
     });
-    function buildRecoveryCriteria(source, flight){
-      const {rows, flightWindow} = source, {altitudeM, trajectory3d} = flight;
+    // Altitude at a flight time, and the mean descent speed up to it. null where the data leaves a gap.
+    function createReportAltitudeReader(source, flight){
       const clock = createReportFlightClock(source, flight.launchElapsedSec);
-      const points = rows.map((row, index)=>({sec:clock(row), altM:altitudeM[index]})).filter((point)=>isFinite(point.sec) && isFinite(point.altM));
+      const points = source.rows.map((row, index)=>({sec:clock(row), altM:flight.altitudeM[index]}))
+        .filter((point)=>isFinite(point.sec) && isFinite(point.altM));
       const altitudeAt = (sec)=>{
         const next = sec == null ? -1 : points.findIndex((point)=>point.sec >= sec);
         if(next < 0) return null;
@@ -43640,10 +43642,18 @@ function bindPlatformLayoutEvents(scope){
         if(after.sec === sec || !(gapSec > 0)) return after.sec === sec ? after.altM : null;
         return gapSec > RECOVERY_CHECK.sampleGapSec ? null : before.altM + (after.altM - before.altM) * (sec - before.sec) / gapSec;
       };
-      const descentBefore = (sec)=>{
-        const end = altitudeAt(sec), start = sec == null ? null : altitudeAt(sec - RECOVERY_CHECK.speedOverSec);
-        return start == null || end == null ? null : (start - end) / RECOVERY_CHECK.speedOverSec;
+      const descentBefore = (sec, overSec)=>{
+        const end = altitudeAt(sec), start = sec == null ? null : altitudeAt(sec - overSec);
+        return start == null || end == null ? null : (start - end) / overSec;
       };
+      return {points, altitudeAt, descentBefore};
+    }
+    function reportHeightText(heightM){
+      return heightM.toFixed(2) + " m (" + Math.round(metersToFeet(heightM)).toLocaleString("en-US") + " ft)";
+    }
+    function buildRecoveryCriteria(source, flight){
+      const {rows, flightWindow} = source, {trajectory3d} = flight;
+      const {points, altitudeAt, descentBefore} = createReportAltitudeReader(source, flight);
       const failed = (bit)=>rows.some((row)=>(Number(row.deployment_flags) || 0) & (1 << bit));
       const drogueFailed = failed(3), mainFailed = failed(6);
       const drogueSec = drogueFailed ? null : trajectory3d.stageSeparationTPlusSec;
@@ -43655,10 +43665,10 @@ function bindPlatformLayoutEvents(scope){
       // Both RRC3+ open the Main when the rocket passes the highest allowed height. The board does so further down.
       const passing = isHighFlight && !(mainM > mainMaxM) ? falling.find((point)=>point.altM <= mainMaxM) : null;
       const openingSec = isHighFlight && !(mainM > mainMaxM) ? (passing ? passing.sec : null) : mainSec;
-      const drogueMps = drogueSec != null && openingSec - drogueSec < RECOVERY_CHECK.speedOverSec ? null : descentBefore(openingSec);
+      const drogueMps = drogueSec != null && openingSec - drogueSec < RECOVERY_CHECK.speedOverSec ? null : descentBefore(openingSec, RECOVERY_CHECK.speedOverSec);
       const groundM = flightWindow.landed && points.length ? points[points.length - 1].altM : NaN;
       const touchdown = falling.find((point)=>point.altM <= groundM + RECOVERY_CHECK.touchdownM);
-      const landingMps = touchdown ? descentBefore(touchdown.sec) : null;
+      const landingMps = touchdown ? descentBefore(touchdown.sec, RECOVERY_CHECK.speedOverSec) : null;
       const sinceApogeeSec = apogee && drogueSec != null ? drogueSec - apogee.sec : null;
 
       const shown = (value, unit)=>value == null ? "-" : value.toFixed(2) + unit;
@@ -43677,7 +43687,7 @@ function bindPlatformLayoutEvents(scope){
         ["Drogue 하강 속도 (6.3.3)", "Main 전개 시점에 " + FLIGHT_RECORD.drogueMinMps + "~" + FLIGHT_RECORD.drogueMaxMps + " m/s",
           shown(drogueMps, " m/s"), verdict(drogueMps, drogueMps >= FLIGHT_RECORD.drogueMinMps && drogueMps <= FLIGHT_RECORD.drogueMaxMps),
           (passing ? "RRC3+의 Main 전개 고도 " + mainMaxM + " m에 닿기 전 " : "Main 출력 전 ") + RECOVERY_CHECK.speedOverSec + "초 평균입니다."],
-        ["Main 전개 고도 (6.4.1)", mainMaxM + " m 이하", shown(mainM, " m"), verdict(mainM, mainM <= mainMaxM),
+        ["Main 전개 고도 (6.4.1)", mainMaxM + " m (1,500 ft) 이하", mainM == null ? "-" : reportHeightText(mainM), verdict(mainM, mainM <= mainMaxM),
           "발사 지점 기준 높이이며 기체 보드의 출력 기준입니다. RRC3+의 전개 고도는 각 장치의 기록으로 확인하세요."],
         ["착지 속도 (6.4.3)", FLIGHT_RECORD.mainMaxMps + " m/s 미만", shown(landingMps, " m/s"), verdict(landingMps, landingMps < FLIGHT_RECORD.mainMaxMps),
           flightWindow.landed ? "땅에 닿기 전 " + RECOVERY_CHECK.speedOverSec + "초 평균입니다." : "착지 기록이 없습니다."]
@@ -43686,6 +43696,10 @@ function bindPlatformLayoutEvents(scope){
     function countRecoveryVerdicts(recoveryRows){
       const verdicts = recoveryRows.slice(1).map((row)=>row[3]);
       return [...new Set(verdicts)].map((verdict)=>verdict + " " + verdicts.filter((other)=>other === verdict).length).join(" · ");
+    }
+    // Mean and lowest value of a measurement that not every board or connection delivers.
+    function describeReportRange(range, unit, digits){
+      return range.count ? "평균 " + range.average().toFixed(digits) + unit + " · 최저 " + range.min.toFixed(digits) + unit : "기록 없음";
     }
     function buildAvionicsInfoRows(source, flight, summary){
       const {trajectory3d, launchTimeIso} = flight;
@@ -43703,7 +43717,13 @@ function bindPlatformLayoutEvents(scope){
         "시작 판정: " + source.flightWindow.startReason,
         "포함 샘플: " + source.rows.length,
         "최대 고도 (m): " + source.metricText(summary.maxAltitudeM),
+        ...(summary.singleStage ? ["최대 고도 (ft): " + source.metricText(metersToFeet(summary.maxAltitudeM))] : []),
         "최대 실제 속도 (m/s): " + source.metricText(summary.maxSpeedMps),
+        ...(summary.singleStage ? [
+          "최대 마하수 (표준 대기 기준): " + source.metricText(summary.maxMach),
+          "배터리 전압: " + summary.batteryText,
+          "수신 세기: " + summary.rssiText
+        ] : []),
         "속도 계산: 저장된 센서 속도 우선 · 없으면 IMU/기압 기반 모델 로켓 동역학 추정",
         "종단 속도 (최대 하강 속력, m/s): " + source.metricText(flight.terminalSpeedMps),
         "3D 비행 궤적: " + trajectoryText.path,
@@ -43717,21 +43737,27 @@ function bindPlatformLayoutEvents(scope){
         "발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")
       ].map((text)=>({cells:[text], style:3})));
     }
+    const DOCX_EVENT_MAX = 40;
     function buildAvionicsDocxReport(source, flight, summary, chartImages){
       const {singleStage} = summary;
       const {trajectory3d, eventRows} = flight;
-      const metricCell = (value, unit)=>value == null ? "" : (source.metricText(value) + unit);
-      const docxEventRows = [["Sequence (T+)", "이벤트", "비고"]];
-      eventRows.slice(1, 13).forEach((row)=>{
-        docxEventRows.push([row[1] || "", row[2] || "", row[3] || ""]);
-      });
+      const metricCell = (value, unit, note)=>value == null ? "" : (source.metricText(value) + unit + (singleStage ? note : ""));
+      const events = eventRows.slice(1), leftOut = events.length - DOCX_EVENT_MAX;
+      // The last event is the landing, so a long list is shortened before it.
+      if(leftOut > 0) events.splice(DOCX_EVENT_MAX - 1, leftOut, ["", "", "", "이벤트 " + leftOut + "개는 엑셀 보고서의 EVENT 시트에 있습니다"]);
+      const docxEventRows = [["Sequence (T+)", "이벤트", "비고"], ...events.map((row)=>[row[1] || "", row[2] || "", row[3] || ""])];
       while(docxEventRows.length < 7) docxEventRows.push(["", "", ""]);
-      const ejectionTable = (tPlusSec)=>[
-        ["항목", "결과"],
-        ["시점", formatReportEventTPlus(tPlusSec)],
-        ["고도", ""],
-        ["상승속도", ""]
-      ];
+      const {altitudeAt, descentBefore} = createReportAltitudeReader(source, flight);
+      const speedText = (mps)=>(mps < 0 ? "상승 중 " : "") + Math.abs(mps).toFixed(2) + " m/s (출력 전 1초 평균)";
+      const ejectionTable = (tPlusSec)=>{
+        const heightM = altitudeAt(tPlusSec), descentMps = descentBefore(tPlusSec, 1);
+        return [
+          ["항목", "결과"],
+          ["시점", formatReportEventTPlus(tPlusSec)],
+          ["고도", !singleStage ? "" : heightM == null ? "기록 없음" : reportHeightText(heightM)],
+          singleStage ? ["하강 속도", descentMps == null ? "기록 없음" : speedText(descentMps)] : ["상승속도", ""]
+        ];
+      };
       return {
         title:"ALTIS FLASH FLIGHT T" + source.testLabel + (singleStage ? " REPORT" : " FIRST STAGE REPORT"),
         subtitle:singleStage ? "모델 로켓 비행 데이터 보고서" : "모델 로켓 1단부 비행 데이터 보고서",
@@ -43742,10 +43768,11 @@ function bindPlatformLayoutEvents(scope){
         createdDate:source.date,
         overviewRows:[
           ["항목", "결과"],
-          ["최고고도", metricCell(summary.maxAltitudeM, " m")],
-          ["최고속도", metricCell(summary.maxSpeedMps, " m/s")],
-          ["최대가속도", metricCell(summary.maxAccelerationG, " G")],
-          ["총 비행시간", metricCell(summary.durationSec, " s")],
+          ["최고고도", metricCell(summary.maxAltitudeM, " m", " (" + Math.round(metersToFeet(summary.maxAltitudeM)).toLocaleString("en-US") + " ft)")],
+          ["최고속도", metricCell(summary.maxSpeedMps, " m/s", " (Mach " + (summary.maxMach || 0).toFixed(2) + ")")],
+          ["최대가속도", metricCell(summary.maxAccelerationG, " G", "")],
+          ["총 비행시간", metricCell(summary.durationSec, " s", "")],
+          ...(singleStage ? [["배터리 전압", summary.batteryText], ["수신 세기", summary.rssiText]] : []),
           ["데이터 기록", source.flightWindow.landed ? "정상" : "마지막 수신 데이터까지"],
           ["이벤트 기록", eventRows.length > 1 ? "정상" : "기록 없음"]
         ],
@@ -43758,16 +43785,18 @@ function bindPlatformLayoutEvents(scope){
       };
     }
     function exportAvionicsReport(source, format){
-      const flight = collectAvionicsReportFlight(source);
-      const {flightRows, rawRows, ranges, timeAxis} = buildAvionicsReportTables(source, flight);
+      const flight = collectAvionicsReportFlight(source), singleStage = isSingleStageMission();
+      const {flightRows, rawRows, ranges, timeAxis} = buildAvionicsReportTables(source, flight, singleStage);
       const axes = buildAvionicsReportAxes(ranges, flight.terminalSpeedMps);
       const labelIntervalSec = Math.max(5, (timeAxis.max || 0) / 10);
       const xTickSkip = timeAxis.tickSkip(labelIntervalSec);
       labelReportTimeAxis(flightRows, 7, xTickSkip, labelIntervalSec);
       const charts = buildAvionicsReportCharts(flightRows, axes, flight.launchTimeIso);
-      const singleStage = isSingleStageMission();
       const summary = {
         singleStage,
+        maxMach:ranges.mach.maximum(),
+        batteryText:describeReportRange(ranges.battery, " V", 2),
+        rssiText:describeReportRange(ranges.rssi, " dBm", 1),
         recoveryRows:singleStage ? buildRecoveryCriteria(source, flight) : null,
         maxAltitudeM:ranges.altitude.maximum() ?? 0,
         maxSpeedMps:ranges.speed.maximum() ?? 0,
@@ -43804,30 +43833,21 @@ function bindPlatformLayoutEvents(scope){
 
     // The detected burn; a replay without one counts as a burn from its first to its last row.
     function readReportIgnitionWindow(source){
-      const analysis = ignitionAnalysis;
-      const live = !!(analysis &&
-        analysis.windowStartMs != null && analysis.windowEndMs != null &&
-        analysis.thresholdMs != null && analysis.lastAboveMs != null);
-      const startMs = live ? analysis.windowStartMs : (isFinite(source.startMs) ? source.startMs : null);
-      const endMs = live ? analysis.windowEndMs : (isFinite(source.endMs) ? source.endMs : null);
-      const elapsedOf = (ms)=>live && isFinite(Number(firstSampleMs))
-        ? Math.max(0, Number(ms) - Number(firstSampleMs))
-        : NaN;
-      const startElapsedMs = elapsedOf(startMs);
-      const endElapsedMs = elapsedOf(endMs);
-      const found = live || source.usingReplay;
+      const analysis = source.usingReplay ? analyzeRecordedIgnition(source.rows) : ignitionAnalysis;
+      const detected = analysis.windowStartMs != null && analysis.windowEndMs != null &&
+        analysis.thresholdMs != null && analysis.lastAboveMs != null;
+      // The rows count from the first sample. In a recording the analysis has used that clock already.
+      const originMs = source.usingReplay ? 0 : Number(firstSampleMs) || 0;
+      const startElapsedMs = Math.max(0, analysis.windowStartMs - originMs);
+      const endElapsedMs = Math.max(0, analysis.windowEndMs - originMs);
       return {
-        found,
+        // A recording without a detected ignition, such as a table with the thrust only, counts as a whole.
+        found:detected || source.usingReplay,
         delaySec:roundFixedNumber(analysis.delaySec, source.digits),
         durationSec:roundFixedNumber(analysis.durationSec, source.digits),
-        contains(row, parsedMs){
-          if(!found) return false;
-          const elapsedMs = Number(row && row.elapsed);
-          if(isFinite(elapsedMs) && isFinite(startElapsedMs) && isFinite(endElapsedMs)){
-            return elapsedMs >= startElapsedMs && elapsedMs <= endElapsedMs;
-          }
-          return isFinite(parsedMs) && parsedMs >= startMs && parsedMs <= endMs;
-        }
+        contains:(row)=>detected
+          ? row.elapsed != null && Number(row.elapsed) >= startElapsedMs && Number(row.elapsed) <= endElapsedMs
+          : source.usingReplay
       };
     }
     function readReportMotor(now){
@@ -43909,15 +43929,17 @@ function bindPlatformLayoutEvents(scope){
       const windowRows = [];
       const rawRows = [buildDaqRawHeader()];
       let windowStartSec = null;
+      let testTime = null;
       for(const row of source.rows){
         const ms = Date.parse(row.time);
         const elapsedSec = (row.elapsed != null && isFinite(Number(row.elapsed))) ? Number(row.elapsed) / 1000 : null;
-        const inWindow = ignition.contains(row, ms);
+        const inWindow = ignition.contains(row);
         const thrustKgf = rowFiniteOrNaN(row.t);
         const thrustN = thrustKgf * KGF_TO_N;
         const pressure = rowFiniteOrNaN(row.p);
         const metricCells = [source.metric(thrustKgf), source.metric(thrustN), source.metric(pressure)];
         if(inWindow){
+          testTime ??= row.time || null;
           ranges.thrust.add(thrustKgf);
           ranges.thrustN.add(thrustN);
           ranges.pressure.add(pressure);
@@ -43930,14 +43952,15 @@ function bindPlatformLayoutEvents(scope){
         rawRows.push(buildDaqRawRow(row, metricCells, elapsedSec ?? ((ms - firstRowMs) / 1000), inWindow));
         if((inWindow || !ignition.found) && isFinite(thrustKgf)) engCurve.add(elapsedSec, ms, thrustN);
       }
-      return {ranges, timeAxis, windowRows, rawRows, engRows:engCurve.rows};
+      testTime ??= source.usingReplay ? null : source.now.toISOString();
+      return {ranges, timeAxis, windowRows, rawRows, engRows:engCurve.rows, testTime};
     }
     function buildDaqSummaryRows(source, ignition, daq){
       const {thrust, thrustN, pressure} = daq.ranges;
       return [
         [t("hdrTimeIso"), t("hdrMessage"), t("hdrIgnWindow"), t("hdrIgnDelay"), t("hdrBurn"), t("hdrThreshold"), t("hdrAvgThrust"), t("hdrMaxThrust"), t("hdrAvgThrustN"), t("hdrMaxThrustN"), t("hdrAvgPressure"), t("hdrMaxPressure")],
         [
-          source.now.toISOString(),
+          daq.testTime ?? "",
           ignition.found ? t("ignWindowDetected") : t("ignWindowNone"),
           ignition.found ? 1 : 0,
           ignition.delaySec ?? "",
@@ -43946,7 +43969,7 @@ function bindPlatformLayoutEvents(scope){
           ...[thrust, thrustN, pressure].flatMap((range)=>[source.metric(range.average()), source.metric(range.maximum())])
         ],
         [],
-        [t("hdrElapsedMs"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"],
+        [t("hdrElapsedS"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"],
         ...(daq.windowRows.length ? daq.windowRows : [["", "", "", "", ""]])
       ];
     }
@@ -43994,7 +44017,7 @@ function bindPlatformLayoutEvents(scope){
         "평균 압력 (MPa): " + source.metricText(pressure.average()),
         "점화 지연 (s): " + source.metricText(ignition.delaySec),
         "연소 시간 (s): " + source.metricText(ignition.durationSec),
-        "시험 날짜: " + source.now.toISOString()
+        "시험 날짜: " + (daq.testTime ?? "기록 없음")
       ].map((text)=>({cells:[text], style:3})));
     }
     function exportDaqReport(source){
@@ -44002,8 +44025,11 @@ function bindPlatformLayoutEvents(scope){
       const motor = readReportMotor(source.now);
       const daq = collectDaqReport(source, ignition);
       const summaryRows = buildDaqSummaryRows(source, ignition, daq);
-      const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")]]
-        .concat(eventLog.map((entry)=>[entry.time || "", entry.tag || "", entry.message || ""]));
+      // The log of this page says nothing about a recording.
+      const log = source.usingReplay
+        ? source.rows[0].report_log || []
+        : eventLog.map((entry)=>[entry.time || "", entry.tag || "", entry.message || ""]);
+      const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")], ...log];
       const xlsxBytes = buildXlsxBytes([
         {name:"INFO", rows:buildDaqInfoRows(source, ignition, daq, motor.name)},
         {name:"IGN_SUMMARY", rows:summaryRows},
@@ -44588,7 +44614,7 @@ function bindPlatformLayoutEvents(scope){
       replayRecentFileSelections = replayRecentFileSelections.slice(0, 8);
     }
     function clearLoadedReplay(){
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       setActiveDataSource(DATA_SOURCE_LIVE);
       replayState.samples = [];
       replayState.fileName = "";
@@ -44634,7 +44660,7 @@ function bindPlatformLayoutEvents(scope){
         const selection = buildSynchronizedReplaySelection(parsedEntries);
         const samples = selection.samples;
         const replayDataMode = inferReplayDataMode(samples) || "flight";
-        pauseReplayPlayback({silent:true});
+        pauseReplayPlayback();
         setActiveDataSource(DATA_SOURCE_LIVE);
         replayState.samples = samples;
         replayState.fileName = files.map((file)=>file.name).join(" + ");
@@ -47323,9 +47349,9 @@ function bindPlatformLayoutEvents(scope){
           "success",
           {key:"gyro-zero-result"}
         );
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroGl();
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview();
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         setOverlayVisible(el.gyroZeroOverlay, false);
       }catch(err){
@@ -47351,9 +47377,9 @@ function bindPlatformLayoutEvents(scope){
           return;
         }
         showToast(t("gyroZeroDoneToast"), "success");
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroGl();
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview();
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         return;
       }
@@ -48821,7 +48847,7 @@ function bindPlatformLayoutEvents(scope){
           uiSettings.gyroPreview = normalizeGyroPreviewMode(el.gyroPreviewSelect.value || "3d");
           saveSettings();
           applySettingsToUI();
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
         });
       }
       if(el.mobileHudPreviewToggle){
@@ -49148,17 +49174,9 @@ function bindPlatformLayoutEvents(scope){
         syncDesktopGyroPreviewMount();
         syncCameraMapPreviewMount();
         syncMobileMapPreviewMount();
-        if(isMobileLayout()){
-          hideControlsModal();
-          if(el.controlsCard){
-            el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
-          }
-          if(el.controlsOverlay){
-            el.controlsOverlay.classList.add("hidden");
-          }
-        }
+        stowMobileControls();
         updateNavActionState();
-        syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+        syncWelcomeConnectScreen();
       });
       syncChartHeightToControls(0);
       setTimeout(()=>syncChartHeightToControls(1), 180);
@@ -49193,7 +49211,7 @@ function bindPlatformLayoutEvents(scope){
       if(appScope) appScope.add(stopPollLoop);
       updateData().finally(()=>{ pollLoop(); });
       updateSerialPill();
-      syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+      syncWelcomeConnectScreen();
       updateMissionEditLockUI();
       bootBeacon("net_bootstrap_done");
 
@@ -49289,15 +49307,7 @@ function bindPlatformLayoutEvents(scope){
       initMissionOperations(appScope);
       applyTabletControlsLayout();
       applyPhoneLandscapeLayout();
-      if(isMobileLayout()){
-        hideControlsModal();
-        if(el.controlsCard){
-          el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
-        }
-        if(el.controlsOverlay){
-          el.controlsOverlay.classList.add("hidden");
-        }
-      }
+      stowMobileControls();
       updateNavActionState();
       bindAbortAndForceSlide();
 

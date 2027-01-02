@@ -150,7 +150,7 @@
           syncChartHeightToControls(0);
           scheduleStatusMapRefresh();
           resizeGyroGl();
-          if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          if(gyroGl) renderGyroGl();
         });
         return;
       }

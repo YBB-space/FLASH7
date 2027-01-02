@@ -15,6 +15,14 @@ const htmlSource = fs.readFileSync(
   "utf8"
 );
 
+const coreSource = fs.readFileSync(
+  new URL("../scripts/flash7-core.js", import.meta.url),
+  "utf8"
+);
+const numberReaders = coreSource.slice(
+  coreSource.indexOf("    function firstFiniteNumber("),
+  coreSource.indexOf("    function readGyroFusionBaroAltitude(")
+);
 const builderStart = storageSource.indexOf("function clampInt");
 const builderEnd = storageSource.indexOf("function flushAppDataSamples", builderStart);
 assert.ok(builderStart >= 0 && builderEnd > builderStart, "app record V6 builder not found");
@@ -35,6 +43,7 @@ vm.runInContext(
     "  }",
     "  return crc & 0xFFFF;",
     "}",
+    numberReaders,
     storageSource.slice(builderStart, builderEnd),
     "globalThis.buildRecord = buildAppDataRecordV6;"
   ].join("\n"),

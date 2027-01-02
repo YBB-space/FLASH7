@@ -1457,17 +1457,18 @@
         return null;
       }
     }
+    async function requestFlashLinkViaSerial(path, prefix){
+      const reply = await requestSerialCommandAck(
+        path,
+        (evt)=>String(evt.message || "").toUpperCase().indexOf(prefix) === 0,
+        {timeoutMs:1800, writeTimeoutMs:900}
+      );
+      if(!reply || !reply.ok) throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
+      return reply;
+    }
     async function requestFlashLinkDeviceApi(path, serialAckPrefix){
       if(serialConnected && serialWriter){
-        const prefix = String(serialAckPrefix || "").toUpperCase();
-        const reply = await requestSerialCommandAck(
-          path,
-          (evt)=>String(evt.message || "").toUpperCase().indexOf(prefix) === 0,
-          {timeoutMs:1800, writeTimeoutMs:900}
-        );
-        if(!reply || !reply.ok){
-          throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
-        }
+        const reply = await requestFlashLinkViaSerial(path, String(serialAckPrefix || "").toUpperCase());
         return parseFlashLinkDevicePayload(reply.message);
       }
       const url = (getApiBaseForCommands() || "") + path;
@@ -1597,15 +1598,7 @@
       flashLinkDeviceRequestBusy = true;
       try{
         if(serialConnected && serialWriter){
-          const prefix = action === "bind" ? "FLASH_LINK_BIND" : "FLASH_LINK_UNBIND";
-          const reply = await requestSerialCommandAck(
-            path,
-            (evt)=>String(evt.message || "").toUpperCase().indexOf(prefix) === 0,
-            {timeoutMs:1800, writeTimeoutMs:900}
-          );
-          if(!reply || !reply.ok){
-            throw new Error((reply && (reply.message || reply.kind)) || "SERIAL_NO_REPLY");
-          }
+          await requestFlashLinkViaSerial(path, action === "bind" ? "FLASH_LINK_BIND" : "FLASH_LINK_UNBIND");
         }else{
           const reply = await requestBoardCommandHttp(path, 2400);
           if(!reply.ok) throw new Error(reply.reason);
@@ -2893,7 +2886,7 @@
         updateMotorInfoPanel();
       }
       syncMobileBoardHeader();
-      syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+      syncWelcomeConnectScreen();
 
       if(typeof updateFindingBuzzerUi === "function") updateFindingBuzzerUi();
     }
@@ -3775,6 +3768,14 @@
       }
     }
 
+    // Repeats the status pill of the header, with its status-* colour. Without a text it stays hidden.
+    function copyStatusPill(target, baseClass, text, emptyText){
+      const statusClasses = String(el.statusPill && el.statusPill.className || "").split(/\s+/).filter((name)=>/^status-/.test(name));
+      target.className = [baseClass, ...statusClasses].join(" ");
+      target.textContent = text || emptyText;
+      target.classList.toggle("hidden", !text);
+    }
+
     function syncCountdownInlineStatus(){
       if(!el.countdownInlineStatus || !el.countdownInlineStatusText || !el.countdownInlineStatusPill) return;
       const statusTextRaw = (el.statusText && el.statusText.textContent) ? el.statusText.textContent.trim() : "";
@@ -3785,23 +3786,7 @@
         el.countdownInlineStatusText.textContent = statusText;
       }
 
-      const pillClasses = ["countdown-inline-status-pill"];
-      if(el.statusPill){
-        const clsList = (el.statusPill.className || "").split(/\s+/);
-        for(const cls of clsList){
-          if(!cls || cls === "hidden") continue;
-          if(/^status-/.test(cls)) pillClasses.push(cls);
-        }
-      }
-      el.countdownInlineStatusPill.className = pillClasses.join(" ");
-
-      if(pillText){
-        el.countdownInlineStatusPill.textContent = pillText;
-        el.countdownInlineStatusPill.classList.remove("hidden");
-      }else{
-        el.countdownInlineStatusPill.textContent = "";
-        el.countdownInlineStatusPill.classList.add("hidden");
-      }
+      copyStatusPill(el.countdownInlineStatusPill, "countdown-inline-status-pill", pillText, "");
 
       const hasContent = !!(statusText || pillText);
       el.countdownInlineStatus.classList.toggle("hidden", !hasContent);
@@ -3838,22 +3823,7 @@
       if(el.gyro3dHudTimeCompact) el.gyro3dHudTimeCompact.textContent = compactTimeText;
       if(el.gyro3dHudClockCompact) el.gyro3dHudClockCompact.classList.toggle("hidden", !showCompactClock);
 
-      const pillClasses = ["countdown-inline-status-pill", "gyro3d-expanded-hud-pill"];
-      if(el.statusPill){
-        const clsList = (el.statusPill.className || "").split(/\s+/);
-        for(const cls of clsList){
-          if(!cls || cls === "hidden") continue;
-          if(/^status-/.test(cls)) pillClasses.push(cls);
-        }
-      }
-      el.gyro3dHudStatusPill.className = pillClasses.join(" ");
-      if(pillTextRaw){
-        el.gyro3dHudStatusPill.textContent = pillTextRaw;
-        el.gyro3dHudStatusPill.classList.remove("hidden");
-      }else{
-        el.gyro3dHudStatusPill.textContent = "--";
-        el.gyro3dHudStatusPill.classList.add("hidden");
-      }
+      copyStatusPill(el.gyro3dHudStatusPill, "countdown-inline-status-pill gyro3d-expanded-hud-pill", pillTextRaw, "--");
       if(el.gyro3dHudStatusInline){
         const hasContent = !!(statusText || pillTextRaw);
         el.gyro3dHudStatusInline.classList.toggle("hidden", !hasContent);
@@ -3892,7 +3862,7 @@
       syncMobileBoardHeader();
       
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
-      syncWelcomeConnectScreen(connected);
+      syncWelcomeConnectScreen();
     }
 
     function updateWifiInfoUI(info){
@@ -3919,8 +3889,8 @@
       const staIp = info.sta_ip || "";
       const ipLabel = (staIp && staIp !== "0.0.0.0") ? staIp : apIp;
       const staCount = (info.sta_count != null) ? String(info.sta_count) : "-";
-      const rssiVal = Number(info.rssi);
-      const rssiLabel = (isFinite(rssiVal) && rssiVal > -100) ? (rssiVal + " dBm") : "-";
+      const rssiVal = firstFiniteNumber([info.rssi]);
+      const rssiLabel = rssiVal < 0 && rssiVal > -100 ? (rssiVal + " dBm") : "-";
 
       if(el.wifiMode) el.wifiMode.textContent = mode;
       if(el.wifiSsid) el.wifiSsid.textContent = ssidLabel || "-";
@@ -5002,7 +4972,7 @@
       }
       
       updateMobileControlPills();
-      syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+      syncWelcomeConnectScreen();
     }
 
     function isControlUnlocked(){
@@ -5163,7 +5133,7 @@
         setTimeout(()=>{
           if(!document.body.classList.contains("camera-gyro-plus-layout")) return;
           resizeGyroGl();
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
         }, delay);
       });
     }
@@ -5189,7 +5159,7 @@
           if(gyroPlusLayout && (mountChanged || enteringGyroPlus)) activateCameraGyroPlusViewport();
           requestAnimationFrame(()=>{
             resizeGyroGl();
-            renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+            renderGyroGl();
           });
           return;
         }
@@ -5211,7 +5181,7 @@
         }
         requestAnimationFrame(()=>{
           resizeGyroGl();
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
         });
         return;
       }
@@ -5290,28 +5260,25 @@
         el.launcherOpenBtns.forEach(btn=>btn.classList.toggle("is-active", launcherActive));
       }
     }
+    // The launcher, the mission and the inspection open in the control card, in place of a replay or the developer tools.
+    function clearControlsCard(){
+      if(isReplayScreenActive) exitReplayMode();
+      if(el.controlsCard) el.controlsCard.classList.remove("devtools-mode");
+      if(el.controlsHeader) el.controlsHeader.classList.remove("hidden");
+    }
+    function markControlsPanel(name, panel, active){
+      if(el.controlsCard) el.controlsCard.classList.toggle(name + "-mode", active);
+      if(panel) panel.setAttribute("aria-hidden", active ? "false" : "true");
+      syncControlsPanelTitle();
+    }
     function setLauncherPanelVisible(show){
       launcherPanelActive = !!show;
       if(launcherPanelActive){
         setMissionPanelVisible(false);
         setInspectionPanelVisible(false);
-        if(isReplayScreenActive){
-          exitReplayMode();
-        }
-        if(el.controlsCard){
-          el.controlsCard.classList.remove("devtools-mode");
-        }
-        if(el.controlsHeader){
-          el.controlsHeader.classList.remove("hidden");
-        }
+        clearControlsCard();
       }
-      if(el.controlsCard){
-        el.controlsCard.classList.toggle("launcher-mode", launcherPanelActive);
-      }
-      if(el.launcherPanel){
-        el.launcherPanel.setAttribute("aria-hidden", launcherPanelActive ? "false" : "true");
-      }
-      syncControlsPanelTitle();
+      markControlsPanel("launcher", el.launcherPanel, launcherPanelActive);
       if(!launcherPanelActive){
         stopLauncherAuto();
       }
@@ -5324,24 +5291,10 @@
         setOverlayVisible(el.missionOverlay, false);
         setLauncherPanelVisible(false);
         setInspectionPanelVisible(false);
-        if(isReplayScreenActive){
-          exitReplayMode();
-        }
-        if(el.controlsCard){
-          el.controlsCard.classList.remove("devtools-mode");
-        }
-        if(el.controlsHeader){
-          el.controlsHeader.classList.remove("hidden");
-        }
+        clearControlsCard();
         resetMissionToPresetList();
       }
-      if(el.controlsCard){
-        el.controlsCard.classList.toggle("mission-mode", missionPanelActive);
-      }
-      if(el.missionPanel){
-        el.missionPanel.setAttribute("aria-hidden", missionPanelActive ? "false" : "true");
-      }
-      syncControlsPanelTitle();
+      markControlsPanel("mission", el.missionPanel, missionPanelActive);
       updateNavActionState();
     }
     function setInspectionPanelVisible(show){
@@ -5350,23 +5303,9 @@
         setOverlayVisible(el.inspectionOverlay, false);
         setLauncherPanelVisible(false);
         setMissionPanelVisible(false);
-        if(isReplayScreenActive){
-          exitReplayMode();
-        }
-        if(el.controlsCard){
-          el.controlsCard.classList.remove("devtools-mode");
-        }
-        if(el.controlsHeader){
-          el.controlsHeader.classList.remove("hidden");
-        }
+        clearControlsCard();
       }
-      if(el.controlsCard){
-        el.controlsCard.classList.toggle("inspection-mode", inspectionPanelActive);
-      }
-      if(el.inspectionPanel){
-        el.inspectionPanel.setAttribute("aria-hidden", inspectionPanelActive ? "false" : "true");
-      }
-      syncControlsPanelTitle();
+      markControlsPanel("inspection", el.inspectionPanel, inspectionPanelActive);
       updateNavActionState();
     }
     function resetControlsModesOnClose(){
@@ -5458,16 +5397,9 @@
       pill.textContent = label;
     }
 
-    function setInspectionItemState(key,state,label){
+    function setInspectionItemState(key, state){
       setInspectionStepInfo(key);
-      if(!state){
-        setInspectionStatusPills("idle");
-        return;
-      }
-      if(state==="running") setInspectionStatusPills("running");
-      else if(state==="ok") setInspectionStatusPills("ok");
-      else if(state==="bad") setInspectionStatusPills("bad");
-      else if(state==="skip") setInspectionStatusPills("skip");
+      setInspectionStatusPills(state || "idle");
     }
 
     function setInspectionResult(text, state){
@@ -5490,7 +5422,7 @@
       inspectionState="idle";
       inspectionLastFailedKeys = [];
       if(INSPECTION_STEPS.length){
-        setInspectionItemState(INSPECTION_STEPS[0].key,"", t("inspectionWait"));
+        setInspectionItemState(INSPECTION_STEPS[0].key, "");
       }
       setInspectionResult(t("inspectionIdleText"),"neutral");
       updateInspectionPill();
@@ -5511,7 +5443,7 @@
       let hasFail=false;
       const failedKeys = [];
       for(const step of INSPECTION_STEPS){
-        setInspectionItemState(step.key,"running", t("inspectionChecking"));
+        setInspectionItemState(step.key, "running");
         await delay(320);
         let ok=false;
         let skipped=false;
@@ -5521,9 +5453,9 @@
           skipped = true;
         }
         if(skipped){
-          setInspectionItemState(step.key, "skip", t("inspectionSkip"));
+          setInspectionItemState(step.key, "skip");
         }else{
-          setInspectionItemState(step.key, ok ? "ok" : "bad", ok ? t("inspectionOk") : t("inspectionNeed"));
+          setInspectionItemState(step.key, ok ? "ok" : "bad");
         }
         if(!ok && !skipped){
           hasFail=true;
@@ -5654,7 +5586,7 @@
       const validRaw = data.gps_time_valid ?? data.gpsTimeValid ?? data.time_valid ?? null;
       const fixRaw = data.gps_fix ?? data.gpsFix ?? data.fix ?? null;
       if(validRaw == null && fixRaw == null) return;
-      const utcMs = Number(utcRaw);
+      const utcMs = optionalNumber(utcRaw);
       const valid = validRaw === true ||
         validRaw === 1 ||
         String(validRaw).trim().toLowerCase() === "1" ||

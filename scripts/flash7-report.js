@@ -23,7 +23,7 @@
     }
     function flightPhaseCodeFromExportRow(row){
       if(!row || typeof row !== "object") return -1;
-      const rawCode = Number(row.flight_phase_code);
+      const rawCode = Number(row.flight_phase_code ?? NaN); // a missing code is not phase 0
       if(Number.isInteger(rawCode) && rawCode >= 0 && rawCode < FLIGHT_PHASE_CODE_NAMES.length){
         return rawCode;
       }
@@ -120,6 +120,10 @@
           }
         }
       }
+      if(startIndex < 0 && input[0].report_launch_row){
+        startIndex = 0;
+        startReason = "saved_report";
+      }
       if(startIndex < 0){
         const fallbackCandidates = [
           {index:physicalArmOffIndex, reason:"physical_arm_off"},
@@ -168,6 +172,19 @@
         launchTimeMs
       };
     }
+    // Which ejection begins with a row: by the state of the board (2 first, 3 second), the flag of the second one, or an alarm.
+    function detectDeploymentStart(state, flags, previousState, previousFlags, alarmEvents){
+      const entered = (code)=>isFinite(state) && state >= code && !(isFinite(previousState) && previousState >= code);
+      const primaryAlarmDetected = missionAlarmSignalsPrimaryDeployment({mission_alarm_events:alarmEvents});
+      const secondaryAlarmDetected = missionAlarmSignalsSecondaryDeployment({mission_alarm_events:alarmEvents});
+      const secondaryStateEntered = entered(3);
+      const secondaryFlagEntered = (flags & (1 << 5)) !== 0 && (previousFlags & (1 << 5)) === 0;
+      return {
+        primaryAlarmDetected, secondaryAlarmDetected, primaryStateEntered:entered(2), secondaryStateEntered,
+        secondaryDetected:secondaryStateEntered || secondaryFlagEntered || secondaryAlarmDetected
+      };
+    }
+
     function buildStoredFlightEventRows(sourceRows, flightWindow){
       const rows = [[t("hdrTimeIso"), "T_PLUS", t("hdrTag"), t("hdrMessage")]];
       const source = Array.isArray(sourceRows) ? sourceRows : [];
@@ -249,6 +266,11 @@
       for(let index=startIndex; index<=endIndex; index++){
         const row = source[index];
         if(!row) continue;
+        if(index === startIndex && row.report_launch_events){
+          row.report_launch_events.forEach(([tag, message])=>append(row, tag, message));
+          previous = row;
+          continue;
+        }
         const previousPhysical = binary(previous && previous.sp);
         const currentPhysical = binary(row.sp);
         const previousEffective = binary(previous && previous.s);
@@ -288,14 +310,8 @@
         const previousDeploymentState = Number(previous && previous.deployment_state);
         const deploymentFlags = Number(row.deployment_flags) || 0;
         const previousDeploymentFlags = Number(previous && previous.deployment_flags) || 0;
-        const primaryAlarmDetected = missionAlarmSignalsPrimaryDeployment({mission_alarm_events:storedEvents});
-        const secondaryAlarmDetected = missionAlarmSignalsSecondaryDeployment({mission_alarm_events:storedEvents});
-        const primaryStateEntered = isFinite(deploymentState) && deploymentState >= 2 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 2);
-        const secondaryStateEntered = isFinite(deploymentState) && deploymentState >= 3 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 3);
-        const secondaryFlagEntered = (deploymentFlags & (1 << 5)) !== 0 &&
-          (previousDeploymentFlags & (1 << 5)) === 0;
+        const {primaryAlarmDetected, secondaryAlarmDetected, primaryStateEntered, secondaryStateEntered, secondaryDetected} =
+          detectDeploymentStart(deploymentState, deploymentFlags, previousDeploymentState, previousDeploymentFlags, storedEvents);
         if(primaryStateEntered || primaryAlarmDetected){
           const primaryFailed = (deploymentFlags & (1 << 3)) !== 0;
           // Only a two-stage vehicle ejects one second after the separation. The Drogue opens long before the Main.
@@ -317,7 +333,7 @@
           );
           primaryDeploymentLogged = true;
         }
-        if(secondaryStateEntered || secondaryFlagEntered || secondaryAlarmDetected){
+        if(secondaryDetected){
           const secondaryFailed = (deploymentFlags & (1 << 6)) !== 0;
           append(
             row,
@@ -675,16 +691,8 @@
       rawPoints.forEach((point, index)=>{
         const deploymentState = point.deploymentState;
         const deploymentFlags = point.deploymentFlags;
-        const alarmPayload = {mission_alarm_events:point.missionAlarmEvents};
-        const primaryAlarmDetected = missionAlarmSignalsPrimaryDeployment(alarmPayload);
-        const secondaryAlarmDetected = missionAlarmSignalsSecondaryDeployment(alarmPayload);
-        const primaryStateEntered = isFinite(deploymentState) && deploymentState >= 2 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 2);
-        const secondaryStateEntered = isFinite(deploymentState) && deploymentState >= 3 &&
-          (!isFinite(previousDeploymentState) || previousDeploymentState < 3);
-        const secondaryFlagEntered = (deploymentFlags & (1 << 5)) !== 0 &&
-          (previousDeploymentFlags & (1 << 5)) === 0;
-        const secondaryDetected = secondaryStateEntered || secondaryFlagEntered || secondaryAlarmDetected;
+        const {primaryAlarmDetected, primaryStateEntered, secondaryDetected} =
+          detectDeploymentStart(deploymentState, deploymentFlags, previousDeploymentState, previousDeploymentFlags, point.missionAlarmEvents);
         if(!stageSeparationEvent && (primaryAlarmDetected || (primaryStateEntered && !secondaryDetected))){
           stageSeparationEvent = {index, point, inferred:false};
         }
@@ -1904,7 +1912,7 @@
           });
           ctx.stroke();
         });
-        series.forEach((entry, seriesIndex)=>{
+        series.forEach((entry)=>{
           const transformValue = normalizeSeries
             ? (value)=>((value - entry.sourceMin) / entry.sourceSpan) * 100
             : null;
@@ -2228,7 +2236,8 @@
         numberOrBlank(row.descent_hold_ms),
         transition === "" ? "" : (FLIGHT_TRANSITION_REASON_NAMES[transition] || ("REASON_" + transition)),
         numberOrBlank(row.flight_transition_at_ms),
-        backupExecuted === "" ? (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0) : backupExecuted
+        backupExecuted === "" ? (((Number(row.deployment_flags) || 0) & (1 << 2)) ? 1 : 0) : backupExecuted,
+        ...(cells.power || [])
       ];
     }
 
@@ -2323,23 +2332,70 @@
       showToast(toastText, "success");
     }
 
+    // The received data grows as long as the page is open: simulations, tests on the ground and flights one after another.
+    // A flight begins with its countdown, or with ignition or lift-off when nothing was counted down. The time on the pad
+    // before it belongs to it. A board that restarts in the air does not begin a new one.
+    function splitRecordedFlights(rows){
+      const flights = [];
+      let flight = null, previousState = 0, previousPhase = -1;
+      rows.forEach((row, index)=>{
+        const state = Number(row.st) || 0, phase = flightPhaseCodeFromExportRow(row);
+        const begins = (state === 1 && previousState !== 1) ||
+          (state === 2 && previousState !== 1 && previousState !== 2) ||
+          (phase === 1 && previousPhase === 0 && (flight?.landed || (!flight?.flown && state === 0 && previousState === 0)));
+        if(!flight || row.source !== flight.source || (flight.launched && begins)){
+          const padStart = flight && row.source === flight.source ? flight.lastActive + 1 : index;
+          flight = {source:row.source, start:padStart, end:padStart, lastActive:index - 1, launched:false, flown:false, landed:false};
+          flights.push(flight);
+        }
+        if(phase >= 1 && phase <= 3) flight.flown = true;
+        if(flight.flown || state === 3) flight.launched = true;
+        if(phase === 4) flight.landed = true;
+        if(phase >= 1 || state > 0) flight.lastActive = index;
+        flight.end = index + 1;
+        previousState = state;
+        previousPhase = phase;
+      });
+      return flights;
+    }
+    function selectRowsOfSource(rows, source){
+      const own = rows.filter((row)=>row.source === source);
+      return own.length ? own : rows.slice();
+    }
+    // The newest flight of the board, or of the simulation while that is running. The other one only when there is no such flight.
+    function selectReportFlight(rows){
+      const current = flightRecordSource();
+      const flights = splitRecordedFlights(rows).filter((flight)=>flight.launched).reverse();
+      const flight = flights.find((item)=>item.source === current) || flights[0];
+      return {
+        rows:flight ? rows.slice(flight.start, flight.end) : selectRowsOfSource(rows, current),
+        flightCount:flights.filter((item)=>item.source === flight.source).length
+      };
+    }
+
     // Rows, flight window, dates and file name shared by both reports; null (with a notice) when nothing can be saved.
     function readReportExportSource(){
       const now = new Date();
       const usingReplay = !!(isReplayScreenActive && replayState && Array.isArray(replayState.samples) && replayState.samples.length > 0);
-      const sourceRows = usingReplay ? buildReplayExportRows() : (Array.isArray(logData) ? logData.slice() : []);
-      if(!sourceRows.length){
+      const collectedRows = usingReplay ? buildReplayExportRows() : logData;
+      if(!collectedRows.length){
         showToast("저장할 데이터가 없습니다\n보드를 연결하거나 비행 기록을 먼저 불러오세요.", "warn");
         return null;
       }
+      // A motor test takes the rows of the source that the ignition on the screen came from.
+      const measuredRows = selectRowsOfSource(collectedRows, (ignitionAnalysis.hasData && ignitionAnalysis.source) || flightRecordSource());
       const isFlight = isFlightModeUi() ||
         (usingReplay && (replayState.dataMode || inferReplayDataMode(replayState.samples)) === "flight") ||
-        sourceRows.some((row)=>flightPhaseCodeFromExportRow(row) >= 1);
+        measuredRows.some((row)=>flightPhaseCodeFromExportRow(row) >= 1);
+      const {rows:sourceRows, flightCount} = isFlight ? selectReportFlight(collectedRows) : {rows:measuredRows, flightCount:0};
       const flightWindow = isFlight ? selectFlightRecordWindow(sourceRows) : null;
       const rows = isFlight ? flightWindow.rows : sourceRows;
       if(!rows.length){
         showToast("보고서를 만들 수 없습니다\n데이터에서 비행이 시작된 시점을 찾지 못했습니다.", "warn", {key:"flight-export-window"});
         return null;
+      }
+      if(flightCount > 1){
+        showToast("발사 기록이 " + flightCount + "개 있습니다\n가장 최근 기록으로 보고서를 만듭니다.", "notice", {key:"flight-export-newest"});
       }
       if(isFlight && !flightWindow.landed){
         showToast("착지 기록이 없습니다\n마지막으로 받은 데이터까지 보고서에 넣습니다.", "notice", {key:"flight-export-incomplete"});
@@ -2351,12 +2407,13 @@
       const launchTimeMs = isFlight && flightWindow.launchTimeMs != null && isFinite(Number(flightWindow.launchTimeMs))
         ? Number(flightWindow.launchTimeMs)
         : startMs;
-      const date = isFlight && hasCalendarTime ? new Date(launchTimeMs) : now;
+      const isRecorded = isFlight || usingReplay;
+      const date = isRecorded && hasCalendarTime ? new Date(launchTimeMs) : now;
       const testLabel = safeReportName((el.missionTestCount && el.missionTestCount.value) || "NA");
       const subject = isFlight
         ? "FLIGHT_AVIONICS"
         : "DAQ_" + safeReportName(selectedMotorName || (el.missionName && el.missionName.value) || "NO_MOTOR");
-      const dateSuffix = isFlight && !hasCalendarTime ? "NO_DATE" : formatReportDate(date, "", "_", "");
+      const dateSuffix = isRecorded && !hasCalendarTime ? "NO_DATE" : formatReportDate(date, "", "_", "");
       const digits = getStorageExportDigits();
       return {
         now, usingReplay, isFlight, sourceRows, flightWindow, rows,
@@ -2406,15 +2463,27 @@
         return (Date.parse(row.time) - source.launchTimeMs) / 1000;
       };
     }
-    function buildAvionicsFlightHeader(){
+    // ARAEA-I only. The charts address the other columns by their letter, so these stand behind them.
+    const ARAEA_POWER_COLUMNS = Object.freeze(["BATTERY_V", "RSSI_DBM"]);
+    const ARAEA_FLIGHT_COLUMNS = Object.freeze(["ALTITUDE_FT", "MACH", ...ARAEA_POWER_COLUMNS]);
+    const metersToFeet = (meters)=>meters == null ? null : meters / .3048;
+    // Height of the launch point above sea level by GPS, for the speed of sound: the last position before the flight.
+    function findReportLaunchSiteAltitudeM(source){
+      const known = (row)=>row && row.gps_alt != null && Number(row.gps_fix ?? 1) !== 0 && isFinite(Number(row.gps_alt));
+      const before = source.sourceRows.slice(0, source.flightWindow.startIndex + 1).filter(known);
+      const row = before[before.length - 1] || source.rows.find(known);
+      return row ? Number(row.gps_alt) : 0;
+    }
+    function buildAvionicsFlightHeader(singleStage){
       return [
-        t("hdrElapsedMs"), t("hdrFlightPhase"), t("hdrAltitudeM"), "FLIGHT_ACCEL_G", "SPEED_MPS",
+        t("hdrElapsedS"), t("hdrFlightPhase"), t("hdrAltitudeM"), "FLIGHT_ACCEL_G", "SPEED_MPS",
         "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis",
-        "GYRO_X_DPS", "GYRO_Y_DPS", "GYRO_Z_DPS"
+        "GYRO_X_DPS", "GYRO_Y_DPS", "GYRO_Z_DPS",
+        ...(singleStage ? ARAEA_FLIGHT_COLUMNS : [])
       ];
     }
     // Column order of buildAvionicsRawRow.
-    function buildAvionicsRawHeader(){
+    function buildAvionicsRawHeader(singleStage){
       return [
         t("hdrTimeIso"), "ORIGIN", "BARO_PRESSURE_MPA",
         t("hdrGpsLat"), t("hdrGpsLon"), t("hdrGpsAlt"),
@@ -2428,17 +2497,20 @@
         "FLIGHT_ACCEL_RAW_G", "COAST_ACCEL_FILTERED_G",
         "FAST_VERTICAL_SPEED_MPS", "DISPLAY_VERTICAL_SPEED_MPS",
         "RECENT_APOGEE_M", "COAST_HOLD_MS", "DESCENT_HOLD_MS",
-        "TRANSITION_REASON", "TRANSITION_AT_MS", "BACKUP_EXECUTED"
+        "TRANSITION_REASON", "TRANSITION_AT_MS", "BACKUP_EXECUTED",
+        ...(singleStage ? ARAEA_POWER_COLUMNS : [])
       ];
     }
     // The flight and raw sheets, with the value ranges and the time axis of their charts.
-    function buildAvionicsReportTables(source, flight){
-      const flightRows = [buildAvionicsFlightHeader()];
-      const rawRows = [buildAvionicsRawHeader()];
+    function buildAvionicsReportTables(source, flight, singleStage){
+      const flightRows = [buildAvionicsFlightHeader(singleStage)];
+      const rawRows = [buildAvionicsRawHeader(singleStage)];
       const ranges = {
         altitude:createReportRange(), speed:createReportRange(),
-        acceleration:createReportRange(), gyro:createReportRange()
+        acceleration:createReportRange(), gyro:createReportRange(),
+        mach:createReportRange(), battery:createReportRange(), rssi:createReportRange()
       };
+      const launchSite = singleStage ? {pad:{altM:findReportLaunchSiteAltitudeM(source)}} : null;
       const timeAxis = createReportTimeAxis();
       const flightTimeSec = createReportFlightClock(source, flight.launchElapsedSec);
       source.rows.forEach((row, index)=>{
@@ -2454,6 +2526,16 @@
         ranges.speed.add(speedMps);
         ranges.acceleration.add(accelG);
         gyro.forEach((value)=>ranges.gyro.add(value));
+        let power = null, derived = null;
+        if(singleStage){
+          const mach = isFinite(speedMps) ? calculateFlightMach(launchSite, speedMps, isFinite(altitudeM) ? altitudeM : 0) : NaN;
+          const batteryV = row.battery_v > 0 ? Number(row.battery_v) : NaN, rssiDbm = rowFiniteOrNaN(row.rssi_dbm);
+          ranges.mach.add(mach);
+          ranges.battery.add(batteryV);
+          ranges.rssi.add(rssiDbm);
+          power = [numberOrBlank(batteryV, 2), numberOrBlank(rssiDbm, 1)];
+          derived = [numberOrBlank(metersToFeet(altitudeM), 1), numberOrBlank(mach, 3)];
+        }
         flightRows.push([
           numberOrBlank(flightSec, 3),
           flightPhaseTextFromExportRow(row, currentLang),
@@ -2463,12 +2545,13 @@
           numberOrBlank(descentSpeedMps, 2),
           numberOrBlank(terminalSpeedMps, 2),
           "",
-          ...gyro.map((value)=>numberOrBlank(value, 3))
+          ...gyro.map((value)=>numberOrBlank(value, 3)),
+          ...(singleStage ? [...derived, ...power] : [])
         ]);
         rawRows.push(buildAvionicsRawRow(row, {
           pressure:source.metric(rowFiniteOrNaN(row.p)),
           rawAltitudeM:flight.rawAltitudeM[index],
-          altitudeM, speedMps, descentSpeedMps, terminalSpeedMps
+          altitudeM, speedMps, descentSpeedMps, terminalSpeedMps, power
         }));
       });
       return {flightRows, rawRows, ranges, timeAxis};
@@ -2530,10 +2613,11 @@
       sampleGapSec:1.5,    // over a longer gap in the data nothing is measured (assumption)
       touchdownM:3         // height above the landing place that counts as touchdown (assumption)
     });
-    function buildRecoveryCriteria(source, flight){
-      const {rows, flightWindow} = source, {altitudeM, trajectory3d} = flight;
+    // Altitude at a flight time, and the mean descent speed up to it. null where the data leaves a gap.
+    function createReportAltitudeReader(source, flight){
       const clock = createReportFlightClock(source, flight.launchElapsedSec);
-      const points = rows.map((row, index)=>({sec:clock(row), altM:altitudeM[index]})).filter((point)=>isFinite(point.sec) && isFinite(point.altM));
+      const points = source.rows.map((row, index)=>({sec:clock(row), altM:flight.altitudeM[index]}))
+        .filter((point)=>isFinite(point.sec) && isFinite(point.altM));
       const altitudeAt = (sec)=>{
         const next = sec == null ? -1 : points.findIndex((point)=>point.sec >= sec);
         if(next < 0) return null;
@@ -2541,10 +2625,18 @@
         if(after.sec === sec || !(gapSec > 0)) return after.sec === sec ? after.altM : null;
         return gapSec > RECOVERY_CHECK.sampleGapSec ? null : before.altM + (after.altM - before.altM) * (sec - before.sec) / gapSec;
       };
-      const descentBefore = (sec)=>{
-        const end = altitudeAt(sec), start = sec == null ? null : altitudeAt(sec - RECOVERY_CHECK.speedOverSec);
-        return start == null || end == null ? null : (start - end) / RECOVERY_CHECK.speedOverSec;
+      const descentBefore = (sec, overSec)=>{
+        const end = altitudeAt(sec), start = sec == null ? null : altitudeAt(sec - overSec);
+        return start == null || end == null ? null : (start - end) / overSec;
       };
+      return {points, altitudeAt, descentBefore};
+    }
+    function reportHeightText(heightM){
+      return heightM.toFixed(2) + " m (" + Math.round(metersToFeet(heightM)).toLocaleString("en-US") + " ft)";
+    }
+    function buildRecoveryCriteria(source, flight){
+      const {rows, flightWindow} = source, {trajectory3d} = flight;
+      const {points, altitudeAt, descentBefore} = createReportAltitudeReader(source, flight);
       const failed = (bit)=>rows.some((row)=>(Number(row.deployment_flags) || 0) & (1 << bit));
       const drogueFailed = failed(3), mainFailed = failed(6);
       const drogueSec = drogueFailed ? null : trajectory3d.stageSeparationTPlusSec;
@@ -2556,10 +2648,10 @@
       // Both RRC3+ open the Main when the rocket passes the highest allowed height. The board does so further down.
       const passing = isHighFlight && !(mainM > mainMaxM) ? falling.find((point)=>point.altM <= mainMaxM) : null;
       const openingSec = isHighFlight && !(mainM > mainMaxM) ? (passing ? passing.sec : null) : mainSec;
-      const drogueMps = drogueSec != null && openingSec - drogueSec < RECOVERY_CHECK.speedOverSec ? null : descentBefore(openingSec);
+      const drogueMps = drogueSec != null && openingSec - drogueSec < RECOVERY_CHECK.speedOverSec ? null : descentBefore(openingSec, RECOVERY_CHECK.speedOverSec);
       const groundM = flightWindow.landed && points.length ? points[points.length - 1].altM : NaN;
       const touchdown = falling.find((point)=>point.altM <= groundM + RECOVERY_CHECK.touchdownM);
-      const landingMps = touchdown ? descentBefore(touchdown.sec) : null;
+      const landingMps = touchdown ? descentBefore(touchdown.sec, RECOVERY_CHECK.speedOverSec) : null;
       const sinceApogeeSec = apogee && drogueSec != null ? drogueSec - apogee.sec : null;
 
       const shown = (value, unit)=>value == null ? "-" : value.toFixed(2) + unit;
@@ -2578,7 +2670,7 @@
         ["Drogue 하강 속도 (6.3.3)", "Main 전개 시점에 " + FLIGHT_RECORD.drogueMinMps + "~" + FLIGHT_RECORD.drogueMaxMps + " m/s",
           shown(drogueMps, " m/s"), verdict(drogueMps, drogueMps >= FLIGHT_RECORD.drogueMinMps && drogueMps <= FLIGHT_RECORD.drogueMaxMps),
           (passing ? "RRC3+의 Main 전개 고도 " + mainMaxM + " m에 닿기 전 " : "Main 출력 전 ") + RECOVERY_CHECK.speedOverSec + "초 평균입니다."],
-        ["Main 전개 고도 (6.4.1)", mainMaxM + " m 이하", shown(mainM, " m"), verdict(mainM, mainM <= mainMaxM),
+        ["Main 전개 고도 (6.4.1)", mainMaxM + " m (1,500 ft) 이하", mainM == null ? "-" : reportHeightText(mainM), verdict(mainM, mainM <= mainMaxM),
           "발사 지점 기준 높이이며 기체 보드의 출력 기준입니다. RRC3+의 전개 고도는 각 장치의 기록으로 확인하세요."],
         ["착지 속도 (6.4.3)", FLIGHT_RECORD.mainMaxMps + " m/s 미만", shown(landingMps, " m/s"), verdict(landingMps, landingMps < FLIGHT_RECORD.mainMaxMps),
           flightWindow.landed ? "땅에 닿기 전 " + RECOVERY_CHECK.speedOverSec + "초 평균입니다." : "착지 기록이 없습니다."]
@@ -2587,6 +2679,10 @@
     function countRecoveryVerdicts(recoveryRows){
       const verdicts = recoveryRows.slice(1).map((row)=>row[3]);
       return [...new Set(verdicts)].map((verdict)=>verdict + " " + verdicts.filter((other)=>other === verdict).length).join(" · ");
+    }
+    // Mean and lowest value of a measurement that not every board or connection delivers.
+    function describeReportRange(range, unit, digits){
+      return range.count ? "평균 " + range.average().toFixed(digits) + unit + " · 최저 " + range.min.toFixed(digits) + unit : "기록 없음";
     }
     function buildAvionicsInfoRows(source, flight, summary){
       const {trajectory3d, launchTimeIso} = flight;
@@ -2604,7 +2700,13 @@
         "시작 판정: " + source.flightWindow.startReason,
         "포함 샘플: " + source.rows.length,
         "최대 고도 (m): " + source.metricText(summary.maxAltitudeM),
+        ...(summary.singleStage ? ["최대 고도 (ft): " + source.metricText(metersToFeet(summary.maxAltitudeM))] : []),
         "최대 실제 속도 (m/s): " + source.metricText(summary.maxSpeedMps),
+        ...(summary.singleStage ? [
+          "최대 마하수 (표준 대기 기준): " + source.metricText(summary.maxMach),
+          "배터리 전압: " + summary.batteryText,
+          "수신 세기: " + summary.rssiText
+        ] : []),
         "속도 계산: 저장된 센서 속도 우선 · 없으면 IMU/기압 기반 모델 로켓 동역학 추정",
         "종단 속도 (최대 하강 속력, m/s): " + source.metricText(flight.terminalSpeedMps),
         "3D 비행 궤적: " + trajectoryText.path,
@@ -2618,21 +2720,27 @@
         "발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")
       ].map((text)=>({cells:[text], style:3})));
     }
+    const DOCX_EVENT_MAX = 40;
     function buildAvionicsDocxReport(source, flight, summary, chartImages){
       const {singleStage} = summary;
       const {trajectory3d, eventRows} = flight;
-      const metricCell = (value, unit)=>value == null ? "" : (source.metricText(value) + unit);
-      const docxEventRows = [["Sequence (T+)", "이벤트", "비고"]];
-      eventRows.slice(1, 13).forEach((row)=>{
-        docxEventRows.push([row[1] || "", row[2] || "", row[3] || ""]);
-      });
+      const metricCell = (value, unit, note)=>value == null ? "" : (source.metricText(value) + unit + (singleStage ? note : ""));
+      const events = eventRows.slice(1), leftOut = events.length - DOCX_EVENT_MAX;
+      // The last event is the landing, so a long list is shortened before it.
+      if(leftOut > 0) events.splice(DOCX_EVENT_MAX - 1, leftOut, ["", "", "", "이벤트 " + leftOut + "개는 엑셀 보고서의 EVENT 시트에 있습니다"]);
+      const docxEventRows = [["Sequence (T+)", "이벤트", "비고"], ...events.map((row)=>[row[1] || "", row[2] || "", row[3] || ""])];
       while(docxEventRows.length < 7) docxEventRows.push(["", "", ""]);
-      const ejectionTable = (tPlusSec)=>[
-        ["항목", "결과"],
-        ["시점", formatReportEventTPlus(tPlusSec)],
-        ["고도", ""],
-        ["상승속도", ""]
-      ];
+      const {altitudeAt, descentBefore} = createReportAltitudeReader(source, flight);
+      const speedText = (mps)=>(mps < 0 ? "상승 중 " : "") + Math.abs(mps).toFixed(2) + " m/s (출력 전 1초 평균)";
+      const ejectionTable = (tPlusSec)=>{
+        const heightM = altitudeAt(tPlusSec), descentMps = descentBefore(tPlusSec, 1);
+        return [
+          ["항목", "결과"],
+          ["시점", formatReportEventTPlus(tPlusSec)],
+          ["고도", !singleStage ? "" : heightM == null ? "기록 없음" : reportHeightText(heightM)],
+          singleStage ? ["하강 속도", descentMps == null ? "기록 없음" : speedText(descentMps)] : ["상승속도", ""]
+        ];
+      };
       return {
         title:"ALTIS FLASH FLIGHT T" + source.testLabel + (singleStage ? " REPORT" : " FIRST STAGE REPORT"),
         subtitle:singleStage ? "모델 로켓 비행 데이터 보고서" : "모델 로켓 1단부 비행 데이터 보고서",
@@ -2643,10 +2751,11 @@
         createdDate:source.date,
         overviewRows:[
           ["항목", "결과"],
-          ["최고고도", metricCell(summary.maxAltitudeM, " m")],
-          ["최고속도", metricCell(summary.maxSpeedMps, " m/s")],
-          ["최대가속도", metricCell(summary.maxAccelerationG, " G")],
-          ["총 비행시간", metricCell(summary.durationSec, " s")],
+          ["최고고도", metricCell(summary.maxAltitudeM, " m", " (" + Math.round(metersToFeet(summary.maxAltitudeM)).toLocaleString("en-US") + " ft)")],
+          ["최고속도", metricCell(summary.maxSpeedMps, " m/s", " (Mach " + (summary.maxMach || 0).toFixed(2) + ")")],
+          ["최대가속도", metricCell(summary.maxAccelerationG, " G", "")],
+          ["총 비행시간", metricCell(summary.durationSec, " s", "")],
+          ...(singleStage ? [["배터리 전압", summary.batteryText], ["수신 세기", summary.rssiText]] : []),
           ["데이터 기록", source.flightWindow.landed ? "정상" : "마지막 수신 데이터까지"],
           ["이벤트 기록", eventRows.length > 1 ? "정상" : "기록 없음"]
         ],
@@ -2659,16 +2768,18 @@
       };
     }
     function exportAvionicsReport(source, format){
-      const flight = collectAvionicsReportFlight(source);
-      const {flightRows, rawRows, ranges, timeAxis} = buildAvionicsReportTables(source, flight);
+      const flight = collectAvionicsReportFlight(source), singleStage = isSingleStageMission();
+      const {flightRows, rawRows, ranges, timeAxis} = buildAvionicsReportTables(source, flight, singleStage);
       const axes = buildAvionicsReportAxes(ranges, flight.terminalSpeedMps);
       const labelIntervalSec = Math.max(5, (timeAxis.max || 0) / 10);
       const xTickSkip = timeAxis.tickSkip(labelIntervalSec);
       labelReportTimeAxis(flightRows, 7, xTickSkip, labelIntervalSec);
       const charts = buildAvionicsReportCharts(flightRows, axes, flight.launchTimeIso);
-      const singleStage = isSingleStageMission();
       const summary = {
         singleStage,
+        maxMach:ranges.mach.maximum(),
+        batteryText:describeReportRange(ranges.battery, " V", 2),
+        rssiText:describeReportRange(ranges.rssi, " dBm", 1),
         recoveryRows:singleStage ? buildRecoveryCriteria(source, flight) : null,
         maxAltitudeM:ranges.altitude.maximum() ?? 0,
         maxSpeedMps:ranges.speed.maximum() ?? 0,
@@ -2705,30 +2816,21 @@
 
     // The detected burn; a replay without one counts as a burn from its first to its last row.
     function readReportIgnitionWindow(source){
-      const analysis = ignitionAnalysis;
-      const live = !!(analysis &&
-        analysis.windowStartMs != null && analysis.windowEndMs != null &&
-        analysis.thresholdMs != null && analysis.lastAboveMs != null);
-      const startMs = live ? analysis.windowStartMs : (isFinite(source.startMs) ? source.startMs : null);
-      const endMs = live ? analysis.windowEndMs : (isFinite(source.endMs) ? source.endMs : null);
-      const elapsedOf = (ms)=>live && isFinite(Number(firstSampleMs))
-        ? Math.max(0, Number(ms) - Number(firstSampleMs))
-        : NaN;
-      const startElapsedMs = elapsedOf(startMs);
-      const endElapsedMs = elapsedOf(endMs);
-      const found = live || source.usingReplay;
+      const analysis = source.usingReplay ? analyzeRecordedIgnition(source.rows) : ignitionAnalysis;
+      const detected = analysis.windowStartMs != null && analysis.windowEndMs != null &&
+        analysis.thresholdMs != null && analysis.lastAboveMs != null;
+      // The rows count from the first sample. In a recording the analysis has used that clock already.
+      const originMs = source.usingReplay ? 0 : Number(firstSampleMs) || 0;
+      const startElapsedMs = Math.max(0, analysis.windowStartMs - originMs);
+      const endElapsedMs = Math.max(0, analysis.windowEndMs - originMs);
       return {
-        found,
+        // A recording without a detected ignition, such as a table with the thrust only, counts as a whole.
+        found:detected || source.usingReplay,
         delaySec:roundFixedNumber(analysis.delaySec, source.digits),
         durationSec:roundFixedNumber(analysis.durationSec, source.digits),
-        contains(row, parsedMs){
-          if(!found) return false;
-          const elapsedMs = Number(row && row.elapsed);
-          if(isFinite(elapsedMs) && isFinite(startElapsedMs) && isFinite(endElapsedMs)){
-            return elapsedMs >= startElapsedMs && elapsedMs <= endElapsedMs;
-          }
-          return isFinite(parsedMs) && parsedMs >= startMs && parsedMs <= endMs;
-        }
+        contains:(row)=>detected
+          ? row.elapsed != null && Number(row.elapsed) >= startElapsedMs && Number(row.elapsed) <= endElapsedMs
+          : source.usingReplay
       };
     }
     function readReportMotor(now){
@@ -2810,15 +2912,17 @@
       const windowRows = [];
       const rawRows = [buildDaqRawHeader()];
       let windowStartSec = null;
+      let testTime = null;
       for(const row of source.rows){
         const ms = Date.parse(row.time);
         const elapsedSec = (row.elapsed != null && isFinite(Number(row.elapsed))) ? Number(row.elapsed) / 1000 : null;
-        const inWindow = ignition.contains(row, ms);
+        const inWindow = ignition.contains(row);
         const thrustKgf = rowFiniteOrNaN(row.t);
         const thrustN = thrustKgf * KGF_TO_N;
         const pressure = rowFiniteOrNaN(row.p);
         const metricCells = [source.metric(thrustKgf), source.metric(thrustN), source.metric(pressure)];
         if(inWindow){
+          testTime ??= row.time || null;
           ranges.thrust.add(thrustKgf);
           ranges.thrustN.add(thrustN);
           ranges.pressure.add(pressure);
@@ -2831,14 +2935,15 @@
         rawRows.push(buildDaqRawRow(row, metricCells, elapsedSec ?? ((ms - firstRowMs) / 1000), inWindow));
         if((inWindow || !ignition.found) && isFinite(thrustKgf)) engCurve.add(elapsedSec, ms, thrustN);
       }
-      return {ranges, timeAxis, windowRows, rawRows, engRows:engCurve.rows};
+      testTime ??= source.usingReplay ? null : source.now.toISOString();
+      return {ranges, timeAxis, windowRows, rawRows, engRows:engCurve.rows, testTime};
     }
     function buildDaqSummaryRows(source, ignition, daq){
       const {thrust, thrustN, pressure} = daq.ranges;
       return [
         [t("hdrTimeIso"), t("hdrMessage"), t("hdrIgnWindow"), t("hdrIgnDelay"), t("hdrBurn"), t("hdrThreshold"), t("hdrAvgThrust"), t("hdrMaxThrust"), t("hdrAvgThrustN"), t("hdrMaxThrustN"), t("hdrAvgPressure"), t("hdrMaxPressure")],
         [
-          source.now.toISOString(),
+          daq.testTime ?? "",
           ignition.found ? t("ignWindowDetected") : t("ignWindowNone"),
           ignition.found ? 1 : 0,
           ignition.delaySec ?? "",
@@ -2847,7 +2952,7 @@
           ...[thrust, thrustN, pressure].flatMap((range)=>[source.metric(range.average()), source.metric(range.maximum())])
         ],
         [],
-        [t("hdrElapsedMs"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"],
+        [t("hdrElapsedS"), t("hdrThrust"), t("hdrThrustN"), t("hdrPressure"), "time_axis"],
         ...(daq.windowRows.length ? daq.windowRows : [["", "", "", "", ""]])
       ];
     }
@@ -2895,7 +3000,7 @@
         "평균 압력 (MPa): " + source.metricText(pressure.average()),
         "점화 지연 (s): " + source.metricText(ignition.delaySec),
         "연소 시간 (s): " + source.metricText(ignition.durationSec),
-        "시험 날짜: " + source.now.toISOString()
+        "시험 날짜: " + (daq.testTime ?? "기록 없음")
       ].map((text)=>({cells:[text], style:3})));
     }
     function exportDaqReport(source){
@@ -2903,8 +3008,11 @@
       const motor = readReportMotor(source.now);
       const daq = collectDaqReport(source, ignition);
       const summaryRows = buildDaqSummaryRows(source, ignition, daq);
-      const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")]]
-        .concat(eventLog.map((entry)=>[entry.time || "", entry.tag || "", entry.message || ""]));
+      // The log of this page says nothing about a recording.
+      const log = source.usingReplay
+        ? source.rows[0].report_log || []
+        : eventLog.map((entry)=>[entry.time || "", entry.tag || "", entry.message || ""]);
+      const eventRows = [[t("hdrTimeIso"), t("hdrTag"), t("hdrMessage")], ...log];
       const xlsxBytes = buildXlsxBytes([
         {name:"INFO", rows:buildDaqInfoRows(source, ignition, daq, motor.name)},
         {name:"IGN_SUMMARY", rows:summaryRows},

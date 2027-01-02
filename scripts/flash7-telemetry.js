@@ -11,6 +11,8 @@
     const IGN_POST_WINDOW_MS   = 1000;
     let prevStForIgn = 0;
     const missionAlarmEventKeys = new Set();
+    // Alarms that came since the last row of the flight data; the next row takes them along.
+    let missionAlarmsForNextRow = [];
     const CHART_HISTORY_MAX  = 2000;
     // Keep the main console and OBS HUD on the same visible sample cadence.
     // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
@@ -300,7 +302,7 @@
       return run.count;
     }
 
-    function handleMissionAlarmTelemetry(data, src, isReplaySample, stageIdOverride){
+    function handleMissionAlarmTelemetry(data, isReplaySample, stageIdOverride){
       if(!data || typeof data !== "object") return;
       const resolvedStageId = Number(stageIdOverride) || resolveTelemetryStageId(data);
       const events = Array.isArray(data.mission_alarm_events)
@@ -327,6 +329,7 @@
           const oldestKey = missionAlarmEventKeys.values().next().value;
           if(oldestKey) missionAlarmEventKeys.delete(oldestKey);
         }
+        if(!isReplaySample) missionAlarmsForNextRow.push(Object.assign({}, event));
         const localized = localizeFirmwareMissionAlarm(event.title, event.message);
         const stagePrefix = isSingleStageMission() ? "" : eventStageId === 1 ? "1단 · " : (eventStageId === 2 ? "2단 · " : "");
         const title = (/[12]단/.test(localized.title) ? "" : stagePrefix) + localized.title;
@@ -653,6 +656,12 @@
     function readBatteryVoltage(data){
       return optionalNumber(data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv);
     }
+    // Signal strength of the radio in dBm; null without a radio, without a measurement, or when it is old.
+    function readLinkRssiDbm(data){
+      const rssi = firstFiniteNumber([data.stage_rssi_dbm, data.fl_rssi_dbm, data.flash_link_rssi_dbm]);
+      const ageMs = firstFiniteNumber([data.stage_rssi_age_ms, data.fl_rssi_age_ms, data.flash_link_rssi_age_ms]);
+      return rssi > -126 && rssi < 0 && !(ageMs > 6000) ? rssi : null;
+    }
     // 1: the barometer of the vehicle works, 0: it failed, null: unknown. A ground board has none of its own, and one that
     // does not pass on this value would show a failure all the time: over the radio a failure counts only after a 1.
     let wasRadioBarometerSeen = false;
@@ -780,6 +789,7 @@
       chartTimeHistory = [];
       sampleHistory = [];
       logData = [];
+      missionAlarmsForNextRow = [];
       resetReportExported();
       firstSampleMs = null;
       sampleCounter = 0;
@@ -1005,6 +1015,23 @@
       }
       prevStForIgn=sequenceStateCode;
     }
+    // Ignition and burn of a recording by the same rules, from its rows. What the screen shows stays as it is: that can
+    // be the last test of the board, and the recording need not have been played.
+    function analyzeRecordedIgnition(rows){
+      const shown = [ignitionAnalysis, prevStForIgn, lastBurnSeconds];
+      ignitionAnalysis = createIgnitionAnalysis(null);
+      prevStForIgn = 0;
+      try{
+        for(const row of rows){
+          updateIgnitionAnalysisFromTelemetry(row, {
+            timeMs:Number(row.elapsed), sequenceStateCode:Number(row.st) || 0, p:row.p ?? NaN, thrustVal:row.t ?? NaN, isFastReplaySeek:true
+          });
+        }
+        return ignitionAnalysis;
+      }finally{
+        [ignitionAnalysis, prevStForIgn, lastBurnSeconds] = shown;
+      }
+    }
 
     function buildOverlaySample(data, {isReplaySample, sequenceStateCode, sequenceTimeMs, flightPhaseInfo, quickAltitudeM, quickAltitudeRateMps, quickSpeedMps, quickTotalAccelG, swOn, icOn, thrustVal, p, ab}){
       const fallbackStateText = String(
@@ -1052,16 +1079,12 @@
       });
     }
 
-    // A field that the sender left out, or sent as text, stays empty instead of turning into zero.
-    function optionalNumber(value){
-      return value != null && isFinite(Number(value)) ? Number(value) : null;
-    }
     function optionalFlag(value){
       return value != null ? (Number(value) ? 1 : 0) : null;
     }
 
     function publishIncomingSample(data, src, isReplaySample, shouldRefreshUi){
-      handleMissionAlarmTelemetry(data, src, isReplaySample, resolveTelemetryStageId(data));
+      handleMissionAlarmTelemetry(data, isReplaySample, resolveTelemetryStageId(data));
       ingestStageTelemetryBundle(data, src, isReplaySample, shouldRefreshUi);
       if(!isReplaySample && data && Array.isArray(data.stage_telemetry)){
         data.stage_telemetry.forEach((stageSample)=>maybeShowBrownoutWarning(stageSample));
@@ -1341,15 +1364,15 @@
     }
 
     // One line of the exported file. Column names are part of the file format.
-    function buildTelemetryExportRow(data, {sensors, switches, sequence, flight, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz}){
+    function buildTelemetryExportRow(data, motionData, {sensors, switches, sequence, flight, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz}){
       const {p, ax, ay, az, gx, gy, gz, lt, ctUs} = sensors;
       const {swOn, icOn, relayMask, armLockOn, physicalArmKnown, physicalArmOn} = switches;
-      const geo = telemetryGeo || {};
+      const geo = telemetryGeo || {}, ejection = getEjectionTelemetry(data);
       return {
-        time:timeIso,origin:dataOrigin,t:thrustVal,p,alt_m:flight.quickAltitudeM,speed_mps:flight.quickSpeedMps,
+        time:timeIso,source:flightRecordSource(),origin:dataOrigin,t:thrustVal,p,alt_m:flight.quickAltitudeM,speed_mps:flight.quickSpeedMps,
         vertical_speed_mps:flight.quickAltitudeRateMps,
         flight_phase:flight.flightPhaseInfo ? flight.flightPhaseInfo.phase : null,
-        flight_phase_code:optionalNumber(data.flight_phase_code),
+        flight_phase_code:optionalNumber(motionData.flight_phase_code ?? data.flight_phase_code),
         gps_lat:optionalNumber(geo.lat),
         gps_lon:optionalNumber(geo.lon),
         gps_alt:optionalNumber(geo.alt),
@@ -1359,13 +1382,12 @@
         gps_time_valid:optionalFlag(data.gps_time_valid),
         gps_utc_ms:optionalNumber(data.gps_utc_ms),
         ax,ay,az,gx,gy,gz,lt,elapsed:elapsedMs,hz:hxHz,ct:ctUs,
+        battery_v:readBatteryVoltage(data),rssi_dbm:readLinkRssiDbm(data),
         s:swOn?1:0,sp:physicalArmKnown?(physicalArmOn?1:0):null,al:armLockOn?1:0,
         ic:icOn?1:0,r:relayMask,gs:sequence.gs,st:sequence.sequenceStateCode,td:sequence.sequenceTimeMs,
-        deployment_state:optionalNumber(data.deployment_state),
-        deployment_flags:optionalNumber(data.deployment_flags),
-        mission_alarm_events:Array.isArray(data.mission_alarm_events)
-          ? data.mission_alarm_events.map((event)=>Object.assign({}, event))
-          : []
+        deployment_state:optionalNumber(ejection.deployment_state),
+        deployment_flags:optionalNumber(ejection.deployment_flags),
+        mission_alarm_events:missionAlarmsForNextRow.splice(0)
       };
     }
 
@@ -1466,7 +1488,7 @@
       const allowClientTplusFallback = isReplaySample || simEnabled;
       updateSequenceStateFromTelemetry({sequenceStateCode, sequenceTimeMs, uw, ab, ar, allowClientTplusFallback});
       updateParachuteDeployState(sequenceStateCode, relayMask, !!ab, timeMs);
-      updateGyroRecoverySignals(data);
+      updateGyroRecoverySignals(isSingleStageMission() ? getEjectionTelemetry(data) : data);
       latestTelemetry = buildLatestTelemetry(data, switches, sequence);
       if(isFirmwareUpdateOpen() && !firmwareUpdateUiBusy) updateFirmwareUpdateUi();
       if(!isFastReplaySeek) updateGpsFixAlarm(data, isReplaySample);
@@ -1540,7 +1562,7 @@
         sw:swOn?1:0, ic:icOn?1:0, r:relayMask, st:sequenceStateCode, td:sequenceTimeMs
       });
 
-      appendTelemetryExportRow(buildTelemetryExportRow(data, {
+      appendTelemetryExportRow(buildTelemetryExportRow(data, motionTelemetryData, {
         sensors, switches, sequence, telemetryGeo, timeIso, elapsedMs, dataOrigin, thrustVal, hxHz,
         flight:{quickAltitudeM, quickSpeedMps, quickAltitudeRateMps, flightPhaseInfo}
       }), shouldRefreshUi);

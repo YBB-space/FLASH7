@@ -295,7 +295,7 @@ function requestGyroSceneRender(){
   const draw = time=>{
     gyroSceneView.frame = 0;
     if(document.hidden || !gyroGl) return;
-    if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+    if(claimGyroSceneFrame(time)) renderGyroGl();
     // Rendering may already have asked for the next frame; a second request would double them every time.
     if(!gyroSceneView.frame && Date.now() < gyroSceneView.animateUntil){
       gyroSceneView.frame = requestAnimationFrame(draw);

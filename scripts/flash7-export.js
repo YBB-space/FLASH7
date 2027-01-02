@@ -814,7 +814,9 @@
     body += docxParagraph("3. 비행 이벤트", {style:"SectionHeading"});
     body += docxTable(eventRows, [2400, 3100, 4740], {alignments:["center", "center", "center"]});
     body += docxParagraph("Table 2. 비행 이벤트", {style:"Caption"});
-    body += docxParagraph("4. " + (data.separationName || "단분리"), {style:"SectionHeading", pageBreakBefore:true});
+    // Up to this many rows the two tables above fill the first page; a longer list already runs on to the second one.
+    const startsNewPage = overviewRows.length + eventRows.length <= 26;
+    body += docxParagraph("4. " + (data.separationName || "단분리"), {style:"SectionHeading", pageBreakBefore:startsNewPage});
     body += docxTable(stageRows, [5120, 5120], {alignments:["center", "center"]});
     body += docxParagraph("Table 3. " + (data.separationName || "단분리") + " 시점 상태", {style:"Caption"});
     body += docxParagraph("5. " + (data.ejectionName || "낙하산 사출"), {style:"SectionHeading"});

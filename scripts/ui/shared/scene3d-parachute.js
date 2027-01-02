@@ -28,6 +28,11 @@ function readEjectionReport(data){
   return {deployment,primary:deployment>=2 && !(flags&(1<<3)),secondary:(deployment>=3 || !!(flags&(1<<5))) && !(flags&(1<<6))};
 }
 
+// Over the radio the vehicle reports its ejections in its own part of the frame, which the frame of the ground board carries.
+function getEjectionTelemetry(data){
+  return (stageTelemetryModeActive && stageTelemetryStore[1].data) || data;
+}
+
 // Received telemetry (live or replay). First ejection opens the drogue, a second one the main canopy.
 function updateGyroRecoverySignals(data,now=Date.now()){
   const state=gyroRecoveryState;

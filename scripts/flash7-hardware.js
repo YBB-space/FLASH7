@@ -159,17 +159,6 @@
       if(nextClass) item.classList.add(nextClass);
       item.dataset.statusClass = nextClass;
     }
-    function setMotorTimeState(valueEl, state){
-      if(!valueEl) return;
-      const item = valueEl.closest(".item");
-      if(!item) return;
-      const nextClass = state ? ("status-time-" + state) : "";
-      const prevClass = item.dataset.statusClass || "";
-      if(prevClass === nextClass) return;
-      item.classList.remove("status-ok","status-warn","status-bad","status-time-ready","status-time-progress");
-      if(nextClass) item.classList.add(nextClass);
-      item.dataset.statusClass = nextClass;
-    }
     function updateMotorInfoPanel(){
       if(!el.batteryStatus || !el.commStatus || !el.motorDelay || !el.motorBurn) return;
       const inFlightMode = isFlightModeUi();
@@ -217,14 +206,14 @@
       }else{
         el.motorBurn.innerHTML = '<span class="num">' + burn + '</span><span class="unit">S</span>';
       }
-      setMotorTimeState(el.motorDelay, Number.isFinite(delaySec) ? "ready" : null);
+      setQuickItemStatus(el.motorDelay, Number.isFinite(delaySec) ? "time-ready" : null);
       let burnState = null;
       if(!inFlightMode && ignitionTimes && ignitionTimes.durationSec != null){
         const burnNumeric = Number(ignitionTimes.durationSec);
         if(Number.isFinite(burnNumeric)){
           const isBurning = (currentSt === 2);
           const increasing = (lastBurnSeconds != null && burnNumeric > lastBurnSeconds);
-          burnState = (isBurning || increasing) ? "progress" : "ready";
+          burnState = (isBurning || increasing) ? "time-progress" : "time-ready";
           lastBurnSeconds = burnNumeric;
         }else{
           lastBurnSeconds = null;
@@ -232,7 +221,7 @@
       }else{
         lastBurnSeconds = null;
       }
-      setMotorTimeState(el.motorBurn, burnState);
+      setQuickItemStatus(el.motorBurn, burnState);
       if(el.statusBar){
         el.statusBar.classList.toggle("is-online", deviceUiOnline);
         el.statusBar.classList.toggle("is-offline", !deviceUiOnline);

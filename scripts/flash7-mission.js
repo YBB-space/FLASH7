@@ -208,8 +208,9 @@
         updateMissionEditLockUI();
       }
     }
+    // An empty field stays empty instead of turning into zero.
     function parseMissionNumber(raw){
-      const n = Number(raw);
+      const n = firstFiniteNumber([raw]);
       return Number.isFinite(n) ? n : null;
     }
     function sanitizeMissionName(raw){
@@ -1236,6 +1237,7 @@
             "<span class=\"scratch-text scratch-text--if\">만일</span>" +
             "<select class=\"scratch-field scratch-select scratch-field--if-type\" data-role=\"triggerType\">" +
               missionOptionsHtml([
+                ...(triggerType === "boot" ? [["boot", "부팅"]] : []), // only in missions made elsewhere
                 ["altitude_gte", "고도"],
                 ["sequence_start", "시퀀스 시작"],
                 ["switch_falling", "ARM OFF"],
@@ -1461,25 +1463,21 @@
       const k = String(kind || "");
       return k === "loop_forever" || k === "loop_count";
     }
+    // A block as its row on the screen shows it, or else as it is kept.
+    function readMissionRow(idx){
+      if(idx == null || idx < 0) return null;
+      const row = el.missionBlockList && el.missionBlockList.querySelector(".mission-block-row[data-block-index=\"" + idx + "\"]");
+      return row
+        ? {rowType:row.getAttribute("data-row-type"), level:row.getAttribute("data-level")}
+        : normalizeMissionBlocks(missionBlocksState)[idx] || null;
+    }
     function missionDragRowTypeFromIndex(idx){
-      if(idx == null || idx < 0) return "";
-      if(el.missionBlockList){
-        const row = el.missionBlockList.querySelector(".mission-block-row[data-block-index=\"" + idx + "\"]");
-        if(row) return normalizeMissionRowType(row.getAttribute("data-row-type"));
-      }
-      const current = normalizeMissionBlocks(missionBlocksState);
-      if(idx >= current.length) return "";
-      return normalizeMissionRowType(current[idx].rowType);
+      const row = readMissionRow(idx);
+      return row ? normalizeMissionRowType(row.rowType) : "";
     }
     function missionRowLevelFromIndex(idx){
-      if(idx == null || idx < 0) return 0;
-      if(el.missionBlockList){
-        const row = el.missionBlockList.querySelector(".mission-block-row[data-block-index=\"" + idx + "\"]");
-        if(row) return normalizeMissionLevel(row.getAttribute("data-level"));
-      }
-      const current = normalizeMissionBlocks(missionBlocksState);
-      if(idx >= current.length) return 0;
-      return normalizeMissionLevel(current[idx].level);
+      const row = readMissionRow(idx);
+      return row ? normalizeMissionLevel(row.level) : 0;
     }
     function missionCanSnapDragToBranch(){
       const paletteKind = missionDraggedPaletteKind();

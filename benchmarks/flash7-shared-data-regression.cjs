@@ -122,7 +122,7 @@ function boardSettings(){
 // What one received sample means, including fields that a board leaves out.
 function sampleFields(){
  const c=vm.createContext({latestTelemetry:null,parsePressureMpa:d=>d.p,reconcileBoardControlTelemetry:(_name,value)=>value});
- vm.runInContext(functions('flash7-telemetry.js',['optionalNumber','optionalFlag','resolveSampleTimeMs','readSensorFields','readSequenceFields','readBoardSwitches','formatSequenceClock','createBoardClock','followBoardClock'])+"const BOARD_CLOCK_JUMP_MS=5000;let simEnabled=false,log=0,boardClock=createBoardClock();const addLogLine=()=>{log++;};"+
+ vm.runInContext(functions('flash7-core.js',['optionalNumber'])+functions('flash7-telemetry.js',['optionalFlag','resolveSampleTimeMs','readSensorFields','readSequenceFields','readBoardSwitches','formatSequenceClock','createBoardClock','followBoardClock'])+"const BOARD_CLOCK_JUMP_MS=5000;let simEnabled=false,log=0,boardClock=createBoardClock();const addLogLine=()=>{log++;};"+
   'globalThis.fresh=()=>{simEnabled=false;log=0;boardClock=createBoardClock();};globalThis.sim=on=>{simEnabled=on;};globalThis.logs=()=>log;globalThis.offset=()=>boardClock.offsetMs;',c);
  assert.deepEqual([null,undefined,'x','5',0,NaN].map(c.optionalNumber),[null,null,null,5,0,null]);assert.deepEqual([null,0,'1',4].map(c.optionalFlag),[null,0,1,1]);
  assert.deepEqual([[{ut:5,_replayTsMs:9},false],[{ut:5,_replayTsMs:9},true],[{},false],[{ut:5},true]].map(([d,replay])=>{c.fresh();return c.resolveSampleTimeMs(d,replay,77);}),[5,9,77,77]);

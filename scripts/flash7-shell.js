@@ -1334,7 +1334,7 @@
           }
           if(stageId === 2 && !flashLinkUiStage2Mode) return;
           recordStageTelemetrySample(stageId, sample);
-          handleMissionAlarmTelemetry(sample, src, isReplaySample, stageId);
+          handleMissionAlarmTelemetry(sample, isReplaySample, stageId);
         });
         updateAutomaticActiveStage(data);
       }else{
@@ -1518,8 +1518,8 @@
       }
       setCameraStageSeparating(false);
       if(renderNow && gyroGl){
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroGl();
+        renderGyroPreview();
       }
     }
 
@@ -1532,8 +1532,8 @@
         cameraStageSeparationProgress = clampLocal(elapsedMs / 1800, 0, 1);
         setCameraStageSeparating(true);
         if(gyroGl){
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
+          renderGyroPreview();
         }
         if(cameraStageSeparationProgress < 1){
           cameraStageSeparationAutoRaf = requestAnimationFrame(renderFrame);
@@ -1615,12 +1615,12 @@
           cameraStageSeparationCountdownUntil = 0;
           cameraStageSeparationTriggerAt = 0;
           setCameraStageSeparating(false);
-          if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          if(gyroGl) renderGyroGl();
           syncCameraHud();
           return;
         }
         cameraStageSeparationProgress = Math.max(0, Math.min(1, elapsedMs / 1800));
-        if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        if(gyroGl) renderGyroGl();
         cameraStageSeparationManualRaf = requestAnimationFrame(renderFrame);
       };
       cameraStageSeparationManualRaf = requestAnimationFrame(renderFrame);
@@ -2474,7 +2474,7 @@
       }
       syncDesktopSplitEntry();
     }
-    function syncWelcomeConnectScreen(connected){
+    function syncWelcomeConnectScreen(){
       if(!el.welcomeConnectScreen) return;
       if(simEnabled || isReplayScreenActive || isReplayDataSourceActive){
         setWelcomeConnectVisible(false);
@@ -2577,7 +2577,7 @@
             scheduleWsReconnect("welcome board search wifi");
           }
           setWelcomeConnectStatus("connected", connectedBoardRoleLabel() + " 연결 완료");
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           showToast("보드를 찾았습니다", "success", {key:"welcome-board-search"});
           return;
         }
@@ -2587,7 +2587,7 @@
           if(ok){
             if(!wsConnected && !wsRetryTimer) scheduleWsReconnect("welcome board search wifi");
             setWelcomeConnectStatus("connected", "Wi-Fi 연결 완료");
-            syncWelcomeConnectScreen(true);
+            syncWelcomeConnectScreen();
             showToast("Wi-Fi로 보드를 찾았습니다", "success", {key:"welcome-board-search"});
             return;
           }
@@ -2619,7 +2619,7 @@
         updateSerialPill();
         if(serialConnected){
           setWelcomeConnectStatus("connected", "USB 연결 완료");
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           showToast("USB로 보드와 연결됐습니다", "success", {key:"welcome-board-search"});
           return;
         }
@@ -2849,7 +2849,7 @@
       if(!el.disconnectOverlay) return;
       if(!isMobileLayout() && !simEnabled && !isReplayDataSourceActive){
         hideDisconnectOverlay();
-        syncWelcomeConnectScreen(false);
+        syncWelcomeConnectScreen();
         return;
       }
       if(isMobileLayout() && !groundStationConnectionEstablished){
@@ -3029,9 +3029,9 @@
       if(statusMapState && !statusMapState.hasLiveFix){
         const gpsSeenKnown = latestTelemetry && latestTelemetry.gps_seen != null;
         const gpsSeen = gpsSeenKnown ? (Number(latestTelemetry.gps_seen) === 1) : true;
-        const gpsAgeMs = latestTelemetry && isFinite(Number(latestTelemetry.gps_age_ms))
-          ? Math.max(0, Number(latestTelemetry.gps_age_ms))
-          : NaN;
+        // The board sends 0xFFFFFFFF until the first position.
+        const reportedAgeMs = latestTelemetry ? latestTelemetry.gps_age_ms : null;
+        const gpsAgeMs = reportedAgeMs != null && reportedAgeMs < 0xFFFFFFFF ? Math.max(0, reportedAgeMs) : NaN;
         if(!gpsSeen){
           push({
             key:"gps-module",
@@ -3174,7 +3174,7 @@
       if(el.agentHelpList){
         el.agentHelpList.innerHTML = "";
         el.agentHelpList.classList.toggle("hidden", issues.length === 0);
-        issues.forEach((issue, index)=>{
+        issues.forEach((issue)=>{
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "agent-help-issue";
@@ -3448,7 +3448,7 @@
         setWifiConnectWizardStage("success");
         showToast("Wi-Fi로 보드와 연결됐습니다", "success", {key:"wifi-connect-success"});
         if(welcomeConnectAttempted){
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
         }
         return;
       }
@@ -3545,13 +3545,13 @@
       if(!isVisibleOverlay(el.serialConnectOverlay)){
         // Closed meanwhile: a stage that stays behind would keep the automatic connection from trying again.
         serialConnectStage = "idle";
-        syncWelcomeConnectScreen(serialConnected);
+        syncWelcomeConnectScreen();
         return;
       }
       if(serialConnected){
         setSerialConnectWizardStage("success");
         if(welcomeConnectAttempted){
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
         }
       }else{
         setSerialConnectWizardStage("fail");
@@ -3659,7 +3659,7 @@
         if(!isCurrent()) return;
         if(isVerifiedBoardTransportConnected()){
           if(!wsConnected && !wsRetryTimer) scheduleWsReconnect(reason || "auto wifi");
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           return;
         }
         if(!wsConnected && !wsRetryTimer) scheduleWsReconnect(reason || "auto wifi");
@@ -3669,7 +3669,7 @@
         }catch(_e){}
         if(!isCurrent()) return;
         if(wifiReachable && isVerifiedBoardTransportConnected()){
-          syncWelcomeConnectScreen(true);
+          syncWelcomeConnectScreen();
           return;
         }
 
@@ -3696,7 +3696,7 @@
         }
       }finally{
         autoWifiConnectBusy = false;
-        syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+        syncWelcomeConnectScreen();
       }
     }
     function startAutoWifiConnectLoop(){
@@ -3883,6 +3883,10 @@
       const wasEnabled = simEnabled;
       simEnabled = !!enabled;
       if(!simEnabled) stopCountdownAudio();
+      if(wasEnabled !== simEnabled){
+        resetStageTelemetry();
+        resetQuickFlightMetricsState();
+      }
       document.documentElement.classList.toggle("sim-active", simEnabled);
       resetParachuteDeployState();
       // Never leave the simulated launch site on the map as if it were a real fix.

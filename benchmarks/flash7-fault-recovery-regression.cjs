@@ -159,7 +159,7 @@ async function separateSources(){
    Blob,Uint8Array,downloadBlobAsFile:blob=>files.push(blob.size),showToast:(text,kind)=>kinds.push(kind+(/NOT_ALLOWED_NOW/.test(text)?':stopped':'')),noticeReason:r=>r,fetchSpiFlashStatus:async()=>null});
   const chunk=async(_off,len)=>{reads.push(len);if(reads.length>startsAt)committed=true;return new Uint8Array(len);};Object.assign(d,{fetchSpiFlashChunkViaSerial:chunk,fetchSpiFlashRemoteChunk:chunk});
   vm.runInContext('const SPI_FLASH_SERIAL_CHUNK_BYTES=100,SPI_FLASH_REMOTE_CHUNK_BYTES=100,BOARD_RECORD_READ_PATH="/storage/spi_flash/read";'+
-   pick('flash7-storage.js',['refuseBoardRecordDownload','assertBoardRecordDownloadAllowed','readStorageDownloadResponseBlob','downloadSpiFlashDumpViaSerial','downloadSpiFlashDumpViaFlashLink','downloadSpiFlashDump']),d);
+   pick('flash7-storage.js',['refuseBoardRecordDownload','assertBoardRecordDownloadAllowed','readStorageDownloadResponseBlob','transferSpiFlashRecord','downloadSpiFlashDumpViaSerial','downloadSpiFlashDumpViaFlashLink','downloadSpiFlashDump']),d);
   const ok=await d.downloadSpiFlashDump({name:'F1',origin:'avionics',offset:0,bytes:1000});return[ok,files,kinds,stream,reads.length];};
  assert.deepEqual([await load(1100),await load(300)],[[true,[1100],['success'],[],1],[false,[],['error'],[],1]]);
  for(const path of ['usb','radio']){assert.deepEqual(await load(0,{path}),[true,[1080],['success'],[false,true],10]);
@@ -248,7 +248,7 @@ function damagedRecording(){
 // The app recording keeps the ejection as the live screen showed it.
 function recordedEjection(){
  const c=vm.createContext({stageTelemetryModeActive:false,stageTelemetryStore:{1:{data:null}},readEjectionReport:data=>data});
- vm.runInContext(pick('flash7-storage.js',['readRecordedDeploymentState']),c);
+ vm.runInContext(read('ui/shared/scene3d-parachute.js').match(/^function getEjectionTelemetry\([\s\S]*?^\}/m)[0]+pick('flash7-storage.js',['readRecordedDeploymentState']),c);
  const state=(deployment,primary,secondary)=>c.readRecordedDeploymentState({deployment,primary,secondary});
  assert.deepEqual([state(0,false,false),state(1,false,false),state(2,true,false),state(3,true,true),state(2,false,false),state(3,true,false),state(0,true,true)],[0,1,2,3,1,2,3]);
  c.stageTelemetryModeActive=true;c.stageTelemetryStore[1].data={deployment:2,primary:true,secondary:false};assert.equal(state(0,false,false),2,'with a ground board the vehicle counts');

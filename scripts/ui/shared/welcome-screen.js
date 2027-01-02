@@ -85,7 +85,7 @@ function syncWelcomeVehiclePreview(){
     mount.appendChild(viewport);
     viewport.classList.add("is-welcome-preview-mounted");
   }
-  renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+  renderGyroGl();
 }
 // A detached copy keeps the home text on screen while the live welcome state resets.
 function createWelcomeExitLayer(){
@@ -97,7 +97,7 @@ function createWelcomeExitLayer(){
   const picture=layer.querySelector("canvas");
   if(picture){
     // WebGL contents only survive until the next composite, so draw and copy together.
-    renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+    renderGyroGl();
     picture.width=gyroGl.canvas.width;picture.height=gyroGl.canvas.height;
     picture.getContext("2d")?.drawImage(gyroGl.canvas,0,0);
   }
@@ -143,7 +143,7 @@ function enterWelcomeSimulationWithPreview(mode){
     try{
       const done=document.hidden || !simEnabled || performance.now()-transition.startedAt>=transition.duration;
       if(done) welcomeVehicleTransition=null;
-      renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+      renderGyroGl();
       if(done) finish();
       else requestAnimationFrame(draw);
     }catch(error){
@@ -221,7 +221,7 @@ function selectWelcomeFlight(){
 function clearWelcomeSimulation(){
   setWelcomeSimulationMode(null);
   selectWelcomeFlight();
-  syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+  syncWelcomeConnectScreen();
 }
 function openWelcomeMissionSettings(){
   if(!isWelcomeStartVisible() || welcomeBoardSearchBusy) return;

@@ -181,14 +181,10 @@
 
     // The record has no place for the ejection flags: an output that failed is kept as not done, as the screen shows it.
     function readRecordedDeploymentState(data){
-      const {deployment, primary, secondary} = readEjectionReport((stageTelemetryModeActive && stageTelemetryStore[1].data) || data);
+      const {deployment, primary, secondary} = readEjectionReport(getEjectionTelemetry(data));
       return secondary ? Math.max(3, deployment) : Math.min(deployment, primary ? 2 : 1);
     }
     function compactAppDataSample(data, transport, origin, receivedAt){
-      const numberOrNull = (value)=>{
-        const n = Number(value);
-        return isFinite(n) ? n : null;
-      };
       let actualSpeedMps = readTelemetryActualSpeedMps(data);
       if(!isFinite(actualSpeedMps) && gyroPathState && gyroPathState.fusionReady){
         actualSpeedMps = Math.hypot(
@@ -201,63 +197,63 @@
         received_at:receivedAt,
         origin,
         transport:String(transport || "UNKNOWN").toUpperCase(),
-        seq:numberOrNull(data && data.seq),
-        ut:numberOrNull(data && (data.ut ?? data.uptime_ms)),
-        t:numberOrNull(data && (data.t ?? data.thrust)),
-        p:numberOrNull(data && data.p),
-        alt_m:numberOrNull(data && (data.alt_m ?? data.altitude_m)),
-        ax:numberOrNull(data && data.ax),
-        ay:numberOrNull(data && data.ay),
-        az:numberOrNull(data && data.az),
-        gx:numberOrNull(data && data.gx),
-        gy:numberOrNull(data && data.gy),
-        gz:numberOrNull(data && data.gz),
-        roll:numberOrNull(data && data.gr),
-        pitch:numberOrNull(data && data.gp),
-        yaw:numberOrNull(data && data.gyw),
-        ga:numberOrNull(data && data.ga),
-        lt:numberOrNull(data && data.lt),
-        ct:numberOrNull(data && data.ct),
-        st:numberOrNull(data && data.st),
-        td:numberOrNull(data && data.td),
+        seq:optionalNumber(data && data.seq),
+        ut:optionalNumber(data && (data.ut ?? data.uptime_ms)),
+        t:optionalNumber(data && (data.t ?? data.thrust)),
+        p:optionalNumber(data && data.p),
+        alt_m:optionalNumber(data && (data.alt_m ?? data.altitude_m)),
+        ax:optionalNumber(data && data.ax),
+        ay:optionalNumber(data && data.ay),
+        az:optionalNumber(data && data.az),
+        gx:optionalNumber(data && data.gx),
+        gy:optionalNumber(data && data.gy),
+        gz:optionalNumber(data && data.gz),
+        roll:optionalNumber(data && data.gr),
+        pitch:optionalNumber(data && data.gp),
+        yaw:optionalNumber(data && data.gyw),
+        ga:optionalNumber(data && data.ga),
+        lt:optionalNumber(data && data.lt),
+        ct:optionalNumber(data && data.ct),
+        st:optionalNumber(data && data.st),
+        td:optionalNumber(data && data.td),
         flight_phase:data && data.flight_phase ? String(data.flight_phase) : null,
-        flight_phase_code:numberOrNull(data && data.flight_phase_code),
+        flight_phase_code:optionalNumber(data && data.flight_phase_code),
         deployment_state:readRecordedDeploymentState(data),
         speed_mps:isFinite(actualSpeedMps) ? Math.max(0, actualSpeedMps) : null,
-        vertical_speed_mps:numberOrNull(data && (data.vertical_speed_mps ?? data.verticalSpeedMps)),
-        relay:numberOrNull(data && data.r),
-        safety:numberOrNull(data && data.sm),
-        arm:numberOrNull(data && data.s),
-        arm_physical:numberOrNull(data && (data.sp ?? data.arm_physical)),
-        user_wait:numberOrNull(data && data.uw),
-        abort:numberOrNull(data && data.ab),
-        abort_reason:numberOrNull(data && data.ar),
-        mode:numberOrNull(data && (data.m ?? data.opm)),
-        serial_stream:numberOrNull(data && data.ss),
-        baro_valid:numberOrNull(data && data.bo),
-        hx_hz:numberOrNull(data && (data.hx_hz ?? data.hz)),
-        lc_raw:numberOrNull(data && data.lc_raw),
-        lc_raw_ok:numberOrNull(data && data.lc_raw_ok),
-        lc_ready:numberOrNull(data && data.lc_ready),
-        lc_sat:numberOrNull(data && data.lc_sat),
-        lc_offset_ok:numberOrNull(data && data.lc_offset_ok),
-        gps_lat:numberOrNull(data && (data.gps_lat ?? data.gpsLat ?? data.lat)),
-        gps_lon:numberOrNull(data && (data.gps_lon ?? data.gps_lng ?? data.gpsLon ?? data.gpsLng ?? data.lon ?? data.lng)),
-        gps_alt:numberOrNull(data && (data.gps_alt ?? data.gpsAlt ?? data.alt)),
-        gps_age_ms:numberOrNull(data && (data.gps_age_ms ?? data.gpsAgeMs)),
-        gps_fix:numberOrNull(data && (data.gps_fix ?? data.gpsFix ?? data.fix)),
-        gps_seen:numberOrNull(data && (data.gps_seen ?? data.gpsSeen)),
-        gps_ready:numberOrNull(data && (data.gps_ready ?? data.gpsReady)),
-        gps_time_valid:numberOrNull(data && (data.gps_time_valid ?? data.gpsTimeValid)),
-        fl_link:numberOrNull(data && (data.fl_link ?? data.flash_link_connected)),
-        fl_remote_valid:numberOrNull(data && (data.fl_remote_valid ?? data.flash_link_remote_valid)),
-        fl_rx_hz:numberOrNull(data && (data.fl_rx_hz ?? data.flash_link_rx_hz)),
-        fl_loss_permille:numberOrNull(data && (data.fl_loss_permille ?? data.flash_link_loss_permille)),
-        fl_rssi_dbm:numberOrNull(data && (data.fl_rssi_dbm ?? data.flash_link_rssi_dbm)),
-        fl_rssi_age_ms:numberOrNull(data && (data.fl_rssi_age_ms ?? data.flash_link_rssi_age_ms)),
-        fl_stage1:numberOrNull(data && (data.fl_stage1 ?? data.flash_link_stage1_connected)),
-        fl_stage2:numberOrNull(data && (data.fl_stage2 ?? data.flash_link_stage2_connected)),
-        fl_role_code:numberOrNull(data && data.fl_role_code)
+        vertical_speed_mps:optionalNumber(data && (data.vertical_speed_mps ?? data.verticalSpeedMps)),
+        relay:optionalNumber(data && data.r),
+        safety:optionalNumber(data && data.sm),
+        arm:optionalNumber(data && data.s),
+        arm_physical:optionalNumber(data && (data.sp ?? data.arm_physical)),
+        user_wait:optionalNumber(data && data.uw),
+        abort:optionalNumber(data && data.ab),
+        abort_reason:optionalNumber(data && data.ar),
+        mode:optionalNumber(data && (data.m ?? data.opm)),
+        serial_stream:optionalNumber(data && data.ss),
+        baro_valid:optionalNumber(data && data.bo),
+        hx_hz:optionalNumber(data && (data.hx_hz ?? data.hz)),
+        lc_raw:optionalNumber(data && data.lc_raw),
+        lc_raw_ok:optionalNumber(data && data.lc_raw_ok),
+        lc_ready:optionalNumber(data && data.lc_ready),
+        lc_sat:optionalNumber(data && data.lc_sat),
+        lc_offset_ok:optionalNumber(data && data.lc_offset_ok),
+        gps_lat:optionalNumber(data && (data.gps_lat ?? data.gpsLat ?? data.lat)),
+        gps_lon:optionalNumber(data && (data.gps_lon ?? data.gps_lng ?? data.gpsLon ?? data.gpsLng ?? data.lon ?? data.lng)),
+        gps_alt:optionalNumber(data && (data.gps_alt ?? data.gpsAlt ?? data.alt)),
+        gps_age_ms:optionalNumber(data && (data.gps_age_ms ?? data.gpsAgeMs)),
+        gps_fix:optionalNumber(data && (data.gps_fix ?? data.gpsFix ?? data.fix)),
+        gps_seen:optionalNumber(data && (data.gps_seen ?? data.gpsSeen)),
+        gps_ready:optionalNumber(data && (data.gps_ready ?? data.gpsReady)),
+        gps_time_valid:optionalNumber(data && (data.gps_time_valid ?? data.gpsTimeValid)),
+        fl_link:optionalNumber(data && (data.fl_link ?? data.flash_link_connected)),
+        fl_remote_valid:optionalNumber(data && (data.fl_remote_valid ?? data.flash_link_remote_valid)),
+        fl_rx_hz:optionalNumber(data && (data.fl_rx_hz ?? data.flash_link_rx_hz)),
+        fl_loss_permille:optionalNumber(data && (data.fl_loss_permille ?? data.flash_link_loss_permille)),
+        fl_rssi_dbm:optionalNumber(data && (data.fl_rssi_dbm ?? data.flash_link_rssi_dbm)),
+        fl_rssi_age_ms:optionalNumber(data && (data.fl_rssi_age_ms ?? data.flash_link_rssi_age_ms)),
+        fl_stage1:optionalNumber(data && (data.fl_stage1 ?? data.flash_link_stage1_connected)),
+        fl_stage2:optionalNumber(data && (data.fl_stage2 ?? data.flash_link_stage2_connected)),
+        fl_role_code:optionalNumber(data && data.fl_role_code)
       };
     }
 
@@ -271,23 +267,25 @@
       const record = new Uint8Array(REPLAY_BIN_APP_RECORD_V6_BYTES);
       const dv = new DataView(record.buffer);
       const payloadOffset = 16;
-      const p = Number(sample && sample.p);
-      const alt = Number(sample && sample.alt_m);
-      const thrust = Number(sample && sample.t);
-      const hxHz = Number(sample && (sample.hx_hz ?? sample.hz));
-      const lcRaw = Number(sample && sample.lc_raw);
-      const timestamp = Number(sample && sample.ut);
-      const receivedAt = Number(sample && sample.received_at);
-      const loopMs = Number(sample && sample.lt);
-      const cpuUs = Number(sample && sample.ct);
-      const gpsLat = Number(sample && sample.gps_lat);
-      const gpsLon = Number(sample && sample.gps_lon);
-      const gpsAlt = Number(sample && sample.gps_alt);
-      const gpsAgeMs = Number(sample && sample.gps_age_ms);
-      const gpsFix = Number(sample && sample.gps_fix);
-      const gpsSeen = Number(sample && sample.gps_seen);
-      const gpsReady = Number(sample && sample.gps_ready);
-      const gpsTimeValid = Number(sample && sample.gps_time_valid);
+      // A missing value is NaN here, never zero.
+      const field = (name)=>optionalNumber(sample && sample[name]) ?? NaN;
+      const p = field("p");
+      const alt = field("alt_m");
+      const thrust = field("t");
+      const hxHz = firstFiniteNumber([sample && sample.hx_hz, sample && sample.hz]);
+      const lcRaw = field("lc_raw");
+      const timestamp = field("ut");
+      const receivedAt = field("received_at");
+      const loopMs = field("lt");
+      const cpuUs = field("ct");
+      const gpsLat = field("gps_lat");
+      const gpsLon = field("gps_lon");
+      const gpsAlt = field("gps_alt");
+      const gpsAgeMs = field("gps_age_ms");
+      const gpsFix = field("gps_fix");
+      const gpsSeen = field("gps_seen");
+      const gpsReady = field("gps_ready");
+      const gpsTimeValid = field("gps_time_valid");
       const hasGpsLatLon = isFinite(gpsLat) && isFinite(gpsLon);
 
       dv.setUint16(0, REPLAY_BIN_RECORD_MARKER, true);
@@ -331,7 +329,7 @@
 
       let flags = 0;
       if((sample && sample.baro_valid) || (isFinite(p) && p > 0)) flags |= 1 << 0;
-      if((sample && sample.ga) || isFinite(Number(sample && sample.roll))) flags |= 1 << 1;
+      if((sample && sample.ga) || isFinite(field("roll"))) flags |= 1 << 1;
       if(Number(sample && sample.arm)) flags |= 1 << 2;
       if(Number(sample && sample.arm_physical)) flags |= 1 << 13;
       const deploymentState = Math.max(0, Math.min(7, Math.round(Number(sample && sample.deployment_state) || 0)));
@@ -395,18 +393,14 @@
       if(isFinite(gpsTimeValid) && gpsTimeValid !== 0) gpsFlags |= 1 << 3;
       dv.setUint16(payloadOffset + 66, gpsFlags, true);
 
-      const rawLinkRxHz = sample && sample.fl_rx_hz;
-      const rawLinkLossPermille = sample && sample.fl_loss_permille;
-      const rawLinkRssiDbm = sample && sample.fl_rssi_dbm;
-      const rawLinkRssiAgeMs = sample && sample.fl_rssi_age_ms;
-      const linkRxHz = Number(rawLinkRxHz);
-      const linkLossPermille = Number(rawLinkLossPermille);
-      const linkRssiDbm = Number(rawLinkRssiDbm);
-      const linkRssiAgeMs = Number(rawLinkRssiAgeMs);
-      const linkRxValid = rawLinkRxHz != null && isFinite(linkRxHz);
-      const linkLossValid = rawLinkLossPermille != null && isFinite(linkLossPermille);
-      const linkRssiValid = rawLinkRssiDbm != null && isFinite(linkRssiDbm) && linkRssiDbm > -127;
-      const linkRssiAgeValid = rawLinkRssiAgeMs != null && isFinite(linkRssiAgeMs);
+      const linkRxHz = field("fl_rx_hz");
+      const linkLossPermille = field("fl_loss_permille");
+      const linkRssiDbm = field("fl_rssi_dbm");
+      const linkRssiAgeMs = field("fl_rssi_age_ms");
+      const linkRxValid = isFinite(linkRxHz);
+      const linkLossValid = isFinite(linkLossPermille);
+      const linkRssiValid = linkRssiDbm > -127;
+      const linkRssiAgeValid = linkRssiAgeMs < 0xFFFFFFFF;
       dv.setUint16(
         payloadOffset + 68,
         linkRxValid
@@ -445,7 +439,7 @@
       if(linkRxValid) linkFlags |= 1 << 6;
       if(linkLossValid) linkFlags |= 1 << 7;
       dv.setUint16(payloadOffset + 76, linkFlags, true);
-      const actualSpeedMps = Number(sample && sample.speed_mps);
+      const actualSpeedMps = field("speed_mps");
       const encodedActualSpeed = isFinite(actualSpeedMps)
         ? Math.max(0, Math.min(0x7FFE, Math.round(actualSpeedMps * 10)))
         : null;
@@ -1094,7 +1088,7 @@
     }
     function showLaunchGuardToast(guard){
       if(guard.kind === "storage"){
-        showSequenceStorageGuardToast(true);
+        showSequenceStorageGuardToast();
       }else if(guard.kind === "pyro"){
         showToast("보드의 점화 채널이 CH" + ARAEA_PYRO.ignition + "이 아니어서 시작할 수 없습니다\n이대로 점화하면 사출 화약이 터질 수 있습니다. 보드를 다시 연결하면 앱이 CH" + ARAEA_PYRO.ignition + "로 다시 설정합니다.", "critical", {
           key:"launch-guard-pyro", duration:9000
@@ -1140,7 +1134,7 @@
       return {level:"ok", pct, blocked:false, label:""};
     }
 
-    function showSequenceStorageGuardToast(force){
+    function showSequenceStorageGuardToast(){
       const guard = getSequenceStorageGuard();
       if(guard.level === "unknown" && guard.blocked){
         showToast("시퀀스를 시작할 수 없습니다\n기체 보드의 저장공간을 확인하지 못했습니다. 무선 연결(A.I LINK)과 두 보드의 펌웨어 버전을 확인하세요.", "critical", {
@@ -1210,7 +1204,7 @@
         dismissToastByKey("sequence-storage-unknown");
       }
       if(opts.notifyCritical !== false && guard.level === "red"){
-        showSequenceStorageGuardToast(true);
+        showSequenceStorageGuardToast();
       }
       return guard;
     }
@@ -1401,17 +1395,8 @@
         throw new Error("FLASH_LINK_REMOTE_NOT_ACTIVE");
       }
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      if(canUseSerialForSpiFlash()){
-        try{
-          return await fetchSpiFlashRemoteDataListViaSerial(stageNode);
-        }catch(serialErr){
-          if(serialEnabled) throw serialErr;
-        }
-      }else if(serialEnabled){
-        if(!serialConnected) throw new Error("SERIAL_DISCONNECTED");
-        if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
-        throw new Error("SERIAL_NOT_READY");
-      }
+      const usbReply = await readStorageOverUsb(()=>fetchSpiFlashRemoteDataListViaSerial(stageNode));
+      if(usbReply) return usbReply;
       const nodeQuery = stageNode ? ("?node=" + stageNode) : "";
       return await requestStorageHttp("/storage/spi_flash/remote/list" + nodeQuery, 12000, async (res)=>{
         if(!res.ok) throw new Error("HTTP " + res.status);
@@ -1436,17 +1421,8 @@
     }
 
     async function fetchSpiFlashDataList(){
-      if(canUseSerialForSpiFlash()){
-        try{
-          return await fetchSpiFlashDataListViaSerial();
-        }catch(serialErr){
-          if(serialEnabled) throw serialErr;
-        }
-      }else if(serialEnabled){
-        if(!serialConnected) throw new Error("SERIAL_DISCONNECTED");
-        if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
-        throw new Error("SERIAL_NOT_READY");
-      }
+      const usbReply = await readStorageOverUsb(()=>fetchSpiFlashDataListViaSerial());
+      if(usbReply) return usbReply;
       try{
         return await requestStorageHttp("/storage/spi_flash/list", 3500, readSpiFlashInfoReply);
       }catch(err){
@@ -1468,6 +1444,16 @@
 
     let dataListLiveTimer = null;
     let dataListLivePending = false;
+
+    function closeStorageOverlay(overlay){
+      overlay.classList.remove("is-open");
+      if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
+      else setTimeout(()=>{
+        if(overlay.classList.contains("is-open")) return;
+        overlay.classList.add("hidden");
+        overlay.style.display = "none";
+      }, 220);
+    }
 
     function normalizeRemoteDataListItems(info, requestedNodeId){
       const items = info && Array.isArray(info.items) ? info.items : [];
@@ -1784,13 +1770,7 @@
       const close = ()=>{
         if(resetRunning) return;
         cancelHold();
-        overlay.classList.remove("is-open");
-        if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
-        else setTimeout(()=>{
-          if(overlay.classList.contains("is-open")) return;
-          overlay.classList.add("hidden");
-          overlay.style.display = "none";
-        }, 220);
+        closeStorageOverlay(overlay);
       };
       const completeReset = async()=>{
         if(resetRunning) return;
@@ -2199,13 +2179,7 @@
         const finish = (ok)=>{
           if(done) return;
           done = true;
-          overlay.classList.remove("is-open");
-          if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
-          else setTimeout(()=>{
-            if(overlay.classList.contains("is-open")) return;
-            overlay.classList.add("hidden");
-            overlay.style.display = "none";
-          }, 220);
+          closeStorageOverlay(overlay);
           if(okBtn) okBtn.onclick = null;
           if(cancelBtn) cancelBtn.onclick = null;
           if(closeBtn) closeBtn.onclick = null;
@@ -2386,13 +2360,7 @@
         setDocumentScrollLocked(false);
         foldDataList(overlay);
         overlay.classList.remove("is-data-list-expanded");
-        overlay.classList.remove("is-open");
-        if(isControlCenterSurface(overlay)) setOverlayVisible(overlay, false);
-        else setTimeout(()=>{
-          if(overlay.classList.contains("is-open")) return;
-          overlay.classList.add("hidden");
-          overlay.style.display = "none";
-        }, 220);
+        closeStorageOverlay(overlay);
       };
       bindBackdropClose(overlay, close);
       const preventOverviewScroll = (ev)=>{
@@ -2681,6 +2649,20 @@
       return !!(serialConnected && serialTxEnabled);
     }
 
+    // Null means that Wi-Fi is to be asked. While USB is switched on, its failure is the answer.
+    async function readStorageOverUsb(read){
+      if(canUseSerialForSpiFlash()){
+        try{
+          return await read();
+        }catch(serialErr){
+          if(serialEnabled) throw serialErr;
+          return null;
+        }
+      }
+      if(!serialEnabled) return null;
+      throw new Error(!serialConnected ? "SERIAL_DISCONNECTED" : !serialTxEnabled ? "SERIAL_TX_DISABLED" : "SERIAL_NOT_READY");
+    }
+
     const SPI_FLASH_SERIAL_CHUNK_BYTES = 8192;
 
     // Storage replies are "<prefix> key=value ...". Returns readers for the fields, or null for another reply.
@@ -2810,18 +2792,22 @@
       return parsed;
     }
 
+    // The last 32 records of a board, one request each. `first` is the answer for record 0.
+    async function collectSpiFlashItems(first, fetchItem){
+      const totalCount = Math.max(0, first.count);
+      const firstIdx = Math.max(0, totalCount - 32);
+      const items = first.item && firstIdx === 0 ? [first.item] : [];
+      for(let idx = Math.max(1, firstIdx); idx < totalCount; idx++){
+        const next = await fetchItem(idx);
+        if(next.item) items.push(next.item);
+      }
+      return {items, session_count:totalCount, listed_from:firstIdx};
+    }
+
     async function fetchSpiFlashDataListViaSerial(){
       const info = await fetchSpiFlashStatusViaSerial();
       const first = await fetchSpiFlashItemViaSerial(0);
-      const items = [];
-      const totalCount = Math.max(0, first.count);
-      const firstIdx = Math.max(0, totalCount - 32);
-      if(first.item && firstIdx === 0) items.push(first.item);
-      for(let idx = Math.max(1, firstIdx); idx < totalCount; idx++){
-        const next = await fetchSpiFlashItemViaSerial(idx);
-        if(next.item) items.push(next.item);
-      }
-      return Object.assign({}, info, {items, session_count:totalCount, listed_from:firstIdx});
+      return Object.assign({}, info, await collectSpiFlashItems(first, fetchSpiFlashItemViaSerial));
     }
 
     async function fetchSpiFlashRemoteItemViaSerial(idx, requestedNodeId){
@@ -2844,22 +2830,14 @@
     async function fetchSpiFlashRemoteDataListViaSerial(requestedNodeId){
       const stageNode = normalizeStorageStageNode(requestedNodeId);
       const first = await fetchSpiFlashRemoteItemViaSerial(0, stageNode);
-      const items = [];
-      const totalCount = Math.max(0, first.count);
-      const firstIdx = Math.max(0, totalCount - 32);
-      if(first.item && firstIdx === 0) items.push(first.item);
-      for(let idx = Math.max(1, firstIdx); idx < totalCount; idx++){
-        const next = await fetchSpiFlashRemoteItemViaSerial(idx, stageNode);
-        if(next.item) items.push(next.item);
-      }
+      const {items, ...list} = await collectSpiFlashItems(first, (idx)=>fetchSpiFlashRemoteItemViaSerial(idx, stageNode));
       const rawInfo = Object.assign({}, first.status || {}, {
         ok:1,
         remote:1,
         list_available:1,
         list_complete:1,
         stage_node:stageNode,
-        session_count:totalCount,
-        listed_from:firstIdx
+        ...list
       });
       const info = updateRemoteSpiFlashInfo(rawInfo, stageNode) || rawInfo;
       return Object.assign({}, info, {items});
@@ -3030,152 +3008,101 @@
       return info;
     }
 
-    async function fetchSpiFlashChunkViaSerial(off, len){
+    // One piece of a record over USB, asked up to four times. Errors are `code`_FAIL, _PARSE_FAIL and _MISMATCH.
+    async function requestSpiFlashChunkViaSerial({path, query = "", off, len, maxBytes, ackPrefix, errorPrefixes, parse, code, retryMs, retryStepMs}){
       if(!canUseSerialForSpiFlash()){
         throw new Error("SERIAL_NOT_READY");
       }
       const offInt = Math.max(0, Math.floor(Number(off) || 0));
-      const lenInt = Math.max(1, Math.min(SPI_FLASH_SERIAL_CHUNK_BYTES, Math.floor(Number(len) || 0)));
-      const cmd = "/storage/spi_flash/read?off=" + offInt + "&len=" + lenInt;
+      const lenInt = Math.max(1, Math.min(maxBytes, Math.floor(Number(len) || 0)));
+      const isReply = ({kind, message})=>{
+        const text = String(message || "");
+        return kind === "err"
+          ? errorPrefixes.some((prefix)=>text.indexOf(prefix) === 0)
+          : kind === "ack" && text.indexOf(ackPrefix) === 0;
+      };
       let lastErr = null;
       for(let attempt = 0; attempt < 4; attempt++){
-        const reply = await requestSerialReply(cmd, (evt)=>{
-          const message = String(evt.message || "");
-          if(evt.kind === "err"){
-            return message.indexOf("SPI_FLASH_READ") === 0 ||
-              message.indexOf("SPI_FLASH_CHUNK") === 0;
-          }
-          return evt.kind === "ack" && message.indexOf("SPI_FLASH_CHUNK") === 0;
-        }, 6500, {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
+        const reply = await requestSerialReply(path + "?off=" + offInt + "&len=" + lenInt + query, isReply, 6500,
+          {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
         try{
-          if(!reply.ok){
-            throw new Error(reply.message || reply.kind || "SERIAL_CHUNK_FAIL");
-          }
-          const chunk = parseSpiFlashChunkAckMessage(reply.message);
-          if(!chunk) throw new Error("SERIAL_CHUNK_PARSE_FAIL");
-          if(chunk.off !== offInt || chunk.len <= 0 || chunk.len > lenInt){
-            throw new Error("SERIAL_CHUNK_MISMATCH");
-          }
+          if(!reply.ok) throw new Error(reply.message || reply.kind || code + "_FAIL");
+          const chunk = parse(reply.message);
+          if(!chunk) throw new Error(code + "_PARSE_FAIL");
+          if(chunk.off !== offInt || chunk.len <= 0 || chunk.len > lenInt) throw new Error(code + "_MISMATCH");
           return decodeBase64ToBytes(chunk.b64, chunk.len);
         }catch(err){
           lastErr = err;
-          const reason = String(err && err.message || err || "");
-          if(
-            reason.indexOf("SERIAL_DISCONNECTED") >= 0 ||
-            reason.indexOf("SERIAL_NOT_READY") >= 0 ||
-            reason.indexOf("SERIAL_TX_DISABLED") >= 0
-          ){
-            throw err;
-          }
-          if(attempt < 3){
-            
-            await delay(60 + attempt * 100);
-          }
+          if(/SERIAL_(DISCONNECTED|NOT_READY|TX_DISABLED)/.test(String(err && err.message || err || ""))) throw err;
+          if(attempt < 3) await delay(retryMs + attempt * retryStepMs);
         }
       }
-      throw (lastErr || new Error("SERIAL_CHUNK_FAIL"));
+      throw lastErr;
     }
 
-    async function fetchSpiFlashRemoteChunkViaSerial(off, len, requestedNodeId){
-      if(!canUseSerialForSpiFlash()){
-        throw new Error("SERIAL_NOT_READY");
-      }
-      const offInt = Math.max(0, Math.floor(Number(off) || 0));
-      const lenInt = Math.max(1, Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, Math.floor(Number(len) || 0)));
+    function fetchSpiFlashChunkViaSerial(off, len){
+      return requestSpiFlashChunkViaSerial({
+        path:"/storage/spi_flash/read", off, len, maxBytes:SPI_FLASH_SERIAL_CHUNK_BYTES,
+        ackPrefix:"SPI_FLASH_CHUNK", errorPrefixes:["SPI_FLASH_READ", "SPI_FLASH_CHUNK"],
+        parse:parseSpiFlashChunkAckMessage, code:"SERIAL_CHUNK", retryMs:60, retryStepMs:100
+      });
+    }
+
+    function fetchSpiFlashRemoteChunkViaSerial(off, len, requestedNodeId){
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      const cmd = "/storage/spi_flash/remote/read?off=" + offInt + "&len=" + lenInt +
-        (stageNode ? ("&node=" + stageNode) : "");
-      let lastErr = null;
-      for(let attempt = 0; attempt < 4; attempt++){
-        const reply = await requestSerialReply(cmd, (evt)=>{
-          const message = String(evt.message || "");
-          if(evt.kind === "err"){
-            return message.indexOf("SPI_FLASH_REMOTE_CHUNK") === 0;
-          }
-          return evt.kind === "ack" &&
-            message.indexOf("SPI_FLASH_REMOTE_CHUNK") === 0;
-        }, 6500, {replyBeatsWriteError:true, write:{log:false, timeoutMs:2400}});
-        try{
-          if(!reply.ok){
-            throw new Error(reply.message || reply.kind || "SERIAL_REMOTE_CHUNK_FAIL");
-          }
-          const chunk = parseSpiFlashRemoteChunkAckMessage(reply.message);
-          if(!chunk) throw new Error("SERIAL_REMOTE_CHUNK_PARSE_FAIL");
-          if(chunk.off !== offInt || chunk.len <= 0 || chunk.len > lenInt){
-            throw new Error("SERIAL_REMOTE_CHUNK_MISMATCH");
-          }
-          const bytes = decodeBase64ToBytes(chunk.b64, chunk.len);
-          return bytes;
-        }catch(err){
-          lastErr = err;
-          const reason = String(err && err.message || err || "");
-          if(
-            reason.indexOf("SERIAL_DISCONNECTED") >= 0 ||
-            reason.indexOf("SERIAL_NOT_READY") >= 0 ||
-            reason.indexOf("SERIAL_TX_DISABLED") >= 0
-          ){
-            throw err;
-          }
-          if(attempt < 3){
-            
-            await delay(90 + attempt * 140);
-          }
-        }
-      }
-      throw (lastErr || new Error("SERIAL_REMOTE_CHUNK_FAIL"));
+      return requestSpiFlashChunkViaSerial({
+        path:"/storage/spi_flash/remote/read", query:stageNode ? "&node=" + stageNode : "", off, len, maxBytes:SPI_FLASH_REMOTE_CHUNK_BYTES,
+        ackPrefix:"SPI_FLASH_REMOTE_CHUNK", errorPrefixes:["SPI_FLASH_REMOTE_CHUNK"],
+        parse:parseSpiFlashRemoteChunkAckMessage, code:"SERIAL_REMOTE_CHUNK", retryMs:90, retryStepMs:140
+      });
     }
 
-    async function downloadSpiFlashDumpViaSerial(selectedItem){
-      const info = await fetchSpiFlashStatusViaSerial();
+    // Reads a record of the board piece by piece and saves it as a file with a header. Over USB and over the radio.
+    async function transferSpiFlashRecord(selectedItem, info, {
+      header = {}, chunkBytes, readChunk, emptyCode, buttonText, progressText, fallbackName, doneText, toastKey
+    }){
       const dataBytes = Math.max(0, Number(selectedItem && selectedItem.bytes || 0));
       const baseOffset = Math.max(0, Number(selectedItem && selectedItem.offset || 0));
       const recordCount = Math.max(0, Number(selectedItem && selectedItem.records || 0));
       if(!dataBytes) throw new Error("EMPTY_DATA");
-      const header = buildSpiFlashBinHeader(Object.assign(
-        {},
-        info,
-        selectedItem || {},
-        {used_bytes:dataBytes, record_count:recordCount}
+      const headerBytes = buildSpiFlashBinHeader(Object.assign(
+        {}, info || {}, selectedItem, {used_bytes:dataBytes, record_count:recordCount}, header
       ));
-      const fileBytes = new Uint8Array(header.byteLength + dataBytes);
-      fileBytes.set(header, 0);
-      let off = 0;
+      const fileBytes = new Uint8Array(headerBytes.byteLength + dataBytes);
+      fileBytes.set(headerBytes, 0);
       const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
-      updateStorageDownloadProgress(0, dataBytes, "USB 시리얼 전송 중…", true);
+      let off = 0;
+      updateStorageDownloadProgress(0, dataBytes, progressText, true);
       while(off < dataBytes){
         assertBoardRecordDownloadAllowed();
-        const len = Math.min(SPI_FLASH_SERIAL_CHUNK_BYTES, dataBytes - off);
-        const bytes = await fetchSpiFlashChunkViaSerial(baseOffset + off, len);
-        if(!bytes.byteLength) throw new Error("SERIAL_EMPTY_CHUNK");
-        fileBytes.set(bytes, header.byteLength + off);
+        const bytes = await readChunk(baseOffset + off, Math.min(chunkBytes, dataBytes - off));
+        if(!bytes.byteLength) throw new Error(emptyCode);
+        fileBytes.set(bytes, headerBytes.byteLength + off);
         off += bytes.byteLength;
-        const pct = dataBytes > 0 ? Math.floor((off * 100) / dataBytes) : 100;
-        if(dataDownloadBtn) dataDownloadBtn.textContent = "다운로드 " + pct + "%";
-        
-        updateStorageDownloadProgress(off, dataBytes, "USB 시리얼 전송 중…");
+        if(dataDownloadBtn) dataDownloadBtn.textContent = buttonText + " " + Math.floor((off * 100) / dataBytes) + "%";
+        updateStorageDownloadProgress(off, dataBytes, progressText);
+        if((off % (chunkBytes * 12)) === 0) await delay(0);
       }
 
       updateStorageDownloadProgress(dataBytes, dataBytes, "파일 생성 중…", true);
       const ts = new Date().toISOString().replace(/[:.]/g, "-");
-      const blob = new Blob([fileBytes], {type:"application/octet-stream"});
-      const safeName = String(selectedItem && selectedItem.name || "DATA").replace(/[^A-Za-z0-9_-]+/g, "_");
-      downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("비행 기록을 내려받았습니다", "success", {key:"spi-flash-dump-serial"});
+      const safeName = String(selectedItem.name || fallbackName).replace(/[^A-Za-z0-9_-]+/g, "_");
+      downloadBlobAsFile(new Blob([fileBytes], {type:"application/octet-stream"}), safeName + "_" + ts + ".bin");
+      showToast(doneText, "success", {key:toastKey});
+    }
+
+    async function downloadSpiFlashDumpViaSerial(selectedItem){
+      await transferSpiFlashRecord(selectedItem, await fetchSpiFlashStatusViaSerial(), {
+        chunkBytes:SPI_FLASH_SERIAL_CHUNK_BYTES, readChunk:fetchSpiFlashChunkViaSerial, emptyCode:"SERIAL_EMPTY_CHUNK",
+        buttonText:"다운로드", progressText:"USB 시리얼 전송 중…", fallbackName:"DATA",
+        doneText:"비행 기록을 내려받았습니다", toastKey:"spi-flash-dump-serial"
+      });
     }
 
     async function fetchSpiFlashRemoteChunk(off, len, requestedNodeId){
       const stageNode = normalizeStorageStageNode(requestedNodeId);
-      if(canUseSerialForSpiFlash()){
-        try{
-          return await fetchSpiFlashRemoteChunkViaSerial(off, len, stageNode);
-        }catch(serialErr){
-          if(serialEnabled) throw serialErr;
-        }
-      }else if(serialEnabled){
-        if(!serialConnected) throw new Error("SERIAL_DISCONNECTED");
-        if(!serialTxEnabled) throw new Error("SERIAL_TX_DISABLED");
-        throw new Error("SERIAL_NOT_READY");
-      }
+      const usbReply = await readStorageOverUsb(()=>fetchSpiFlashRemoteChunkViaSerial(off, len, stageNode));
+      if(usbReply) return usbReply;
       const base = getApiBaseForCommands();
       const offInt = Math.max(0, Math.floor(Number(off) || 0));
       const lenInt = Math.max(1, Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, Math.floor(Number(len) || 0)));
@@ -3203,53 +3130,19 @@
     }
 
     async function downloadSpiFlashDumpViaFlashLink(selectedItem){
-      const dataBytes = Math.max(0, Number(selectedItem && selectedItem.bytes || 0));
-      const baseOffset = Math.max(0, Number(selectedItem && selectedItem.offset || 0));
-      const recordCount = Math.max(0, Number(selectedItem && selectedItem.records || 0));
       const stageNode = normalizeStorageStageNode(
         selectedItem && (selectedItem.storageStage || selectedItem.stage_node)
       );
-      if(!dataBytes) throw new Error("EMPTY_DATA");
       const stageStorageInfo = stageNode
         ? latestAvionicsStorageByStage[stageNode]
         : latestAvionicsStorageInfo;
       const recordHz = Math.max(1, Number((stageStorageInfo && stageStorageInfo.record_hz) || 200));
-      const header = buildSpiFlashBinHeader(Object.assign(
-        {},
-        stageStorageInfo || {},
-        selectedItem || {},
-        {
-          used_bytes:dataBytes,
-          record_count:recordCount,
-          sample_period_ms:Math.max(1, Math.round(1000 / recordHz)),
-          data_origin_code:1
-        }
-      ));
-      const fileBytes = new Uint8Array(header.byteLength + dataBytes);
-      fileBytes.set(header, 0);
-      const dataDownloadBtn = document.getElementById("dataStorageDownloadBtn");
-      let off = 0;
-      updateStorageDownloadProgress(0, dataBytes, "A.I LINK 데이터 수신 중…", true);
-      while(off < dataBytes){
-        assertBoardRecordDownloadAllowed();
-        const len = Math.min(SPI_FLASH_REMOTE_CHUNK_BYTES, dataBytes - off);
-        const bytes = await fetchSpiFlashRemoteChunk(baseOffset + off, len, stageNode);
-        if(!bytes.byteLength) throw new Error("REMOTE_EMPTY_CHUNK");
-        fileBytes.set(bytes, header.byteLength + off);
-        off += bytes.byteLength;
-        const pct = dataBytes > 0 ? Math.floor((off * 100) / dataBytes) : 100;
-        if(dataDownloadBtn) dataDownloadBtn.textContent = "무선 다운로드 " + pct + "%";
-        
-        updateStorageDownloadProgress(off, dataBytes, "A.I LINK 데이터 수신 중…");
-        if((off % (SPI_FLASH_REMOTE_CHUNK_BYTES * 12)) === 0) await delay(0);
-      }
-
-      updateStorageDownloadProgress(dataBytes, dataBytes, "파일 생성 중…", true);
-      const ts = new Date().toISOString().replace(/[:.]/g, "-");
-      const blob = new Blob([fileBytes], {type:"application/octet-stream"});
-      const safeName = String(selectedItem && selectedItem.name || "FLASH7_AVIONICS").replace(/[^A-Za-z0-9_-]+/g, "_");
-      downloadBlobAsFile(blob, safeName + "_" + ts + ".bin");
-      showToast("기체의 비행 기록을 무선으로 내려받았습니다", "success", {key:"spi-flash-dump-remote"});
+      await transferSpiFlashRecord(selectedItem, stageStorageInfo, {
+        header:{sample_period_ms:Math.max(1, Math.round(1000 / recordHz)), data_origin_code:1},
+        chunkBytes:SPI_FLASH_REMOTE_CHUNK_BYTES, readChunk:(off, len)=>fetchSpiFlashRemoteChunk(off, len, stageNode), emptyCode:"REMOTE_EMPTY_CHUNK",
+        buttonText:"무선 다운로드", progressText:"A.I LINK 데이터 수신 중…", fallbackName:"FLASH7_AVIONICS",
+        doneText:"기체의 비행 기록을 무선으로 내려받았습니다", toastKey:"spi-flash-dump-remote"
+      });
     }
 
     async function fetchSpiFlashStatus(opts){

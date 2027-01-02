@@ -142,6 +142,25 @@ for(const legacy of [false, true]){
   assert.equal(frames.size, 0);
 }
 
+// Leaving the tablet layout closes its panel. A computer window that only passes the tablet widths closes nothing.
+function checkTabletLayoutChange(){
+  const source = read("scripts/ui/mobile/layout.js");
+  const start = source.indexOf("    function applyTabletControlsLayout(){");
+  const classes = new Set();
+  const toggle = (name, on)=>on ? classes.add(name) : classes.delete(name);
+  const classList = {toggle, contains:(name)=>classes.has(name), remove:(name)=>classes.delete(name)};
+  let tablet = false, closed = 0;
+  const context = vm.createContext({
+    document:{documentElement:{classList}}, el:{controlsCard:{classList:{toggle(){}, remove(){}}, setAttribute(){}}},
+    tabletControlsOpen:false, currentSt:0, isTabletControlsLayout:()=>tablet, resetControlsModesOnClose:()=>{ closed += 1; },
+    setTimeout:(callback)=>callback(), refreshChartLayout(){}, redrawCharts(){}, updateControlAccessUI(){}, updateNavActionState(){}
+  });
+  vm.runInContext(source.slice(start, source.indexOf("\n    }\n", start) + 7), context);
+  const closedAfter = (next)=>{ tablet = next; closed = 0; context.applyTabletControlsLayout(); return closed; };
+  assert.deepEqual([false, false, true, true, false, false].map(closedAfter), [0, 0, 0, 0, 1, 0]);
+}
+checkTabletLayoutChange();
+
 async function checkStartup(){
   const shell = read("scripts/flash7-shell.js");
   const startup = shell.slice(0, shell.indexOf('    const SETTINGS_KEY'));

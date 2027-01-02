@@ -69,34 +69,26 @@
       return !!getFullscreenElement();
     }
 
-    function requestDocumentFullscreen(){
-      const root = document.documentElement;
-      if(!root) return Promise.resolve(false);
-      const fn = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+    // Resolves to whether the browser did it. Older browsers answer without a promise, and some have no full screen at all.
+    function callFullscreen(owner, fn){
       if(typeof fn !== "function") return Promise.resolve(false);
       try{
-        const ret = fn.call(root);
-        if(ret && typeof ret.then === "function"){
-          return ret.then(()=>true).catch(()=>false);
-        }
-        return Promise.resolve(true);
-      }catch(e){
+        const ret = fn.call(owner);
+        return ret && typeof ret.then === "function"
+          ? ret.then(()=>true).catch(()=>false)
+          : Promise.resolve(true);
+      }catch(_err){
         return Promise.resolve(false);
       }
     }
 
+    function requestDocumentFullscreen(){
+      const root = document.documentElement;
+      return callFullscreen(root, root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen));
+    }
+
     function exitDocumentFullscreen(){
-      const fn = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
-      if(typeof fn !== "function") return Promise.resolve(false);
-      try{
-        const ret = fn.call(document);
-        if(ret && typeof ret.then === "function"){
-          return ret.then(()=>true).catch(()=>false);
-        }
-        return Promise.resolve(true);
-      }catch(e){
-        return Promise.resolve(false);
-      }
+      return callFullscreen(document, document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen);
     }
 
     function isMobileImmersiveEnabled(){
@@ -230,9 +222,18 @@
       }
     }
 
+    // A phone starts without the control card.
+    function stowMobileControls(){
+      if(!isMobileLayout()) return;
+      hideControlsModal();
+      if(el.controlsCard) el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
+      if(el.controlsOverlay) el.controlsOverlay.classList.add("hidden");
+    }
+
     function applyTabletControlsLayout(){
       if(!el.controlsCard) return;
       const active = isTabletControlsLayout();
+      const wasActive = document.documentElement.classList.contains("tablet-controls-layout");
       document.documentElement.classList.toggle("tablet-controls-layout", active);
       document.documentElement.classList.toggle("tablet-controls-open", active && tabletControlsOpen);
       if(!active){
@@ -240,7 +241,8 @@
         el.controlsCard.classList.remove("tablet-collapsed");
         el.controlsCard.setAttribute("aria-expanded", "true");
         document.documentElement.classList.remove("tablet-controls-open");
-        resetControlsModesOnClose();
+        // A window on a computer can pass the tablet widths as well: there is no tablet panel to close, and a replay goes on.
+        if(wasActive) resetControlsModesOnClose();
         setTimeout(()=>{
           refreshChartLayout();
           redrawCharts();
@@ -316,9 +318,9 @@
         setTimeout(()=>{
           resizeGyroGl();
           if(gyroGl){
-            renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+            renderGyroGl();
           }
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroPreview();
           renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
           scheduleStatusMapRefresh();
           refreshChartLayout();
@@ -335,7 +337,7 @@
       applyMobileImmersiveMode(false);
       syncControlsToggleButtonsForSettings();
       syncStatusMapInteractionMode();
-      syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+      syncWelcomeConnectScreen();
       if(!active && !isMobileLayout()){
         hideMobileControlsPanel();
       }

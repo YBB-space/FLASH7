@@ -100,7 +100,7 @@
       return Math.sqrt((x * x) + (y * y) + (z * z));
     }
 
-    function getChartPlotBox(width, height){
+    function getChartPlotBox(width){
       return {
         left: Math.max(24, Math.min(32, Math.round(width * 0.058))),
         top: 4,
@@ -291,7 +291,7 @@
     // Axes for one value scale over the visible time window; returns the plot edges and value-to-pixel functions.
     function drawChartFrame(canvasId, size, indices, timeMeta, range){
       const {w:width, h:height, ctx} = size;
-      const plotBox = getChartPlotBox(width, height);
+      const plotBox = getChartPlotBox(width);
       const {plotLeft, plotTop, plotRight, plotBottom, plotWidth, plotHeight} = getChartPlotArea(width, height, plotBox);
       const yAxis = buildNiceTicks(range.min, range.max, height < 220 ? 4 : 5);
       const yMin = yAxis.min;
@@ -543,7 +543,7 @@
       const xMin = timeMeta ? timeMeta.min : 0;
       const xMax = timeMeta ? timeMeta.max : Math.max(1, indices.end - indices.start);
       const xSpan = (xMax - xMin) || 1;
-      const basePlotBox = getChartPlotBox(width, height);
+      const basePlotBox = getChartPlotBox(width);
       const plotBox = Object.assign({}, basePlotBox, {right:Math.max(basePlotBox.right, 44)});
       const {plotLeft, plotRight, plotBottom, plotWidth, plotHeight} = getChartPlotArea(width, height, plotBox);
       const xAxis = buildNiceTicks(xMin, xMax, width < 300 ? 3 : (width < 460 ? 4 : 5));
@@ -1767,10 +1767,14 @@
       isReplayDataSourceActive = (next === DATA_SOURCE_REPLAY);
       // Readings of a recording and of a connected board never fill in for each other.
       clearBoardReadings();
+      resetStageTelemetry();
       if(isReplayDataSourceActive){
         prepareReplayMissionRuntime();
       }else{
-        resetReplayMissionRuntime();
+        // The board must not go on with the trajectory, the charts and the rows of a recording. Played again, the
+        // recording is worked out anew up to its position.
+        resetReplayBuffers();
+        replayState.lastIndex = -1;
       }
       updateInspectionAccess();
       setButtonsFromState(currentSt, lockoutLatched, sequenceActive);
@@ -2657,7 +2661,7 @@
       scheduleReplayTick(nextDelayMs);
     }
 
-    function pauseReplayPlayback(opts){
+    function pauseReplayPlayback(){
       clearReplayTimer();
       resetReplayClock();
       resetReplayVirtualCountdownState();
@@ -2678,6 +2682,10 @@
         replayState.lastIndex = -1;
       }
       if(replayState.lastIndex < 0){
+        if(replayState.index > 0){
+          seekReplayToIndex(replayState.index - 1, true);
+          return;
+        }
         resetReplayBuffers();
       }
       setActiveDataSource(DATA_SOURCE_REPLAY);
@@ -2695,7 +2703,7 @@
       const shouldResume = !!resumePlayback;
       const taskToken = ++replaySeekTaskToken;
       replaySeekDisplayIndex = index;
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       setActiveDataSource(DATA_SOURCE_REPLAY);
       const currentIndex = replayState.lastIndex;
       if(currentIndex === index && replayState.index === index + 1){
@@ -2753,8 +2761,7 @@
           );
         }
       })().catch((err)=>{
-        if(taskToken !== replaySeekTaskToken) return;
-        
+        console.error("replay seek", err);
       }).finally(()=>{
         if(taskToken !== replaySeekTaskToken) return;
         setReplaySeekProcessingUi(false);
@@ -2936,7 +2943,7 @@
       const baseIndex = Math.max(0, launchIndex - 1);
       const baseFrame = replayState.samples[baseIndex] || launchFrame;
 
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       setActiveDataSource(DATA_SOURCE_REPLAY);
       resetReplayBuffers();
       replayState.index = launchIndex;
@@ -3215,7 +3222,7 @@
       if(!isVerifiedBoardTransportConnected()){
         setWelcomeConnectStatus("idle", "연결 대기중");
       }
-      syncWelcomeConnectScreen(isVerifiedBoardTransportConnected());
+      syncWelcomeConnectScreen();
     }
 
     function exitReplayMode(options){
@@ -3225,7 +3232,7 @@
       setReplayDockHidden(false);
       cancelReplaySeekProcessing();
       isReplayScreenActive = false;
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       sendBoardMissionSimControl(false).catch(()=>{});
       setActiveDataSource(DATA_SOURCE_LIVE);
       
@@ -3447,7 +3454,7 @@
       pressure:[
         "pressure_mpa", "pressurempa", "압력_mpa", "압력mpa", "pressure_v", "pressurev", "압력_v", "압력v", "pv",
         "airpressurepa", "airpressurekpa", "airpressurebar", "airpressure",
-        "pressurepa", "pressurekpa", "pressurebar", "pressure", "p"
+        "pressurepa", "pressurekpa", "pressurebar", "pressure", "p", "baro_pressure_mpa"
       ],
       gpsLat:[
         "gps_lat", "gpslat", "gpslatitude", "nav_lat", "latitude", "lat",
@@ -3485,7 +3492,9 @@
       loopMs:["loop_ms", "루프_ms", "lt"],
       hz:["hx_hz", "hz"],
       cpuUs:["cpu_us", "cpu", "ct"],
-      sw:["switch", "스위치", "s"],
+      batteryV:["battery_v"],
+      rssiDbm:["rssi_dbm"],
+      sw:["switch", "스위치", "s", "arm_effective", "arm"],
       swPhysical:["arm_physical", "armphysical", "physical_arm", "sp"],
       armLock:["arm_lock", "armlock", "al"],
       ic:["ign_ok", "점화_정상", "ic", "igniter"],
@@ -3497,9 +3506,24 @@
       tdMs:["td_ms", "tdms", "td"],
       elapsedMs:["elapsed_ms", "경과_ms", "elapsed"],
       relTimeSec:[
-        "rel_time_s", "상대시간_s", "reltime", "time_axis", "time", "times", "timesec", "timesecs", "timesseconds",
+        "rel_time_s", "상대시간_s", "elapsed_s", "경과_s", "reltime", "time_axis", "time", "times", "timesec", "timesecs", "timesseconds",
         "time_s", "time_sec", "time_seconds"
-      ]
+      ],
+      // Only the RAW sheet of a motor test report has this column, and only the one of a flight report the others below.
+      ignitionWindow:["유효추력_구간", "is_ignition_window"],
+      origin:["origin"],
+      deploymentState:["deployment_state"],
+      deploymentFlags:["deployment_flags"],
+      accelRawG:["flight_accel_raw_g"],
+      accelFilteredG:["coast_accel_filtered_g"],
+      fastVerticalSpeedMps:["fast_vertical_speed_mps"],
+      displayVerticalSpeedMps:["display_vertical_speed_mps"],
+      apogeeM:["recent_apogee_m"],
+      coastHoldMs:["coast_hold_ms"],
+      descentHoldMs:["descent_hold_ms"],
+      transitionReason:["transition_reason"],
+      transitionAtMs:["transition_at_ms"],
+      backupExecuted:["backup_executed"]
     });
     // A file without any of these columns cannot be replayed.
     const REPLAY_SIGNAL_COLUMNS = Object.freeze([
@@ -3540,6 +3564,7 @@
       return {
         has,
         cell,
+        isBlank:(row, key)=>String(cell(row, key) ?? "").trim() === "",
         headerOf,
         number:(row, key, fallback)=>replayToNumber(cell(row, key), fallback),
         binary:(row, key)=>replayToBinary(cell(row, key), 0)
@@ -3583,6 +3608,30 @@
       if(tsMs == null) return previousMs == null ? 0 : (previousMs + 100);
       return previousMs != null && tsMs <= previousMs ? previousMs + 1 : tsMs;
     }
+    // What the board recorded about the flight, as buildAvionicsRawRow wrote it; null for any other file.
+    function readReplayFlightRecord(table, row){
+      if(!table.has("deploymentState")) return null;
+      const number = (key)=>table.number(row, key, null);
+      const origin = String(table.cell(row, "origin") || "").trim().toLowerCase();
+      const reason = String(table.cell(row, "transitionReason") || "").trim().toUpperCase();
+      const reasonCode = FLIGHT_TRANSITION_REASON_NAMES.indexOf(reason);
+      return {
+        ...(origin ? {data_origin:origin === "avionics" ? "avionics" : "local"} : {}),
+        report_elapsed_ms:number("elapsedMs"),
+        deployment_state:number("deploymentState"),
+        deployment_flags:number("deploymentFlags"),
+        flight_accel_raw_g:number("accelRawG"),
+        flight_accel_filtered_g:number("accelFilteredG"),
+        flight_fast_vertical_speed_mps:number("fastVerticalSpeedMps"),
+        flight_display_vertical_speed_mps:number("displayVerticalSpeedMps"),
+        apogee_m:number("apogeeM"),
+        coast_hold_ms:number("coastHoldMs"),
+        descent_hold_ms:number("descentHoldMs"),
+        flight_transition_reason:reasonCode >= 0 ? reasonCode : replayToNumber(reason.replace("REASON_", ""), null),
+        flight_transition_at_ms:number("transitionAtMs"),
+        backup_executed:number("backupExecuted")
+      };
+    }
     // lastFinite carries the last usable value of a channel over a gap in the file.
     function buildReplaySample(table, row, signals, lastFinite){
       const hold = (key)=>{
@@ -3590,6 +3639,8 @@
         return lastFinite[key] ?? null;
       };
       const hasSpeed = signals.speedMps != null;
+      const phaseName = table.has("flightPhase") ? String(table.cell(row, "flightPhase") || "").trim().toUpperCase() : null;
+      const namedPhaseCode = FLIGHT_PHASE_CODE_NAMES.indexOf(phaseName);
       return {
         t:hold("t"),
         p:hold("p"),
@@ -3611,16 +3662,21 @@
         lt:table.number(row, "loopMs", 0),
         hz:table.number(row, "hz", 0),
         ct:table.number(row, "cpuUs", 0),
+        vbatt:table.number(row, "batteryV", null),
+        fl_rssi_dbm:table.number(row, "rssiDbm", null),
         s:table.binary(row, "sw"),
-        sp:table.has("swPhysical") ? table.binary(row, "swPhysical") : null,
-        al:table.has("armLock") ? table.binary(row, "armLock") : null,
+        sp:table.isBlank(row, "swPhysical") ? null : table.binary(row, "swPhysical"),
+        al:table.isBlank(row, "armLock") ? null : table.binary(row, "armLock"),
         ic:table.binary(row, "ic"),
         r:table.number(row, "relay", 0),
         gs:table.binary(row, "gs"),
         st:table.number(row, "state", 0),
-        flight_phase:table.has("flightPhase") ? String(table.cell(row, "flightPhase") || "").trim().toUpperCase() : null,
-        flight_phase_code:table.number(row, "flightPhaseCode", null),
-        td:table.has("tdMs") ? table.number(row, "tdMs", 0) : null
+        flight_phase:phaseName,
+        flight_phase_code:table.number(row, "flightPhaseCode", namedPhaseCode >= 0 ? namedPhaseCode : null),
+        td:table.has("tdMs") ? table.number(row, "tdMs", 0) : null,
+        ...(table.has("ignitionWindow")
+          ? {report_elapsed_ms:table.number(row, "elapsedMs", null), report_ignition_window:table.binary(row, "ignitionWindow")}
+          : readReplayFlightRecord(table, row))
       };
     }
 
@@ -3643,10 +3699,12 @@
       if(!samples.length){
         throw new Error("리플레이 가능한 샘플이 없습니다.");
       }
+      // The RAW sheet of a flight report begins with the launch.
+      if(table.has("deploymentState")) samples[0].sample.report_launch_row = 1;
       return samples;
     }
 
-    function replaySelectSheetPath(entries){
+    function replaySelectSheetPath(entries, wantedName = "raw"){
       const workbookXml = replayZipText(entries, "xl/workbook.xml");
       const relsXml = replayZipText(entries, "xl/_rels/workbook.xml.rels");
       let preferred = null;
@@ -3667,13 +3725,49 @@
           const name = String(sheet.getAttribute("name") || "").trim().toLowerCase();
           const path = rid ? relMap[rid] : null;
           if(path && !fallback) fallback = path;
-          if(path && (name === "raw" || name.indexOf("raw") >= 0)){
+          if(path && (name === wantedName || name.indexOf(wantedName) >= 0)){
             preferred = path;
           }
         });
-        if(!preferred) preferred = fallback;
+        if(!preferred && wantedName === "raw") preferred = fallback;
       }
       return preferred ? replayNormalizeZipPath(preferred) : null;
+    }
+
+    // The RAW sheet begins with the launch and has no alarms. So the events of the launch, which were a change from the row
+    // before it, and the alarms come back from the EVENT sheet. Both are found by their flight time.
+    function replayRestoreReportEvents(entries, sharedStrings, samples){
+      const launchRow = samples[0].sample;
+      const path = launchRow.report_launch_row ? replaySelectSheetPath(entries, "event") : null;
+      if(!path) return;
+      const missionRow = samples.map((entry)=>entry.sample).find((sample)=>sample.st === 3 && sample.td >= 0);
+      const launchMs = missionRow ? missionRow.report_elapsed_ms - missionRow.td : launchRow.report_elapsed_ms;
+      for(const [, tPlus, tag, cell] of replayReadSheetRows(replayZipText(entries, path), sharedStrings)){
+        const time = /^T\+(\d+):(\d+\.\d+)$/.exec(tPlus || "");
+        if(!time) continue;
+        const elapsedMs = launchMs + Number(time[1]) * 60000 + Number(time[2]) * 1000;
+        const entry = samples.find(({sample})=>sample.report_elapsed_ms != null && sample.report_elapsed_ms >= elapsedMs - 1);
+        if(!entry) continue;
+        const {sample} = entry, text = String(cell || ""), split = text.indexOf(": ");
+        if(sample === launchRow) (sample.report_launch_events ||= []).push([tag, text]);
+        if(tag === "MISSION_ALARM") (sample.mission_alarm_events ||= []).push({title:text.slice(0, Math.max(0, split)), message:text.slice(split < 0 ? 0 : split + 2)});
+      }
+    }
+
+    // What the RAW sheet of a motor test does not have: the log, and the ignition delay that the board measured itself.
+    function replayRestoreMotorTest(entries, sharedStrings, samples){
+      const records = samples.map((entry)=>entry.sample);
+      if(records[0].report_ignition_window == null) return;
+      const readSheet = (name)=>{
+        const path = replaySelectSheetPath(entries, name);
+        return path ? replayReadSheetRows(replayZipText(entries, path), sharedStrings) : [];
+      };
+      records[0].report_log = readSheet("event").slice(1).map((row)=>[0, 1, 2].map((column)=>String(row[column] ?? "")));
+      const [header = [], summary = []] = readSheet("ign_summary");
+      const delaySec = replayToNumber(summary[replayFindHeaderIndex(header, ["점화_지연_s", "ignition_delay_s"])], null);
+      if(delaySec == null) return;
+      records.filter((sample)=>sample.report_ignition_window)
+        .forEach((sample)=>Object.assign(sample, {ignition_delay_ms:delaySec * 1000, ignition_delay_valid:1}));
     }
 
     async function parseReplayXlsx(file){
@@ -3698,7 +3792,11 @@
           if(!sheetXml) continue;
           const rows = replayReadSheetRows(sheetXml, sharedStrings);
           const samples = replayBuildSamples(rows);
-          if(samples.length) return samples;
+          if(samples.length){
+            replayRestoreReportEvents(entries, sharedStrings, samples);
+            replayRestoreMotorTest(entries, sharedStrings, samples);
+            return samples;
+          }
         }catch(err){
           lastErr = err;
         }
@@ -4282,7 +4380,7 @@
     function decodeReplaySamplePayload(dv, payloadOffset, headerTsMs, recVersion, recType, payloadSize){
       if((recVersion === 1 || recVersion === 0) &&
                  (recType === 1 || recType === 0) &&
-                 payloadSize >= REPLAY_BIN_SAMPLE_PAYLOAD_BYTES) return decodeReplayLegacySample(dv, payloadOffset, headerTsMs);
+                 payloadSize >= REPLAY_BIN_SAMPLE_PAYLOAD_BYTES) return decodeReplayLegacySample(dv, payloadOffset);
       if(recVersion === 5 && recType === 1 && payloadSize >= REPLAY_BIN_SAMPLE_V5_PAYLOAD_BYTES) return decodeReplayV5Sample(dv, payloadOffset, headerTsMs);
       if((recVersion === 4 || recVersion === 6) &&
                  recType === 1 &&
@@ -4294,7 +4392,7 @@
       return null;
     }
 
-    function decodeReplayLegacySample(dv, payloadOffset, headerTsMs){
+    function decodeReplayLegacySample(dv, payloadOffset){
       const base = payloadOffset;
       const sample = {
         t: dv.getFloat32(base + 0, true),
@@ -4396,6 +4494,8 @@
       sample.gps_lat = gpsLatE7 === -2147483648 ? null : (gpsLatE7 / 10000000);
       sample.gps_lon = gpsLonE7 === -2147483648 ? null : (gpsLonE7 / 10000000);
       sample.gps_alt = gpsAltCm === -2147483648 ? null : (gpsAltCm / 100);
+      // Earlier versions of this app saved a missing position as 0, 0 at 0 m.
+      if(gpsLatE7 === 0 && gpsLonE7 === 0) sample.gps_lat = sample.gps_lon = sample.gps_alt = null;
       sample.gps_age_ms = dv.getUint16(base + 64, true);
       sample.gps_fix = (gpsFlags >>> 0) & 1;
       sample.gps_seen = (gpsFlags >>> 1) & 1;
@@ -4526,7 +4626,7 @@
         }
         prevRawTs = rawTsMs;
 
-        if(!isFinite(Number(sample.alt_m))){
+        if(optionalNumber(sample.alt_m) == null){
           const pressureMpa = replayNormalizePressureMpaForAltitude(sample.p);
           if(isFinite(pressureMpa)){
             if(!isFinite(originPressureMpa) || !(originPressureMpa > 0)){
@@ -5110,9 +5210,17 @@
           gy: asFiniteOrNull(sample.gy),
           gz: asFiniteOrNull(sample.gz),
           lt: asFiniteOrNull(sample.lt),
-          elapsed: relMs,
+          // A reopened report keeps its own clock: samples may have arrived later than they were measured.
+          elapsed: asFiniteOrNull(sample.report_elapsed_ms) ?? relMs,
+          report_launch_row:sample.report_launch_row ? 1 : 0,
+          report_launch_events:sample.report_launch_events || null,
+          report_log:sample.report_log || null,
+          ignition_delay_ms:asFiniteOrNull(sample.ignition_delay_ms),
+          ignition_delay_valid:sample.ignition_delay_valid ? 1 : 0,
           hz: asFiniteOrNull(sample.hz),
           ct: asFiniteOrNull(sample.ct),
+          battery_v: readBatteryVoltage(sample),
+          rssi_dbm: readLinkRssiDbm(sample),
           s: asFiniteOrNull(sample.s),
           sp: asFiniteOrNull(sample.sp ?? sample.arm_physical),
           al: asFiniteOrNull(sample.al ?? sample.arm_lock),
@@ -5289,8 +5397,7 @@
       });
       const altitudeMValues = source.map((frame)=>{
         const sample = frame && frame.sample;
-        const altitudeM = Number(sample && sample.alt_m);
-        return isFinite(altitudeM) ? altitudeM : NaN;
+        return optionalNumber(sample && sample.alt_m) ?? NaN;
       });
       const finiteAltitudes = altitudeMValues.filter((value)=>isFinite(value));
       if(finiteAltitudes.length < 3) return source;
@@ -5306,6 +5413,28 @@
           : null;
       });
       return source;
+    }
+
+    // Exponential smoothing along the recording (direction 1) or back (-1). Both together leave no delay.
+    function smoothReplaySpeedPass(values, timeMsValues, smoothingTimeMs, direction){
+      const count = values.length;
+      const smoothed = new Float64Array(count).fill(NaN);
+      let previousValue = NaN;
+      let previousTimeMs = NaN;
+      for(let i = direction > 0 ? 0 : count - 1; i >= 0 && i < count; i += direction){
+        const value = Number(values[i]);
+        const timeMs = Number(timeMsValues[i]);
+        if(!isFinite(value) || !isFinite(timeMs)) continue;
+        if(!isFinite(previousValue)){
+          previousValue = value;
+        }else{
+          const dtMs = Math.max(1, (timeMs - previousTimeMs) * direction);
+          previousValue += (value - previousValue) * (1 - Math.exp(-dtMs / smoothingTimeMs));
+        }
+        smoothed[i] = previousValue;
+        previousTimeMs = timeMs;
+      }
+      return smoothed;
     }
 
     function deriveAltitudeSpeedSeries(timeMsValues, altitudeMValues, windowMs = 700){
@@ -5385,42 +5514,8 @@
       }
 
       const smoothingTimeMs = Math.max(240, Number(windowMs) * 0.5);
-      const forward = new Float64Array(count);
-      const backward = new Float64Array(count);
-      forward.fill(NaN);
-      backward.fill(NaN);
-      let previousValue = NaN;
-      let previousTimeMs = NaN;
-      for(let i = 0; i < count; i++){
-        const value = Number(result[i]);
-        const timeMs = Number(timeMsValues[i]);
-        if(!isFinite(value) || !isFinite(timeMs)) continue;
-        if(!isFinite(previousValue)){
-          previousValue = value;
-        }else{
-          const dtMs = Math.max(1, timeMs - previousTimeMs);
-          const alpha = 1 - Math.exp(-dtMs / smoothingTimeMs);
-          previousValue += (value - previousValue) * alpha;
-        }
-        forward[i] = previousValue;
-        previousTimeMs = timeMs;
-      }
-      previousValue = NaN;
-      previousTimeMs = NaN;
-      for(let i = count - 1; i >= 0; i--){
-        const value = Number(result[i]);
-        const timeMs = Number(timeMsValues[i]);
-        if(!isFinite(value) || !isFinite(timeMs)) continue;
-        if(!isFinite(previousValue)){
-          previousValue = value;
-        }else{
-          const dtMs = Math.max(1, previousTimeMs - timeMs);
-          const alpha = 1 - Math.exp(-dtMs / smoothingTimeMs);
-          previousValue += (value - previousValue) * alpha;
-        }
-        backward[i] = previousValue;
-        previousTimeMs = timeMs;
-      }
+      const forward = smoothReplaySpeedPass(result, timeMsValues, smoothingTimeMs, 1);
+      const backward = smoothReplaySpeedPass(result, timeMsValues, smoothingTimeMs, -1);
       for(let i = 0; i < count; i++){
         const a = forward[i];
         const b = backward[i];

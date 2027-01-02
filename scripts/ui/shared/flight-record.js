@@ -99,7 +99,7 @@ function hasRocketLeftPad(){
 // Collects those values from a telemetry sample. Two-stage missions report their ejections through stage 1.
 function recordFlightTelemetry(data, motionData, {now, st, phaseInfo, altitudeM, speedMps}){
   const finite = value=>value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
-  const singleStage = isSingleStageMission(), signals = (stageTelemetryModeActive && stageTelemetryStore[1].data) || data;
+  const singleStage = isSingleStageMission(), signals = getEjectionTelemetry(data);
   const report = readEjectionReport(signals), channel = parachuteDeployLatched ? parachuteDeployChannel : 0;
   const phase = phaseInfo ? FLIGHT_PHASE_CODE_NAMES.indexOf(phaseInfo.phase) : -1;
   const reportedRate = readTelemetryVerticalSpeedMps(motionData);

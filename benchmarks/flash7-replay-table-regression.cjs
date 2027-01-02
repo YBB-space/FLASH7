@@ -5,7 +5,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "scripts", "flash7-charts-replay.js"), "utf8");
-const context = vm.createContext({pressureVoltToMpa:(volt)=>volt * 10});
+const PHASES = ["PRE_FLIGHT", "POWERED_FLIGHT", "COASTING", "DESCENT", "LANDED"];
+const context = vm.createContext({pressureVoltToMpa:(volt)=>volt * 10, FLIGHT_PHASE_CODE_NAMES:PHASES, FLIGHT_TRANSITION_REASON_NAMES:["NONE", "LAUNCH_ACCEL"]});
 vm.runInContext(source.slice(
   source.indexOf("function replayNormalizeHeader"),
   source.indexOf("function replaySelectSheetPath")
@@ -63,13 +64,25 @@ assert.deepEqual([bare.sp, bare.al, bare.td, bare.flight_phase, bare.flight_phas
 const board = samplesOf([["elapsed_ms", "thrust", "arm_physical", "arm_lock", "td_ms", "flight_phase", "flight_phase_code"], [0, 1, "on", "off", 5, " coasting ", 2]])[0];
 assert.deepEqual([board.sp, board.al, board.td, board.flight_phase, board.flight_phase_code], [1, 0, 5, "COASTING", 2]);
 
+assert.ok(!("deployment_state" in board) && !("report_launch_row" in board), "other files hold no flight record");
+// A name alone gives the phase number too, and an empty switch cell is not a switch that is off.
+const named = samplesOf([["elapsed_ms", "altitude_m", "arm_physical", "ARM", "flight_phase"], [0, 1, "", 1, "LANDED"], [1, 1, 0, 0, "?"]]);
+assert.deepEqual(named.map((sample)=>[sample.flight_phase_code, sample.sp, sample.s]), [[4, null, 1], [null, 0, 0]]);
+// The RAW sheet of a flight report: ejection, origin and the last phase change come back.
+const flown = samplesOf([
+  ["경과_ms", "ORIGIN", "BARO_ALTITUDE_RAW_M", "BARO_PRESSURE_MPA", "ARM_EFFECTIVE", "FLIGHT_PHASE", "DEPLOYMENT_STATE", "DEPLOYMENT_FLAGS", "TRANSITION_REASON", "RECENT_APOGEE_M"],
+  [40, "AVIONICS", 5, .1, 1, "POWERED_FLIGHT", 0, 0, "LAUNCH_ACCEL", ""], [90, "LOCAL", 9, "", 0, "DESCENT", 3, 64, "REASON_9", 9]
+]);
+assert.deepEqual(flown.map((sample)=>[sample.report_launch_row, sample.report_elapsed_ms, sample.data_origin, sample.p, sample.s, sample.flight_phase_code, sample.deployment_state, sample.deployment_flags, sample.flight_transition_reason, sample.apogee_m]),
+  [[1, 40, "avionics", .1, 1, 1, 0, 0, 1, null], [null, 90, "local", .1, 0, 3, 3, 64, 9, 9]].map((row)=>row.map((value, index)=>index === 0 && value === null ? undefined : value)));
+
 assert.throws(()=>build([]), /시트에 데이터가 없습니다/);
 assert.throws(()=>build([["foo", "bar"], [1, 2]]), /리플레이 컬럼을 찾지 못했습니다/);
 assert.throws(()=>build([["time_s", "thrust"], [1, ""]]), /리플레이 가능한 샘플이 없습니다/);
 
 // What kind of record it is: a thrust test stays a thrust test, an old flight file without phases is still a flight.
 const between = (start, end)=>source.slice(source.indexOf(start), source.indexOf(end));
-const judge = vm.createContext({FLIGHT_PHASE_CODE_NAMES:["PRE_FLIGHT", "POWERED_FLIGHT", "COASTING", "DESCENT", "LANDED"], REPLAY_SEQUENCE_STATE_TPLUS:3, replayState:{samples:[]}});
+const judge = vm.createContext({FLIGHT_PHASE_CODE_NAMES:PHASES, REPLAY_SEQUENCE_STATE_TPLUS:3, replayState:{samples:[]}});
 vm.runInContext(between("const REPLAY_FLIGHT_ALTITUDE_M", "function parseReplayRecordingStartMs") + between("function findReplayLaunchTimeMs", "function findReplayLaunchIndex"), judge);
 const kindOf = (rows)=>judge.inferReplayDataMode(build(rows));
 assert.equal(kindOf([["time_s", "thrust"], [0, 1], [.1, 200], [.2, 300]]), "daq");
@@ -87,4 +100,4 @@ assert.equal(launchOf([1000, {td:-5000}], [2000, {td:-4000}]), 6000);
 assert.ok(Number.isNaN(launchOf([1000, {td:null, st:null, flight_phase_code:null}])));
 assert.ok(Number.isNaN(launchOf()));
 
-console.log("Replay table regression: PASS (header search, units, time, gaps, missing channels, kind of record, launch time)");
+console.log("Replay table regression: PASS (header search, units, time, gaps, missing channels, saved flight reports, kind of record, launch time)");

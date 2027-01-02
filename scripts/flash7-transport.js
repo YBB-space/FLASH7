@@ -1210,7 +1210,7 @@
         return false;
       }finally{
         serialConnectBusy = false;
-        syncWelcomeConnectScreen(serialConnected);
+        syncWelcomeConnectScreen();
       }
     }
 

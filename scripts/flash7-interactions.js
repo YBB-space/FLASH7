@@ -241,7 +241,7 @@
         showToast(t("inspectionRequiredToast"), "notice");
         return;
       }
-      showSequenceStorageGuardToast(false);
+      showSequenceStorageGuardToast();
       if(lpTimer){ clearInterval(lpTimer); lpTimer=null; }
       releaseLongPressPointerCapture();
       resetLongPressVisual();
@@ -300,7 +300,7 @@
         return;
       }
       if(!el.longPressBtn || !longPressSpinnerEl || lpTimer) return;
-      showSequenceStorageGuardToast(false);
+      showSequenceStorageGuardToast();
       userWaitingLocal=true;
       missionStandbyUiActive=false;
       lpStart=Date.now();

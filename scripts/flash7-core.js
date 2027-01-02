@@ -1122,6 +1122,11 @@ if (typeof window !== "undefined") {
         vz + (w * tz) + (x * ty) - (y * tx)
       ];
     }
+    // Smallest turn between two normalized attitudes.
+    function quatAngleRad(a, b){
+      const dot = Math.abs((a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]) + (a[3] * b[3]));
+      return 2 * Math.acos(clampLocal(dot, -1, 1));
+    }
     function quatFromRenderEuler(pitchDeg, yawDeg, rollDeg){
       const qX = quatFromAxisAngle([1,0,0], (Number(rollDeg) || 0) * DEG_TO_RAD);
       const qY = quatFromAxisAngle([0,1,0], (Number(pitchDeg) || 0) * DEG_TO_RAD);
@@ -1194,11 +1199,7 @@ if (typeof window !== "undefined") {
       );
       if(smooth && gyroUiAttitudeReady){
         const current = quatNormalize(gyroUiAttitudeQuat);
-        const dot = Math.abs(
-          (current[0] * target[0]) + (current[1] * target[1]) +
-          (current[2] * target[2]) + (current[3] * target[3])
-        );
-        const angleDeg = 2 * Math.acos(clampLocal(dot, -1, 1)) * RAD_TO_DEG;
+        const angleDeg = quatAngleRad(current, target) * RAD_TO_DEG;
         const response = angleDeg > 35 ? 0.58 : (angleDeg > 8 ? 0.38 : 0.24);
         gyroUiAttitudeQuat = quatSlerpShortest(current, target, response);
       }else{
@@ -1485,10 +1486,10 @@ if (typeof window !== "undefined") {
         if(mesh && applyGyroRocketMeshToGl(mesh)){
           applyGyroRecoveryMesh(mesh,profile.key);
           target.loadedRocketKey=profile.key;
-          renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+          renderGyroGl();
         }else{
           target.failedRocketKey=profile.key;
-          if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")) renderGyroGl(gyroPitchDeg,gyroYawDeg,gyroRollDeg);
+          if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")) renderGyroGl();
         }
       });
     }
@@ -1649,23 +1650,14 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           bottom = Math.max(0, Math.round(window.innerHeight - rect.bottom));
         }
       }
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-left", left + "px");
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-top", top + "px");
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-right", right + "px");
-      el.gyro3dViewport.style.setProperty("--gyro3d-expand-bottom", bottom + "px");
-      el.gyro3dViewport.style.setProperty("position", "fixed", "important");
-      el.gyro3dViewport.style.setProperty("left", left + "px", "important");
-      el.gyro3dViewport.style.setProperty("top", top + "px", "important");
-      el.gyro3dViewport.style.setProperty("right", right + "px", "important");
-      el.gyro3dViewport.style.setProperty("bottom", bottom + "px", "important");
-      el.gyro3dViewport.style.setProperty("width", "auto", "important");
-      el.gyro3dViewport.style.setProperty("height", "auto", "important");
-      el.gyro3dViewport.style.setProperty("z-index", "4200", "important");
-      el.gyro3dViewport.style.setProperty("border-radius", "0", "important");
-      el.gyro3dViewport.style.setProperty("cursor", "grab", "important");
-
-      let hudLeft = window.innerWidth <= 900 ? 12 : 14;
-      el.gyro3dViewport.style.setProperty("--gyro3d-hud-left", hudLeft + "px");
+      const {style} = el.gyro3dViewport;
+      for(const [side, value] of Object.entries({left, top, right, bottom})){
+        style.setProperty("--gyro3d-expand-" + side, value + "px");
+        style.setProperty(side, value + "px", "important");
+      }
+      const fixed = {position:"fixed", width:"auto", height:"auto", "z-index":"4200", "border-radius":"0", cursor:"grab"};
+      for(const [name, value] of Object.entries(fixed)) style.setProperty(name, value, "important");
+      style.setProperty("--gyro3d-hud-left", (window.innerWidth <= 900 ? 12 : 14) + "px");
     }
     function syncGyroExpandButton(){
       if(!el.gyro3dExpandBtn) return;
@@ -1693,35 +1685,16 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         gyroViewportExpandedAt = Date.now();
         gyroViewportLastTapAt = 0;
         gyroSceneView.userAdjusted = true;
-        el.gyro3dViewport.style.setProperty("position", "fixed", "important");
-        el.gyro3dViewport.style.setProperty("left", "0px", "important");
-        el.gyro3dViewport.style.setProperty("top", "0px", "important");
-        el.gyro3dViewport.style.setProperty("right", "0px", "important");
-        el.gyro3dViewport.style.setProperty("bottom", "0px", "important");
-        el.gyro3dViewport.style.setProperty("width", "auto", "important");
-        el.gyro3dViewport.style.setProperty("height", "auto", "important");
-        el.gyro3dViewport.style.setProperty("z-index", "4200", "important");
-        el.gyro3dViewport.style.setProperty("border-radius", "0", "important");
         updateGyroExpandedViewportBounds();
         syncExpandedHud();
       }else{
         gyroViewportExpandedAt = 0;
         gyroViewportLastTapAt = 0;
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-left");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-top");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-right");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-expand-bottom");
-        el.gyro3dViewport.style.removeProperty("--gyro3d-hud-left");
-        el.gyro3dViewport.style.removeProperty("position");
-        el.gyro3dViewport.style.removeProperty("left");
-        el.gyro3dViewport.style.removeProperty("top");
-        el.gyro3dViewport.style.removeProperty("right");
-        el.gyro3dViewport.style.removeProperty("bottom");
-        el.gyro3dViewport.style.removeProperty("width");
-        el.gyro3dViewport.style.removeProperty("height");
-        el.gyro3dViewport.style.removeProperty("z-index");
-        el.gyro3dViewport.style.removeProperty("border-radius");
-        el.gyro3dViewport.style.removeProperty("cursor");
+        // Everything that updateGyroExpandedViewportBounds sets.
+        for(const name of [
+          "--gyro3d-expand-left", "--gyro3d-expand-top", "--gyro3d-expand-right", "--gyro3d-expand-bottom", "--gyro3d-hud-left",
+          "position", "left", "top", "right", "bottom", "width", "height", "z-index", "border-radius", "cursor"
+        ]) el.gyro3dViewport.style.removeProperty(name);
         restoreGyroViewportFromBody();
       }
       if(!next){
@@ -2310,7 +2283,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
       bindGyroViewportInteractions();
       resizeGyroGl();
-      renderGyroGl(0,0,0);
+      renderGyroGl();
       syncGyroRocketMesh();
     }
 
@@ -2590,6 +2563,10 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         if(isFinite(value)) return value;
       }
       return NaN;
+    }
+    // A field that the sender left out, or sent as text, stays empty instead of turning into zero.
+    function optionalNumber(value){
+      return value != null && isFinite(Number(value)) ? Number(value) : null;
     }
     function readGyroFusionBaroAltitude(data){
       if(!data || typeof data !== "object") return NaN;
@@ -3456,11 +3433,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
         );
         const current = quatNormalize(gyroAttitudeQuat);
         const target = quatNormalize(targetQuat);
-        const dot = Math.abs(
-          (current[0] * target[0]) + (current[1] * target[1]) +
-          (current[2] * target[2]) + (current[3] * target[3])
-        );
-        const angleRad = 2 * Math.acos(clampLocal(dot, -1, 1));
+        const angleRad = quatAngleRad(current, target);
         const lowMotion = rateMagDps < 5;
         const maxStepDeg = lowMotion
           ? 1.5
@@ -3823,10 +3796,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       }
     }
 
-    function renderGyroGl(pitchDeg, yawDeg, rollDeg){
+    function renderGyroGl(){
       if(!gyroGl) return;
       syncGyroRocketMesh();
-      yawDeg = getGyroDisplayYawDeg(yawDeg);
       resizeGyroGl();
       if(el.gyro3dViewport?.classList.contains("is-welcome-preview-mounted")){
         renderWelcomeVehiclePreview();
@@ -4406,7 +4378,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       ctx.closePath();
     }
 
-    function renderGyroPreview(pitchDeg, yawDeg, rollDeg){
+    function renderGyroPreview(){
       if(!el.gyroGlPreview || !el.gyroGl) return;
       if(el.gyroGlPreview === el.gyroGl) return;
       if(!isFlightModeUi() && !isPhoneLandscapeLayout()) return;
@@ -4485,9 +4457,9 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       const draw=time=>{
         liveGyroRenderRaf = 0;
         if(document.hidden) return;
-        if(claimGyroSceneFrame(time)) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        if(claimGyroSceneFrame(time)) renderGyroGl();
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview();
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         updateLauncherPitchAngle(getGyroDisplayPitchDeg());
         if(gyroGl&&getGyroPreviewMode()==="3d"&&Date.now()<gyroSceneMotionUntil)liveGyroRenderRaf=requestAnimationFrame(draw);
@@ -4505,17 +4477,17 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           return !!(state && state.points && state.points.length);
         });
         if(retainedTrajectory){
-          if(gyroGl) renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          if(gyroGl) renderGyroGl();
           renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-          renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroPreview();
           renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
           return;
         }
         resetGyroAttitudeState();
         if(!gyroSceneView.userAdjusted) resetGyroCameraPose(true);
-        if(gyroGl) renderGyroGl(0, 0, 0);
+        if(gyroGl) renderGyroGl();
         renderNavBall(0, 0, 0);
-        renderGyroPreview(0, 0, 0);
+        renderGyroPreview();
         renderNavBallPreview(0, 0, 0);
       });
     }
@@ -4766,6 +4738,12 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
       1:createStageTelemetryState(1),
       2:createStageTelemetryState(2)
     };
+    // Each sample is laid over the one before it. After a change between board, simulation and replay that would keep
+    // the battery, the switches and the speed of the other source.
+    function resetStageTelemetry(){
+      stageTelemetryStore[1] = createStageTelemetryState(1);
+      stageTelemetryStore[2] = createStageTelemetryState(2);
+    }
     let stageTelemetryModeActive = false;
     let dashboardTelemetryStageId = 1;
     let cameraHudActiveStageId = 1;

@@ -32,7 +32,7 @@
       replayRecentFileSelections = replayRecentFileSelections.slice(0, 8);
     }
     function clearLoadedReplay(){
-      pauseReplayPlayback({silent:true});
+      pauseReplayPlayback();
       setActiveDataSource(DATA_SOURCE_LIVE);
       replayState.samples = [];
       replayState.fileName = "";
@@ -78,7 +78,7 @@
         const selection = buildSynchronizedReplaySelection(parsedEntries);
         const samples = selection.samples;
         const replayDataMode = inferReplayDataMode(samples) || "flight";
-        pauseReplayPlayback({silent:true});
+        pauseReplayPlayback();
         setActiveDataSource(DATA_SOURCE_LIVE);
         replayState.samples = samples;
         replayState.fileName = files.map((file)=>file.name).join(" + ");
@@ -2767,9 +2767,9 @@
           "success",
           {key:"gyro-zero-result"}
         );
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroGl();
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview();
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         setOverlayVisible(el.gyroZeroOverlay, false);
       }catch(err){
@@ -2795,9 +2795,9 @@
           return;
         }
         showToast(t("gyroZeroDoneToast"), "success");
-        renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroGl();
         renderNavBall(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
-        renderGyroPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+        renderGyroPreview();
         renderNavBallPreview(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
         return;
       }
@@ -4265,7 +4265,7 @@
           uiSettings.gyroPreview = normalizeGyroPreviewMode(el.gyroPreviewSelect.value || "3d");
           saveSettings();
           applySettingsToUI();
-          renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+          renderGyroGl();
         });
       }
       if(el.mobileHudPreviewToggle){
@@ -4592,17 +4592,9 @@
         syncDesktopGyroPreviewMount();
         syncCameraMapPreviewMount();
         syncMobileMapPreviewMount();
-        if(isMobileLayout()){
-          hideControlsModal();
-          if(el.controlsCard){
-            el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
-          }
-          if(el.controlsOverlay){
-            el.controlsOverlay.classList.add("hidden");
-          }
-        }
+        stowMobileControls();
         updateNavActionState();
-        syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+        syncWelcomeConnectScreen();
       });
       syncChartHeightToControls(0);
       setTimeout(()=>syncChartHeightToControls(1), 180);
@@ -4637,7 +4629,7 @@
       if(appScope) appScope.add(stopPollLoop);
       updateData().finally(()=>{ pollLoop(); });
       updateSerialPill();
-      syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+      syncWelcomeConnectScreen();
       updateMissionEditLockUI();
       bootBeacon("net_bootstrap_done");
 
@@ -4733,15 +4725,7 @@
       initMissionOperations(appScope);
       applyTabletControlsLayout();
       applyPhoneLandscapeLayout();
-      if(isMobileLayout()){
-        hideControlsModal();
-        if(el.controlsCard){
-          el.controlsCard.classList.add(CONTROLS_MOBILE_CLASS);
-        }
-        if(el.controlsOverlay){
-          el.controlsOverlay.classList.add("hidden");
-        }
-      }
+      stowMobileControls();
       updateNavActionState();
       bindAbortAndForceSlide();
 

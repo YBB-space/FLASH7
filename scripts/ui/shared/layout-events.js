@@ -22,12 +22,12 @@ function bindPlatformLayoutEvents(scope){
     syncMobileMapPreviewMount();
     if(gyroGl){
       resizeGyroGl();
-      renderGyroGl(gyroPitchDeg, gyroYawDeg, gyroRollDeg);
+      renderGyroGl();
     }
     refreshChartLayout();
     scheduleStatusMapRefresh();
     renderChipTempModal();
-    syncWelcomeConnectScreen(connOk || serialConnected || wsConnected);
+    syncWelcomeConnectScreen();
   }
 
   function scheduleLayout(){

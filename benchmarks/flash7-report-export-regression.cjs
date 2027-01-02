@@ -7,6 +7,8 @@ const vm = require("node:vm");
 const read = (file)=>fs.readFileSync(path.join(__dirname, "..", "scripts", file), "utf8");
 const coreSource = read("flash7-core.js");
 const reportSource = read("flash7-report.js");
+const telemetrySource = read("flash7-telemetry.js");
+const textSource = read("flash7-i18n.js");
 const replaySource = read("flash7-charts-replay.js");
 const functionOf = (source, name)=>source.match(new RegExp("^    function " + name + "\\([\\s\\S]*?^    \\}\\n", "m"))[0];
 const coreConstants = [...coreSource.matchAll(/^    const ((?:GYRO_(?:FUSION|LOCAL|IMU|ABSOLUTE)|DEG_TO)\w*) = [\s\S]*?;$/gm)].map((match)=>match[0]);
@@ -34,6 +36,7 @@ const context = vm.createContext({
   t:(key)=>key,
   isFlightModeUi:()=>false,
   isSingleStageMission:()=>true,
+  flightRecordSource:()=>"live",
   missionAlarmSignalsPrimaryDeployment:()=>false,
   missionAlarmSignalsSecondaryDeployment:()=>false,
   getStorageExportDigits:()=>3,
@@ -45,10 +48,15 @@ const context = vm.createContext({
 vm.runInContext([
   ...coreConstants,
   read("ui/shared/flight-record.js").match(/^const FLIGHT_RECORD = [\s\S]*?^\}\);/m)[0],
-  ...["clampLocal", "firstFiniteNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
+  read("ui/shared/flight-record.js").match(/^function calculateFlightMach\([\s\S]*?^\}/m)[0],
+  ...["clampLocal", "firstFiniteNumber", "optionalNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
   ...["normalizeDecimalDigits", "roundFixedNumber"].map((name)=>functionOf(read("flash7-shell.js"), name)),
   coreSource.slice(coreSource.indexOf("function getModelRocketHorizontalRangeLimitM"), coreSource.indexOf("const SIM_SAMPLE_HZ")),
-  replaySource.slice(replaySource.indexOf("function isotonicAltitudeRegression")),
+  ...["normalizeMissionAlarmTitle", "normalizeMissionAlarmMessage"].map((name)=>functionOf(read("flash7-mission.js"), name)),
+  ...["readBatteryVoltage", "readLinkRssiDbm"].map((name)=>functionOf(telemetrySource, name)),
+  replaySource.slice(replaySource.indexOf("function replayNormalizeHeader"), replaySource.indexOf("function replaySelectSheetPath")),
+  functionOf(replaySource, "replayRestoreReportEvents"),
+  replaySource.slice(replaySource.indexOf("function buildReplayExportRows")),
   reportSource
 ].join("\n"), context);
 Object.assign(context, {
@@ -107,7 +115,7 @@ assert.match(workbook.type, /spreadsheetml/);
 assert.deepEqual(workbook.content.sheets.map((entry)=>entry.name), ["INFO", "FLIGHT_RECORD", "TRAJECTORY_3D", "EVENT", "RECOVERY", "RAW"]);
 const [flightHeader, ...flightRows] = sheet(workbook, "FLIGHT_RECORD");
 const [rawHeader, ...rawRows] = sheet(workbook, "RAW");
-assert.deepEqual(flightHeader.slice(0, 8), ["hdrElapsedMs", "hdrFlightPhase", "hdrAltitudeM", "FLIGHT_ACCEL_G", "SPEED_MPS", "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis"]);
+assert.deepEqual(flightHeader.slice(0, 8), ["hdrElapsedS", "hdrFlightPhase", "hdrAltitudeM", "FLIGHT_ACCEL_G", "SPEED_MPS", "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis"]);
 assert.ok(flightRows.every((row)=>row.length === flightHeader.length) && rawRows.every((row)=>row.length === rawHeader.length));
 assert.equal(flightRows.length, rawRows.length);
 rawRows.forEach((raw, index)=>{
@@ -223,8 +231,80 @@ assert.equal(context.getReportSpeedLimits(140), context.getReportSpeedLimits(0),
   assert.match(check({flags:1 << 6}).values[0], /Main 출력 실패/);
   assert.equal(check({drogueAfterSec:null, mainM:-1}).verdicts, "확인 불가,확인 불가,충족,확인 불가,충족");
   assert.equal(check({peakM:300, openM:100, mainM:100}).verdicts.split(",")[0], "해당 없음", "a low flight needs one parachute");
-  assert.equal(run("docx", fly()).content.report.recoveryRows.length, 6);
-  const twoStage = {isSingleStageMission:()=>false};
+  const {report} = run("docx", fly()).content;
+  assert.equal(report.recoveryRows.length, 6);
+  // Both ejection tables are filled in. The rocket falls for one second before the Drogue, then under an open Main.
+  const cells = (rows)=>rows.slice(1).map((row)=>row[1]), numbersIn = (text)=>text.match(/[\d.,]+/g).map((part)=>Number(part.replace(",", "")));
+  assert.deepEqual(report.stageRows.map((row)=>row[0]), ["항목", "시점", "고도", "하강 속도"]);
+  for(const [rows, heightM, speedMps] of [[report.stageRows, 2975, 24.8], [report.ejectionRows, 304, 6.1]]){
+    const [time, height, speed] = cells(rows), [meters, feet] = numbersIn(height);
+    assert.match(time, /^T\+\d/);
+    assert.ok(Math.abs(meters - heightM) < 5 && Math.abs(feet - meters / .3048) < 1, height);
+    assert.ok(Math.abs(numbersIn(speed)[0] - speedMps) < .5, speed);
+  }
+  assert.deepEqual(cells(run("docx", fly({drogueAfterSec:null, mainM:-1})).content.report.stageRows), ["기록 없음", "기록 없음", "기록 없음"]);
+  // Altitude in feet, Mach number, voltage and signal strength. What was not received stays empty instead of zero.
+  const measured = fly().map((row, index)=>({...row, gps_alt:900, gps_fix:1, speed_mps:row.td === 4000 ? 300 : row.speed_mps,
+    battery_v:index < 1000 ? 8 : 7.5, rssi_dbm:index % 2 ? null : index === 500 ? -96 : -80}));
+  const book = run("xlsx", measured), [header, ...rows] = sheet(book, "FLIGHT_RECORD"), [raw, ...rawRows] = sheet(book, "RAW");
+  assert.deepEqual(header.slice(11), ["ALTITUDE_FT", "MACH", "BATTERY_V", "RSSI_DBM"]);assert.deepEqual(raw.slice(-2), ["BATTERY_V", "RSSI_DBM"]);
+  assert.ok(rows.every((row)=>row.length === 15 && Math.abs(row[11] * .3048 - row[2]) < .03) && rawRows.every((row)=>row.length === raw.length));
+  assert.deepEqual(rows[1].slice(13), [8, ""]);assert.deepEqual(rows[2].slice(13), [8, -80]);assert.deepEqual(rawRows[2].slice(-2), [8, -80]);
+  rows.forEach((row)=>assert.ok(Math.abs(row[12] - row[4] / (20.0468 * Math.sqrt(288.15 - .0065 * (900 + row[2])))) < .002, "speed of sound above the launch site"));
+  assert.match(infoText(book), /최대 고도 \(ft\): 98\d\d/);assert.match(infoText(book), /배터리 전압: 평균 7\.\d\d V · 최저 7\.50 V/);assert.match(infoText(book), /수신 세기: 평균 -80\.\d dBm · 최저 -96\.0 dBm/);
+  const overview = Object.fromEntries(run("docx", measured).content.report.overviewRows);
+  assert.match(overview["최고고도"], / m \(9,8\d\d ft\)$/);assert.match(overview["최고속도"], / m\/s \(Mach \d\.\d\d\)$/);assert.match(overview["배터리 전압"], /최저 7\.50 V/);
+  assert.match(infoText(nominal.file), /배터리 전압: 기록 없음\n수신 세기: 기록 없음/);
+  const twoStage = {isSingleStageMission:()=>false}, twoStageWord = run("docx", measured, twoStage).content.report, twoStageBook = run("xlsx", measured, twoStage);
+  assert.equal(twoStageWord.overviewRows.length, 7);assert.ok(!/ft|Mach/.test(JSON.stringify(twoStageWord.overviewRows)));assert.deepEqual(twoStageWord.stageRows.slice(2), [["고도", ""], ["상승속도", ""]]);
+  assert.equal(sheet(twoStageBook, "FLIGHT_RECORD")[0].length, 11);assert.equal(sheet(twoStageBook, "RAW")[0].at(-1), "BACKUP_EXECUTED");
+  // The event table keeps the landing, however many events there are.
+  const busy = (every)=>run("docx", fly().map((row, index)=>({...row, r:row.flight_phase_code === 3 && index % every === 0 ? 1 : 0}))).content.report.eventRows;
+  const some = busy(200), many = busy(10);
+  assert.ok(some.length > 13 && some.length <= 41);assert.equal(some.at(-1)[2], "착지 진입");
+  assert.equal(many.length, 42);assert.equal(many.at(-1)[2], "착지 진입");assert.match(many.at(-2)[2], /^이벤트 \d+개는 엑셀 보고서의 EVENT 시트에 있습니다$/);
+  // A saved report that is opened again gives the same report, in both languages. Only the saved digits are fewer.
+  const alarms = {missionAlarmSignalsPrimaryDeployment:()=>false, missionAlarmSignalsSecondaryDeployment:()=>false};
+  const reopen = (file)=>{
+    const samples = context.replayBuildSamples(sheet(file, "RAW"));
+    Object.assign(context, {replaySelectSheetPath:(entries, name)=>name, replayZipText:(entries, name)=>name, replayReadSheetRows:(name)=>sheet(file, name.toUpperCase())});
+    context.replayRestoreReportEvents(null, null, samples);
+    return {isReplayScreenActive:true, replayState:{samples, dataMode:"flight"}, ...alarms, normalizeDataOrigin:(sample)=>sample.data_origin, replayRecordingStartMsFromStoredUtc:()=>NaN, parseReplayRecordingStartMs:()=>NaN};
+  };
+  const short = fly({peakM:600}).map((row, index)=>({...row, elapsed:Math.round(row.elapsed), td:Math.round(row.td), gps_alt:900, gps_fix:1, battery_v:8 - index / 1000, rssi_dbm:index % 2 ? null : -80}));
+  const flights = {
+    "boards with mission time":short,
+    "ejection failed":short.map((row)=>({...row, deployment_flags:row.deployment_state === 3 ? 64 : 0})),
+    "launch seen by the switch":short.map((row)=>({...row, sp:row.td > 0 ? 0 : 1, s:row.td > 0 ? 0 : 1, st:0, td:0, flight_phase_code:row.td < 500 ? 0 : row.flight_phase_code})),
+    "samples that arrived late":short.map((row, index)=>({...row, time:new Date(Date.parse(row.time) + (index % 9) * 4).toISOString()})),
+    "no calendar time":short.map((row)=>({...row, time:""})),
+    "alarms":short.map((row, index)=>({...row, mission_alarm_events:index % 400 ? [] : [{seq:index, title:"알람", message:"값: " + index}]}))
+  };
+  const headerTexts = new Map();
+  for(const [, key, text] of textSource.matchAll(/\b(hdr\w+):"([^"]*)"/g)) headerTexts.set(key, [...(headerTexts.get(key) || []), text]);
+  const plain = context.t, sameTo = (a, b, allowed)=>typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= allowed : a === b;
+  for(const language of [0, 1]) for(const [name, flight] of Object.entries(flights)){
+    if(language && name !== "alarms") continue; // the language only changes the names of the columns
+    const rows = flight.map((row)=>({lt:10, ct:120, s:0, ic:1, r:0, ...row, origin:"avionics"}));
+    context.t = (key)=>headerTexts.get(key)[language];
+    const before = run("xlsx", rows), beforeWord = run("docx", rows).content.report, again = reopen(before);
+    const after = run("xlsx", [], again), afterWord = run("docx", [], again).content.report, where = name + " " + language;
+    Object.assign(context, {isReplayScreenActive:false, replayState:{samples:[]}});
+    const withoutTime = (list)=>list.map((row)=>name === "no calendar time" ? row.slice(1) : row);
+    for(const part of ["EVENT", "RECOVERY"]) assert.deepEqual(withoutTime(sheet(after, part)), withoutTime(sheet(before, part)), where + " " + part);
+    for(const part of ["stageRows", "ejectionRows", "eventRows", "recoveryRows"]) assert.deepEqual(afterWord[part], beforeWord[part], where + " " + part);
+    for(const part of ["FLIGHT_RECORD", "RAW"]){
+      const [names, ...lines] = sheet(before, part), others = sheet(after, part).slice(1);
+      assert.equal(others.length, lines.length, where);
+      names.forEach((column, at)=>{
+        if(/^(시간_ISO|time_iso)$/i.test(column)) return;
+        const allowed = /DESCENT|TERMINAL|_FT/.test(column) ? .11 : .0101, line = lines.findIndex((row, index)=>!sameTo(row[at], others[index][at], allowed));
+        assert.ok(line < 0, line < 0 ? "" : [where, part, column, line, lines[line][at], others[line][at]].join(" | "));
+      });
+    }
+    assert.match(infoText(after), /T\+0 → LANDED/, where);
+  }
+  context.t = plain;
   assert.ok(!run("xlsx", fly(), twoStage).content.sheets.some((entry)=>entry.name === "RECOVERY"));
   assert.equal(run("docx", fly(), twoStage).content.report.recoveryRows, null, "two-stage reports stay as they were");
 }
@@ -275,7 +355,7 @@ assert.equal(withGps.points.at(-1).verticalSpeedMps, 0, "no vertical speed after
   }
   // The GPS path correction is switched off but kept: with both switches on it decides the path.
   const switched = vm.createContext({...context});
-  vm.runInContext([...coreConstants, ...["clampLocal", "firstFiniteNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
+  vm.runInContext([...coreConstants, ...["clampLocal", "firstFiniteNumber", "optionalNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
     coreSource.slice(coreSource.indexOf("function getModelRocketHorizontalRangeLimitM"), coreSource.indexOf("const SIM_SAMPLE_HZ")), reportSource
   ].join("\n").replace(/(REPORT_GPS_TRAJECTORY_ENABLED|GYRO_ABSOLUTE_TRAJECTORY_ENABLED) = false/g, "$1 = true"), switched);
   const prepared = switched.prepareReportTrajectoryPoints(gpsRows, gpsRows.map((row)=>row.alt_m), gpsRows.map(()=>NaN));
@@ -290,10 +370,10 @@ const word = run("docx", flight);
 assert.match(word.filename, /\.docx$/);
 const {report} = word.content;
 assert.equal(report.chartImages.length, 2);
-assert.ok(report.eventRows.length >= 7 && report.overviewRows.length === 7);
+assert.ok(report.eventRows.length >= 7 && report.overviewRows.length === 9);
 assert.deepEqual(report.eventRows[0], ["Sequence (T+)", "이벤트", "비고"]);
 assert.deepEqual(report.eventRows[1], sheet(workbook, "EVENT")[1].slice(1, 4), "the first event follows the heading");
-assert.deepEqual(report.overviewRows[5], ["데이터 기록", "정상"]);
+assert.deepEqual(report.overviewRows[7], ["데이터 기록", "정상"]);
 assert.deepEqual([report.separationName, report.ejectionName], ["Drogue 사출", "Main 사출"]);
 assert.match(run("docx", flight, {isSingleStageMission:()=>false}).content.report.title, /FIRST STAGE REPORT$/);
 
