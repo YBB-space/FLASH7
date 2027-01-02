@@ -44,9 +44,12 @@ function createSplitRecoveryPanel(root){
     write(key + "Note", known(output?.altitudeM) ? near + number(output.altitudeM) + " m" : "");
   }
   return function(payload, singleStage){
-    const record = payload || {}, warning = {fast:"하강 속도 빠름",slow:"하강 속도 느림"}[record.descentWarning], far = record.distanceM >= 1000;
+    const record = payload || {}, descent = {fast:"하강 속도 빠름",slow:"하강 속도 느림"}[record.descentWarning], far = record.distanceM >= 1000;
+    const warning = descent || (record.mainTooHigh && !record.landed ? "Main 출력 고도 높음" : "");
     write("state", warning || (record.landed ? "착륙" : record.inFlight ? "비행 중" : "비행 전"));
     root.classList.toggle("is-warning", !!warning);
+    nodes.descentCell.classList.toggle("is-outside", !!descent);
+    nodes.secondCell.classList.toggle("is-outside", !!record.mainTooHigh);
     write("altitude", number(record.peakAltitudeM));
     write("altitudeNote", known(record.peakAltitudeM) ? number(record.peakAltitudeM / .3048) + " ft" : "");
     write("speed", number(record.peakSpeedMps));

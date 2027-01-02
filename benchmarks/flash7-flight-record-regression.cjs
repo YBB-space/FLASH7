@@ -45,6 +45,15 @@ feed(24000,{phase:1,altitudeM:3,position:site});r=record();assert.equal(r.drogue
 const fall=(from,to,values)=>{for(let t=from;t<=to;t+=500)feed(t,{phase:3,altitudeM:2500,...values});};
 reset();feed(0);feed(500,{phase:1});fall(1000,5500,{primary:true,verticalSpeedMps:-6});assert.equal(record().descentWarning,null,'the Drogue is still opening');
 fall(6000,7000,{primary:true,verticalSpeedMps:-6});assert.equal(record().descentWarning,'slow');
+// Both RRC3+ open the Main at 457.2 m, which the board does not report: its own output comes further down.
+fall(7500,9500,{primary:true,verticalSpeedMps:-6,altitudeM:457});assert.equal(record().descentWarning,null,'an opened Main is not a slow Drogue');
+fall(10000,11000,{primary:true,secondary:true,verticalSpeedMps:-6,altitudeM:304});assert.equal(record().mainTooHigh,false);
+// DTEG 6.4.1: the Main stays shut above 457.2 m.
+for(const [altitudeM,singleStage,expected] of [[457.2,true,false],[457.3,true,true],[900,false,false]]){
+  reset();feed(0,{singleStage});feed(500,{phase:1,singleStage});fall(1000,2000,{primary:true,verticalSpeedMps:-24.8,singleStage});
+  feed(2500,{phase:3,primary:true,secondary:true,altitudeM,verticalSpeedMps:-24.8,singleStage});feed(3000,{phase:3,primary:true,secondary:true,altitudeM:100,verticalSpeedMps:-6,singleStage});
+  assert.equal(record().mainTooHigh,expected,'Main output at '+altitudeM+' m');
+}
 reset();feed(0);feed(500,{phase:1});fall(1000,9000,{verticalSpeedMps:-15});assert.equal(record().descentWarning,null);fall(9500,11000,{verticalSpeedMps:-45});assert.equal(record().descentWarning,'fast');
 
 // Countdown and ignition by the app: T+ counts from ignition, and a new countdown clears the record.
@@ -103,7 +112,7 @@ assert.ok(record().drogue);
 for(let t=200;t<=1500;t+=100)sample(t,'DESCENT',{},{vertical_speed_mps:-80});assert.equal(record().descentMps,80);assert.equal(record().descentWarning,null,'two-stage missions have no limits');
 
 // The online viewer gets the same record through the transport schema.
-const full={inFlight:true,landed:false,peakAltitudeM:3048,peakSpeedMps:308,peakMach:.922,drogue:{seconds:26.1,altitudeM:3040,approximate:false},main:null,descentMps:24.5,  descentWarning:null,launchPointKnown:true,distanceM:820,bearingDeg:47,positionOld:false};
+const full={inFlight:true,landed:false,peakAltitudeM:3048,peakSpeedMps:308,peakMach:.922,drogue:{seconds:26.1,altitudeM:3040,approximate:false},main:null,descentMps:24.5,  descentWarning:null,mainTooHigh:false,launchPointKnown:true,distanceM:820,bearingDeg:47,positionOld:false};
 const relay=flight=>schema.normalize({version:1,telemetry:{stageId:1,gyro:[0,0,0],flightRecord:flight},recovery:{}}).telemetry.flightRecord;
 assert.deepEqual(relay(full),full);assert.equal(relay(undefined),null);assert.equal(relay({...full,descentWarning:'slow'}).descentWarning,'slow');assert.equal(relay({...full,descentWarning:'<b>'}).descentWarning,null);assert.equal(relay({...full,distanceM:'<b>',drogue:{seconds:-5}}).distanceM,null);
 
@@ -118,6 +127,12 @@ show(null,true);assert.deepEqual(current(),[false,false]);assert.deepEqual(['sta
 show(full,true);assert.deepEqual(['state','altitude','altitudeNote','speed','speedNote','first','firstNote','second','descent','distance','distanceUnit','distanceNote'].map(text),
   ['비행 중','3,048','10,000 ft','308','Mach 0.92','T+26.1 s','3,040 m','--','24.5','820','m','북동 47°']);
 show({...full,descentWarning:'slow'});assert.equal(text('state'),'하강 속도 느림');
+{
+  const outside=()=>['secondCell','descentCell'].map(key=>nodes.find(node=>node.dataset.flightRecord===key).on),high={...full,mainTooHigh:true,main:{seconds:163.7,altitudeM:599,approximate:false}};
+  assert.deepEqual(outside(),[false,true]);assert.equal(relay(high).mainTooHigh,true);assert.equal(relay({...full,mainTooHigh:'<b>'}).mainTooHigh,false);
+  show(high,true);assert.equal(text('state'),'Main 출력 고도 높음');assert.deepEqual(outside(),[true,false]);assert.ok(classes.has('is-warning'));
+  show({...high,landed:true},true);assert.equal(text('state'),'착륙');assert.deepEqual(outside(),[true,false],'the output stays marked after the landing');assert.equal(classes.size,0);
+}
 show({...full,descentWarning:'fast',distanceM:1254,bearingDeg:359.8,positionOld:true,drogue:{seconds:null,altitudeM:null,approximate:false},main:{seconds:129.6,altitudeM:450,approximate:true}},true);
 assert.ok(classes.has('is-warning'));assert.deepEqual(current(),[false,true],'the Main limit applies');assert.deepEqual(['state','distance','distanceUnit','distanceNote','first','firstNote','second','secondNote'].map(text),['하강 속도 빠름','1.25','km','마지막 위치 · 북 0°','출력됨','','약 T+130 s','약 450 m']);
 show({...full,distanceM:null,bearingDeg:null,launchPointKnown:false},false);assert.deepEqual(['distance','distanceNote','firstName','secondName'].map(text),['--','발사 위치 없음','SEPARATION','EJECTION']);assert.equal(nodes.find(node=>node.dataset.flightRecord==='limits').hidden,true);assert.equal(classes.size,0);

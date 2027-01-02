@@ -4946,9 +4946,19 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     const latestAvionicsStorageByStage = {1:null, 2:null};
 
     const DISCONNECT_GRACE_MS = 5000;  // 이 시간 동안 샘플이 없으면 끊김 후보
-    function targetStreamHz(){ return flashLinkUiStage2Mode ? 50 : 100; }
-    function rxHzWarnThreshold(){ return flashLinkUiStage2Mode ? 35 : 75; }
-    function rxHzRecoverThreshold(){ return flashLinkUiStage2Mode ? 45 : 90; }
+    // Packets per second. ARAEA-I sends ten over the radio (PDR2 p.87).
+    const STREAM_RATES = Object.freeze({
+      direct:{targetHz:100, warnHz:75, recoverHz:90},
+      twoStage:{targetHz:50, warnHz:35, recoverHz:45},
+      radio:{targetHz:10, warnHz:7, recoverHz:9}
+    });
+    function getStreamRate(){
+      if(flashLinkUiStage2Mode) return STREAM_RATES.twoStage;
+      return isSingleStageMission() && (isFlashLinkGroundUi() || isFlashLinkGroundModeSelected()) ? STREAM_RATES.radio : STREAM_RATES.direct;
+    }
+    function targetStreamHz(){ return getStreamRate().targetHz; }
+    // Over the radio the packets come from the rocket, so they also count when the ground board is on the USB cable.
+    function isReceiveRateWatched(){ return wsConnected || (serialConnected && getStreamRate() === STREAM_RATES.radio); }
 
 
     // ✅ WebSocket 스트림

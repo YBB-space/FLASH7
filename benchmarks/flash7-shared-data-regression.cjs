@@ -147,6 +147,74 @@ function sampleFields(){
  assert.deepEqual([0,61234,-5].map(c.formatSequenceClock),['00:00:00','01:01:23','00:00:00']);
 }
 
+// Two ground boards can pass on the same packet twice, or an older one after a newer one.
+function receivedPackets(){
+ const c=vm.createContext({normalizeDataOrigin:data=>data.data_origin||'local'});
+ vm.runInContext("const BOARD_CLOCK_JUMP_MS=5000,LATE_PACKET_MAX_WAIT_MS=1000;let simEnabled=false,single=true,newestSample;const isSingleStageMission=()=>single;"+read('flash7-telemetry.js').match(/const LINK_FIELD_PATTERN = .*;/)[0]+
+  functions('flash7-telemetry.js',['isSamePacket','classifyIncomingSample'])+
+  "globalThis.fresh=(sim,one)=>{simEnabled=sim;single=one;newestSample={source:'',uptimeMs:NaN,hostMs:0,data:null,repeats:0};};",c);
+ const run=(rows,{sim=false,one=true}={})=>{c.fresh(sim,one);return rows.map(([data,host])=>c.classifyIncomingSample(data,host)).join(' ');};
+ const packet=(ut,more)=>({ut,seq:ut/100,boot_session:7,fl_node:1,data_origin:'avionics',alt_m:ut/10,attitude_q:[1,0,0,ut],fl_rssi_dbm:-90,...more});
+ const overlap=[[packet(1000),0],[packet(1000,{fl_rssi_dbm:-70,fl_rssi_age_ms:4}),5],[packet(1100),100],[packet(1200),200],[packet(1100),205],[packet(1200),206],[packet(1300),300]];
+ assert.equal(run(overlap),'new repeat new new late repeat new','a second antenna adds no second record and no step back');
+ assert.equal(run(overlap,{one:false}),Array(7).fill('new').join(' '),'PIONEER stays as it was');assert.equal(run(overlap,{sim:true}),Array(7).fill('new').join(' '));
+ assert.equal(run([[packet(1000),0],[packet(1000,{st:2}),5],[packet(1000,{attitude_q:[0,1,0,0]}),9]]),'new new new','a changed value is always taken, also with the same board time');
+ assert.equal(run([[packet(60000),0],[packet(300),3000],[packet(400),3100]]),'new new new','a restart is no late packet');
+ assert.equal(run([[packet(3000),0],[packet(200,{boot_session:8}),900],[packet(300,{boot_session:8}),1000]]),'new new new','an early restart is known by the boot number');
+ assert.equal(run([[packet(3000,{boot_session:null}),0],[packet(200,{boot_session:null}),900],[packet(300,{boot_session:null}),1100],[packet(400,{boot_session:null}),1200]]),'new late new new','without a boot number the older time is accepted after a second');
+ assert.equal(run([[packet(1000),0],[packet(900,{data_origin:'local'}),50],[packet(1100),100],[packet(950,{data_origin:'local'}),150]]),'new new new new','the ground board and the vehicle have clocks of their own');
+ assert.equal(run([[{},0],[{ut:0},1],[null,2],[{ut:0},3]]),'new new new new','nothing is dropped without a board time');
+}
+receivedPackets();
+
+// Samples stored in the same moment must not stretch the interval in the header of the record.
+function recordedInterval(){
+ const c=vm.createContext({Date:{now:()=>c.now},now:0,normalizeDataOrigin:()=>'local',finalizeAppDataSession(){},flushAppDataSamples(){},compactAppDataSample:data=>data,makeAppDataSession:origin=>({origin,samplePeriodMs:0,lastUptimeMs:NaN,lastReceivedAt:0})});
+ vm.runInContext("const simEnabled=false,flightDataLoggingEnabled=true,APP_DATA_SESSION_GAP_MS=5000,APP_DATA_CHUNK_SAMPLES=1e9;let appDataSession=null,appDataLastStoredAtMs=0,appDataPendingSamples=[];"+functions('flash7-storage.js',['recordIncomingSampleToApp'])+'globalThis.out=()=>[appDataPendingSamples.length,Math.round(appDataSession.samplePeriodMs)];',c);
+ const feed=(count,bunch,sample)=>{for(let i=0;i<count;i++){c.now=1e6+Math.floor(i/bunch)*bunch*10;c.recordIncomingSampleToApp(sample(i),'SER',false);}return plain(c.out());};
+ assert.deepEqual(feed(300,2,i=>({ut:5000+i*10})),[300,10],'pairs of a 100 Hz board are 10 ms apart');
+}
+recordedInterval();
+
+// ARAEA-I: a board that stops recording in flight does not stop the record of the app; switching it off by hand does.
+function recordKeptInFlight(){
+ const c=vm.createContext({Date:{now:()=>c.now},now:0,committed:true,single:true,ended:0,isVehicleCommitted:()=>c.committed,isSingleStageMission:()=>c.single,finalizeAppDataSession(){c.ended++;},syncFlightDataLoggingUi(){}});
+ vm.runInContext('let flightDataLoggingEnabled=true,flightDataLoggingPending=false,flightDataLoggingKnown=true,flightDataLoggingDesired=null,appRecordKeptAtMs=0;'+read('flash7-storage.js').match(/^    const KEPT_RECORD_AFTER_MS = .*$/m)[0]+'\n'+
+  functions('flash7-storage.js',['commitFlightDataLoggingState','isAppRecordKept'])+'globalThis.ask=()=>{flightDataLoggingPending=true;flightDataLoggingDesired=false;};',c);
+ const start=(values)=>{Object.assign(c,{now:1e6,committed:true,single:true},values);c.commitFlightDataLoggingState(true);c.ended=0;},records=at=>{c.now=1e6+at;return c.isAppRecordKept(c.now);};
+ start();c.commitFlightDataLoggingState(false);assert.deepEqual([c.ended,records(10),records(3600000)],[0,true,true],'goes on for the whole flight');
+ c.committed=false;assert.deepEqual([records(3890000),c.ended],[true,0],'and after a restart of the board in the air');assert.deepEqual([records(3910001),c.ended,records(3910002)],[false,1,false],'but not for ever');
+ start();c.commitFlightDataLoggingState(false);c.commitFlightDataLoggingState(true);assert.deepEqual([records(10),c.ended],[false,0],'the board records again: one record');
+ start();c.ask();c.commitFlightDataLoggingState(false);assert.deepEqual([records(10),c.ended],[false,1],'switched off by hand');
+ start({committed:false});c.commitFlightDataLoggingState(false);assert.deepEqual([records(10),c.ended],[false,1],'on the ground');
+ start({single:false});c.commitFlightDataLoggingState(false);assert.deepEqual([records(10),c.ended],[false,1],'two-stage missions as before');
+}
+recordKeptInFlight();
+
+// Alarms of ARAEA-I about its barometer, its record and the packets per second.
+function vehicleAlarms(){
+ const c=vm.createContext({Date:{now:()=>c.now},now:0,simEnabled:false,isReplayDataSourceActive:false,lastOkMs:0,wsEverConnected:false,connOk:true,wsConnected:false,serialConnected:true,sampleCounter:9,DATA_TIMEOUT_ALARM_MS:1e12,rxHzWindow:10,
+  single:true,ground:false,flightMode:true,committed:false,left:false,flashLinkUiStage2Mode:false,virtualMissionActive:false,flightRecord:{landed:false},latestTelemetry:{baro:1},flightDataLoggingKnown:true,flightDataLoggingPending:false,flightDataLoggingEnabled:true,appRecordKeptAtMs:0,
+  isSingleStageMission:()=>c.single,isFlashLinkGroundUi:()=>c.ground,isFlashLinkGroundModeSelected:()=>c.ground,isFlightModeUi:()=>c.flightMode,isVehicleCommitted:()=>c.committed,hasRocketLeftPad:()=>c.left,t:key=>key,
+  on:{},setAlarmActive:(code,active,params)=>{c.on[code]=active?(params||true):false;}});
+ vm.runInContext(read('flash7-core.js').match(/^    const STREAM_RATES = [\s\S]*?^    \}\);/m)[0]+read('flash7-views.js').match(/^    const BARO_ALARM_HOLD_MS = .*\n.*$/m)[0]+'\n'+read('flash7-telemetry.js').match(/^    let wasRadioBarometerSeen = .*$/m)[0]+'\n'+
+  read('flash7-core.js').match(/^    function getStreamRate\(\)[\s\S]*?^    \}/m)[0]+'\n'+[...read('flash7-core.js').matchAll(/^    function (?:targetStreamHz|isReceiveRateWatched)\(\).*$/gm)].join('\n')+'\n'+
+  functions('flash7-views.js',['telemetryBool','isVehicleAlarmWatched','hasBarometerFailed','isFlightUnrecorded','evaluateRuntimeAlarms'])+functions('flash7-telemetry.js',['readVehicleBarometer']),c);
+ const at=(now,values)=>{Object.assign(c,{now},values);c.evaluateRuntimeAlarms(now);return c.on;};
+ assert.equal(at(1000,{latestTelemetry:{baro:0}}).BARO_FAILED,false,'a board that starts gets a second');assert.equal(at(2000).BARO_FAILED.advice,'alarmBaroOnPad');assert.equal(at(2100,{left:true}).BARO_FAILED.advice,'alarmBaroInFlight');
+ assert.equal(at(2200,{latestTelemetry:{baro:null}}).BARO_FAILED,false,'unknown is no failure');at(3000,{latestTelemetry:{baro:0}});assert.equal(at(5000,{single:false}).BARO_FAILED,false);assert.equal(at(7000,{single:true,flightMode:false}).BARO_FAILED,false,'thrust tests need no barometer');
+ assert.equal(at(8000,{flightMode:true,latestTelemetry:{baro:1},flightDataLoggingEnabled:false}).BOARD_RECORD_STOPPED,false,'on the ground');assert.equal(at(8100,{committed:true}).BOARD_RECORD_STOPPED.app,'alarmAppNotRecording');assert.equal(at(8200,{appRecordKeptAtMs:1}).BOARD_RECORD_STOPPED.app,'alarmAppStillRecords');
+ for(const values of [{virtualMissionActive:true},{virtualMissionActive:false,flightDataLoggingPending:true},{flightDataLoggingPending:false,flightDataLoggingKnown:false},{flightDataLoggingKnown:true,flightRecord:{landed:true}},{flightRecord:{landed:false},simEnabled:true}])assert.equal(at(8300,values).BOARD_RECORD_STOPPED,false,JSON.stringify(values));
+ // Ten packets a second are normal over the radio, also with the ground board on USB, and slow for a board on the cable or on Wi-Fi.
+ const slow=(hz,values)=>{at(9000,{simEnabled:false,committed:false,rxHzWindow:hz,...values});return !!c.on.RX_HZ_DROP;};
+ assert.deepEqual([slow(10,{ground:true}),slow(7),c.on.RX_HZ_DROP.target,slow(9),slow(10,{ground:false,wsConnected:true}),slow(95),slow(40,{flashLinkUiStage2Mode:true,ground:true}),slow(30)],[false,true,10,false,true,false,false,true]);
+ // The vehicle's barometer, not the missing one of the ground board.
+ const baro=(data,ground)=>{c.ground=ground;return c.readVehicleBarometer(data);};
+ assert.deepEqual([baro({bo:0},false),baro({bo:1},false),baro({},false)],[0,1,null]);
+ assert.deepEqual([baro({bo:0,data_origin:'avionics'},true),baro({bo:0,data_origin:'local'},true),baro({bo:1,data_origin:'avionics'},true),baro({bo:0,data_origin:'avionics'},true),baro({bo:0,data_origin:'local'},true)],[null,null,1,0,null]);
+}
+vehicleAlarms();
+
 (async()=>{
  await requests();records();storageReplies();chartFiles();chartAxes();translations();boardSettings();sampleFields();
  console.log('FLASH7 shared data: PASS (request limits, record versions 2-6, storage lists, chart axes and files, one text per key, one table of board limits, sample fields)');

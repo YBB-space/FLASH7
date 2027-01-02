@@ -11,6 +11,11 @@
     let flightDataLoggingPending = false;
     let flightDataLoggingKnown = false;
     let flightDataLoggingDesired = null;
+    // ARAEA-I: when the board stops recording in flight (PDR2 p.112), this app goes on. Last moment that belonged to the
+    // flight; 0 while the app records together with the board. The time after it is longer than the descent from the
+    // apogee, because a board that restarts in flight no longer knows that it flies (assumption).
+    let appRecordKeptAtMs = 0;
+    const KEPT_RECORD_AFTER_MS = 300000;
     // Ground/dual-stage telemetry carries an independent logging flag for
     // each avionics board. Keep those flags separate so mission guards do not
     // accidentally accept stage 1 logging as proof that stage 2 is logging.
@@ -169,6 +174,7 @@
         metadataFlags:1,
         firmwareBuildNumber:37,
         samplePeriodMs:0,
+        lastUptimeMs:NaN,
         lastReceivedAt:0
       };
     }
@@ -508,8 +514,18 @@
       appDataLastStoredAtMs = 0;
     }
 
+    function isAppRecordKept(nowMs){
+      if(!appRecordKeptAtMs) return false;
+      if(isVehicleCommitted()) appRecordKeptAtMs = nowMs;
+      else if(nowMs - appRecordKeptAtMs > KEPT_RECORD_AFTER_MS){
+        appRecordKeptAtMs = 0;
+        finalizeAppDataSession();
+        syncFlightDataLoggingUi();
+      }
+      return appRecordKeptAtMs > 0;
+    }
     function recordIncomingSampleToApp(data, transport, isReplaySample){
-      if(isReplaySample || simEnabled || !data || !flightDataLoggingEnabled) return;
+      if(isReplaySample || simEnabled || !data || !(flightDataLoggingEnabled || isAppRecordKept(Date.now()))) return;
       const nowMs = Date.now();
       const origin = normalizeDataOrigin(data);
       if(
@@ -521,11 +537,13 @@
         finalizeAppDataSession();
         appDataSession = makeAppDataSession(origin, transport, nowMs);
       }
-      if(
-        appDataSession.lastReceivedAt > 0 &&
-        nowMs > appDataSession.lastReceivedAt
-      ){
-        const deltaMs = nowMs - appDataSession.lastReceivedAt;
+      // Several samples can be stored in the same moment; the clock of the board tells how far apart they are.
+      const uptimeMs = Number(data.ut ?? data.uptime_ms), boardStepMs = uptimeMs - appDataSession.lastUptimeMs;
+      const deltaMs = boardStepMs > 0 && boardStepMs <= APP_DATA_SESSION_GAP_MS
+        ? boardStepMs
+        : nowMs - appDataSession.lastReceivedAt;
+      appDataSession.lastUptimeMs = uptimeMs;
+      if(appDataSession.lastReceivedAt > 0 && deltaMs > 0){
         appDataSession.samplePeriodMs = appDataSession.samplePeriodMs > 0
           ? ((appDataSession.samplePeriodMs * 0.9) + (deltaMs * 0.1))
           : deltaMs;
@@ -720,12 +738,12 @@
         if(status){
           status.textContent = flightDataLoggingPending
             ? (displayedEnabled ? "시작 중" : "종료 중")
-            : (partial ? "부분 저장" : (displayedEnabled ? "저장 중" : "정지"));
+            : (partial ? "부분 저장" : (displayedEnabled ? "저장 중" : (appRecordKeptAtMs ? "앱만 저장" : "정지")));
           status.classList.remove("pill-gray", "pill-green", "pill-blue", "pill-red");
           status.classList.add(
             flightDataLoggingPending
               ? (displayedEnabled ? "pill-green" : "pill-red")
-              : (partial ? "pill-blue" : (displayedEnabled ? "pill-green" : "pill-red"))
+              : (partial || (appRecordKeptAtMs && !displayedEnabled) ? "pill-blue" : (displayedEnabled ? "pill-green" : "pill-red"))
           );
         }
       });
@@ -792,11 +810,16 @@
 
     function commitFlightDataLoggingState(enabled){
       const changed = !!enabled !== flightDataLoggingEnabled;
+      const isStopRequested = flightDataLoggingPending && flightDataLoggingDesired === false;
       flightDataLoggingKnown = true;
       flightDataLoggingPending = false;
       flightDataLoggingDesired = null;
       flightDataLoggingEnabled = !!enabled;
-      if(changed && !enabled) finalizeAppDataSession();
+      if(enabled) appRecordKeptAtMs = 0;
+      else if(changed){
+        if(!isStopRequested && isSingleStageMission() && isVehicleCommitted()) appRecordKeptAtMs = Date.now();
+        else finalizeAppDataSession();
+      }
       syncFlightDataLoggingUi();
     }
 
@@ -1040,15 +1063,18 @@
       );
     }
 
-    // What keeps a launch from starting. The storage limit counts for every mission; GPS and battery only for ARAEA-I.
+    // What keeps a launch from starting. The storage limit counts for every mission; GPS, barometer and battery only for
+    // ARAEA-I.
     const LAUNCH_LIMITS = Object.freeze({storagePct:80, gpsMaxAgeMs:5000, batteryMinV:7.4});
     // Only the latest sample counts, so no voltage of the simulation is left over. A board that sends none leaves
-    // volts at NaN and is not blocked for it.
+    // volts at NaN and is not blocked for it. The same goes for a barometer that nothing is known about.
     function getLaunchReadiness(){
       const volts = latestTelemetry && latestTelemetry.battery_v > 0 ? latestTelemetry.battery_v : NaN;
       const gpsOk = simEnabled || !!(latestTelemetry && latestTelemetry.gps_fix === 1 &&
         !(Number(latestTelemetry.gps_age_ms) > LAUNCH_LIMITS.gpsMaxAgeMs));
-      return {gpsOk, volts, batteryOk:simEnabled || !(volts < LAUNCH_LIMITS.batteryMinV)};
+      const baroKnown = simEnabled || !!(latestTelemetry && latestTelemetry.baro != null);
+      return {gpsOk, baroKnown, baroOk:simEnabled || !baroKnown || latestTelemetry.baro === 1,
+        volts, batteryOk:simEnabled || !(volts < LAUNCH_LIMITS.batteryMinV)};
     }
     // The one check behind every button that starts a countdown or the mission standby.
     function getLaunchGuard(){
@@ -1062,6 +1088,7 @@
       if(isIgnitionChannelWrong()) return {blocked:true, kind:"pyro", label:"점화 채널", reason:"보드의 점화 채널 확인 필요"};
       const readiness = getLaunchReadiness();
       if(!readiness.gpsOk) return {blocked:true, kind:"gps", label:"GPS", reason:"GPS 위치 수신 대기"};
+      if(!readiness.baroOk) return {blocked:true, kind:"baro", label:"기압 센서", reason:"기압 센서 이상"};
       if(!readiness.batteryOk) return {blocked:true, kind:"battery", label:"배터리", reason:"배터리 전압 부족"};
       return open;
     }
@@ -1075,6 +1102,10 @@
       }else if(guard.kind === "gps"){
         showToast("GPS 위치를 받지 못해 시작할 수 없습니다\n기체를 하늘이 트인 곳에 두고 위치가 잡힐 때까지 기다리세요.", "critical", {
           key:"launch-guard-gps", duration:7000
+        });
+      }else if(guard.kind === "baro"){
+        showToast("기압 센서 값이 없어 시작할 수 없습니다\n보드가 고도를 재지 못하면 사출 시점을 정할 수 없습니다. 보드 전원을 껐다 켜고, 계속되면 센서와 배선을 확인하세요.", "critical", {
+          key:"launch-guard-baro", duration:9000
         });
       }else if(guard.kind === "battery"){
         showToast("배터리 전압이 낮아 시작할 수 없습니다\n현재 " + getLaunchReadiness().volts.toFixed(2) + " V입니다. " +

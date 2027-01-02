@@ -4,18 +4,20 @@
     let quickSpeedHistory = [];
     let gyroSpeedHistory = [];
     const SAMPLE_HISTORY_MAX = 10000;
-    const RAW_LOG_MAX   = 20000;
+    const RAW_LOG_MAX   = 34000;
     const HISTORY_TRIM_CHUNK = 256;
     const IGN_PRESSURE_WINDOW_THRESHOLD_MPA = 0.3;
     const IGN_PRE_WINDOW_MS    = 2000;
     const IGN_POST_WINDOW_MS   = 1000;
     let prevStForIgn = 0;
     const missionAlarmEventKeys = new Set();
-    const MAX_POINTS         = 300;
+    const CHART_HISTORY_MAX  = 2000;
     // Keep the main console and OBS HUD on the same visible sample cadence.
     // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
     // settles near 30 Hz without running the full DOM path for every packet.
     const UI_SAMPLE_SKIP     = 2;
+    // Up to this rate every packet is shown, like the ten per second that ARAEA-I sends over the radio.
+    const UI_EVERY_SAMPLE_MAX_HZ = 30;
     // Below the ~33 ms between display updates; at 40 every other update was skipped and charts ran at 15 per second.
     const CHART_MIN_INTERVAL = 30;
     let lastChartRedraw = 0;
@@ -29,6 +31,7 @@
       return {session:"", uptimeMs:NaN, timeMs:NaN, hostMs:0, offsetMs:0};
     }
     let boardClock = createBoardClock();
+    let newestSample = {source:"", uptimeMs:NaN, hostMs:0, data:null, repeats:0};
     let prevSwState = null;
     let prevIcState = null;
     let prevGsState = null;
@@ -421,9 +424,9 @@
       return false;
     }
 
-    function countReceivedSample(nowMs){
+    function countReceivedSample(nowMs, isNew){
       if(rxWindowStartMs === 0) rxWindowStartMs = nowMs;
-      rxWindowCount++;
+      if(isNew) rxWindowCount++;
       const winMs = nowMs - rxWindowStartMs;
       if(winMs >= 1000){
         rxHzWindow = Math.round((rxWindowCount * 1000) / winMs);
@@ -649,6 +652,16 @@
 
     function readBatteryVoltage(data){
       return optionalNumber(data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv);
+    }
+    // 1: the barometer of the vehicle works, 0: it failed, null: unknown. A ground board has none of its own, and one that
+    // does not pass on this value would show a failure all the time: over the radio a failure counts only after a 1.
+    let wasRadioBarometerSeen = false;
+    function readVehicleBarometer(data){
+      const works = telemetryBool(data.bo ?? data.baro_valid);
+      if(works == null || !(isFlashLinkGroundUi() || isFlashLinkGroundModeSelected())) return works == null ? null : (works ? 1 : 0);
+      if(data.data_origin !== "avionics") return null;
+      if(works) wasRadioBarometerSeen = true;
+      return works ? 1 : (wasRadioBarometerSeen ? 0 : null);
     }
     function updateBatteryAndChipTemp(data){
       const batteryV = readBatteryVoltage(data);
@@ -1098,6 +1111,29 @@
       if(hasUptime) clock.uptimeMs = uptimeMs;
       return clock.timeMs;
     }
+    // Two ground boards can pass on the same packet, each with its own link values.
+    const LINK_FIELD_PATTERN = /^(fl|flash_link|stage)_|_age_ms$/;
+    function isSamePacket(a, b){
+      return Object.keys(a).every((key)=>LINK_FIELD_PATTERN.test(key) ||
+        a[key] === b[key] || JSON.stringify(a[key]) === JSON.stringify(b[key]));
+    }
+    // "new", "repeat" (the newest packet once more) or "late" (an older packet that was overtaken). ARAEA-1 only: the two
+    // stages of PIONEER take turns. Older data that keeps coming means that the clock of the board started again.
+    const LATE_PACKET_MAX_WAIT_MS = 1000;
+    function classifyIncomingSample(data, hostTimeMs){
+      const uptimeMs = Number(data && (data.ut ?? data.uptime_ms));
+      if(simEnabled || !(uptimeMs > 0) || !isSingleStageMission()) return "new";
+      const source = [Number(data.boot_session) || 0, normalizeDataOrigin(data), data.fl_node].join(":");
+      const newest = newestSample, behindMs = newest.uptimeMs - uptimeMs;
+      if(source === newest.source && behindMs === 0 && isSamePacket(data, newest.data)){
+        newest.repeats++;
+        return "repeat";
+      }
+      if(source === newest.source && behindMs > 0 && behindMs <= BOARD_CLOCK_JUMP_MS &&
+         hostTimeMs - newest.hostMs <= LATE_PACKET_MAX_WAIT_MS) return "late";
+      newestSample = {source, uptimeMs, hostMs:hostTimeMs, data:Object.assign({}, data), repeats:0};
+      return "new";
+    }
     // A recording runs on its own clock.
     function resolveSampleTimeMs(data, isReplaySample, hostTimeMs){
       if(!isReplaySample) return followBoardClock(data, hostTimeMs);
@@ -1205,6 +1241,7 @@
         gps_seen:optionalFlag(data.gps_seen),
         gps_age_ms:optionalNumber(data.gps_age_ms),
         battery_v:readBatteryVoltage(data),
+        baro:readVehicleBarometer(data),
         sequence_pyro:optionalNumber(data.daq_seq_pyro)
       };
     }
@@ -1354,14 +1391,18 @@
         // A connected board goes on sending while the simulation runs.
         return;
       }
+      const arrival = sampleOptions.arrival || (isReplaySample ? "new" : classifyIncomingSample(data, Date.now()));
+      if(arrival === "late") return;
+      const isRepeat = arrival === "repeat";
+      const isPaintSkipped = isFastReplaySeek || !!sampleOptions.skipPaint;
       recordWelcomeBoardLink(data,src);
-      if(!isFastReplaySeek) telemetryUiSampleCounter++;
-      const shouldRefreshUi = !isFastReplaySeek && (
+      if(!isPaintSkipped && !isRepeat) telemetryUiSampleCounter++;
+      const shouldRefreshUi = !isPaintSkipped && (isRepeat ? newestSample.repeats % UI_SAMPLE_SKIP === 0 :
         sampleOptions.forceUi ||
         telemetryUiSampleCounter === 1 ||
         (simEnabled
           ? (telemetryUiSampleCounter % 2 === 0)
-          : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
+          : ((rxHzWindow > 0 && rxHzWindow <= UI_EVERY_SAMPLE_MAX_HZ) || telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
       );
       const nowDate=new Date();
       const hostTimeMs=nowDate.getTime();
@@ -1370,7 +1411,7 @@
       const flashLinkWaitingForRemote = !isReplaySample && !!data && syncIncomingLinkMode(data);
       const nowOk = Date.now();
       if(src === "SER") lastSerialSampleAt = nowOk;
-      countReceivedSample(nowOk);
+      countReceivedSample(nowOk, !isRepeat);
       const linkEstablished = markBoardLinkUp(nowOk);
       finishRebootConfirmOnSample(data, isReplaySample, nowOk);
 
@@ -1384,6 +1425,11 @@
       const dataOrigin = normalizeDataOrigin(data);
       data.data_origin = dataOrigin;
       currentDataOrigin = dataOrigin;
+      if(isRepeat){
+        // Nothing new from the vehicle, but the ground board still tells how the link is doing.
+        updateFlashLinkStatusUi(data, shouldRefreshUi);
+        return;
+      }
       if(!isReplaySample) applyFlightDataLoggingTelemetry(data);
       applyTelemetryStorageFields(data, dataOrigin, isReplaySample, shouldRefreshUi);
       reopenWsAfterHttpSample(src);
@@ -1609,9 +1655,8 @@
         : (isFinite(prevBatteryPct) ? prevBatteryPct : 0));
       chartTimeHistory.push(timeMs);
 
-      const maxKeep=MAX_POINTS*4;
-      if(thrustBaseHistory.length > maxKeep + HISTORY_TRIM_CHUNK){
-        const remove = thrustBaseHistory.length - maxKeep;
+      if(thrustBaseHistory.length > CHART_HISTORY_MAX + HISTORY_TRIM_CHUNK){
+        const remove = thrustBaseHistory.length - CHART_HISTORY_MAX;
         thrustBaseHistory.splice(0, remove);
         pressureBaseHistory.splice(0, remove);
         quickAltitudeHistory.splice(0, remove);

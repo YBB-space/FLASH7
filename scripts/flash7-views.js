@@ -71,6 +71,20 @@
         textKey: "alarmGpsFixRecovered",
         rateLimitMs: 4000
       },
+      BARO_FAILED: {
+        level: ALERT_LEVEL.WARNING,
+        textKey: "alarmBaroFailed",
+        clearKey: "alarmBaroRecovered",
+        sticky: true,
+        rateLimitMs: 8000
+      },
+      BOARD_RECORD_STOPPED: {
+        level: ALERT_LEVEL.WARNING,
+        textKey: "alarmBoardRecordStopped",
+        clearKey: "alarmBoardRecordRecovered",
+        sticky: true,
+        rateLimitMs: 8000
+      },
       RELAY_LOCKOUT: {
         level: ALERT_LEVEL.CRITICAL,
         textKey: "alarmRelayLockout",
@@ -114,6 +128,9 @@
     let inspectionSyncPendingUntilMs = 0;
     let lastMissionStandbyAckKey = "";
     let gpsFixAlarmState = null;
+    // A board that has just started needs a moment for its first measurement (assumption).
+    const BARO_ALARM_HOLD_MS = 1000;
+    let baroFailedSinceMs = 0;
     // Places the map may show: Korea, and west Texas with southern New Mexico for IREC.
     const STATUS_MAP_REGIONS = Object.freeze([
       STATUS_MAP_KR_BOUNDS,
@@ -4142,6 +4159,7 @@
         ...(isIgnitionChannelWrong() ? [{name:"보드의 점화 채널", ok:false, failText:"CH" + ARAEA_PYRO.ignition + " 아님"}] : []),
         ...(isSingleStageMission() ? [
           {name:"GPS 위치", ok:readiness.gpsOk, okText:"수신 중", failText:"수신 대기"},
+          {name:"기압 센서", ok:readiness.baroOk, okText:readiness.baroKnown ? "정상" : "보드가 보내지 않음", failText:"이상"},
           {
             name:"배터리 전압",
             ok:readiness.batteryOk,
@@ -4830,11 +4848,27 @@
       notifyAlarm("WS_BACKPRESSURE", {total: next, delta});
     }
 
+    // Alarms of ARAEA-I about its board, in the operation mode for flights.
+    function isVehicleAlarmWatched(){
+      return isSingleStageMission() && isFlightModeUi() && (connOk || serialConnected);
+    }
+    function hasBarometerFailed(nowMs){
+      if(!isVehicleAlarmWatched() || !latestTelemetry || latestTelemetry.baro !== 0) baroFailedSinceMs = 0;
+      else if(!baroFailedSinceMs) baroFailedSinceMs = nowMs;
+      return baroFailedSinceMs > 0 && nowMs - baroFailedSinceMs >= BARO_ALARM_HOLD_MS;
+    }
+    // The vehicle waits for its launch or flies, and its board does not record. A forced mission is a test on the ground.
+    function isFlightUnrecorded(){
+      return isVehicleAlarmWatched() && isVehicleCommitted() && !virtualMissionActive && !flightRecord.landed &&
+        flightDataLoggingKnown && !flightDataLoggingPending && !flightDataLoggingEnabled;
+    }
     function evaluateRuntimeAlarms(nowMs){
       if(isReplayDataSourceActive || simEnabled){
         setAlarmActive("WS_DISCONNECTED", false);
         setAlarmActive("DATA_TIMEOUT", false);
         setAlarmActive("RX_HZ_DROP", false);
+        setAlarmActive("BARO_FAILED", false);
+        setAlarmActive("BOARD_RECORD_STOPPED", false);
         return;
       }
 
@@ -4842,17 +4876,21 @@
       const sinceOk = Math.max(0, now - (lastOkMs || 0));
       const wsDisconnected = !!(wsEverConnected && connOk && !wsConnected);
       const dataTimedOut = !!(sampleCounter > 0 && sinceOk >= DATA_TIMEOUT_ALARM_MS);
-      const hzDrop = !!(sampleCounter > 0 && wsConnected && rxHzWindow > 0 && rxHzWindow <= rxHzWarnThreshold());
-      const hzRecovered = (rxHzWindow <= 0 || rxHzWindow >= rxHzRecoverThreshold() || !wsConnected);
+      const rate = getStreamRate(), rateWatched = isReceiveRateWatched();
+      const hzDrop = !!(sampleCounter > 0 && rateWatched && rxHzWindow > 0 && rxHzWindow <= rate.warnHz);
+      const hzRecovered = (rxHzWindow <= 0 || rxHzWindow >= rate.recoverHz || !rateWatched);
 
       setAlarmActive("WS_DISCONNECTED", wsDisconnected, {ms: sinceOk});
       setAlarmActive("DATA_TIMEOUT", dataTimedOut, {ms: sinceOk});
 
       if(hzDrop){
-        setAlarmActive("RX_HZ_DROP", true, {target: targetStreamHz(), hz: rxHzWindow});
+        setAlarmActive("RX_HZ_DROP", true, {target: rate.targetHz, hz: rxHzWindow});
       }else if(hzRecovered){
-        setAlarmActive("RX_HZ_DROP", false, {target: targetStreamHz(), hz: rxHzWindow});
+        setAlarmActive("RX_HZ_DROP", false, {target: rate.targetHz, hz: rxHzWindow});
       }
+
+      setAlarmActive("BARO_FAILED", hasBarometerFailed(now), {advice:t(hasRocketLeftPad() ? "alarmBaroInFlight" : "alarmBaroOnPad")}, {force:true});
+      setAlarmActive("BOARD_RECORD_STOPPED", isFlightUnrecorded(), {app:t(appRecordKeptAtMs ? "alarmAppStillRecords" : "alarmAppNotRecording")}, {force:true});
     }
 
     function telemetryBool(value){

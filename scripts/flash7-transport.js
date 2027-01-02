@@ -9,8 +9,9 @@
     let serialPortEventsBound = false;
     let serialLineBuf = "";
     let lastSerialActivityAt = 0;
-    let pendingSerialTelemetrySample = null;
+    let pendingSerialTelemetrySamples = [];
     let serialTelemetryFrameHandle = 0;
+    const SERIAL_TELEMETRY_BATCH_MAX = 120;
     let serialRxDisabledWarned = false;
     let serialGroundRequired = false;
     const SERIAL_PARSE_ERROR_LOG_LIMIT = 3;
@@ -1344,7 +1345,7 @@
     }
 
     function cancelQueuedSerialTelemetry(){
-      pendingSerialTelemetrySample = null;
+      pendingSerialTelemetrySamples = [];
       cancelSerialTelemetryFrame();
     }
 
@@ -1357,22 +1358,20 @@
 
     function flushQueuedSerialTelemetry(){
       serialTelemetryFrameHandle = 0;
-      const sample = pendingSerialTelemetrySample;
-      pendingSerialTelemetrySample = null;
-      if(!sample || !serialConnected) return;
-      onIncomingSample(sample, "SER");
-      if(pendingSerialTelemetrySample){
-        queueSerialTelemetrySample(pendingSerialTelemetrySample);
+      const newestIndex = pendingSerialTelemetrySamples.map((entry)=>entry.arrival).lastIndexOf("new");
+      for(let index = 0; serialConnected && pendingSerialTelemetrySamples.length; index++){
+        const {sample, arrival} = pendingSerialTelemetrySamples.shift();
+        onIncomingSample(sample, "SER", {arrival, skipPaint:index < newestIndex});
       }
+      if(!serialConnected) pendingSerialTelemetrySamples = [];
     }
 
     function queueSerialTelemetrySample(sample){
-      // The preview needs the newest pose, not every intermediate USB packet.
-      // Coalesce to one update per paint so ACK lines stay responsive while
-      // the dashboard is rendering charts and maps.
-      pendingSerialTelemetrySample = sample;
+      // The board sends more packets than the screen paints. Every packet is recorded, but only the newest
+      // one of a paint redraws the page, so ACK lines stay responsive while charts and maps are rendering.
+      pendingSerialTelemetrySamples.push({sample, arrival:classifyIncomingSample(sample, Date.now())});
       // A background tab never paints, so waiting for a frame would stop live data and its recording.
-      if(typeof document !== "undefined" && document.hidden){
+      if(document.hidden || pendingSerialTelemetrySamples.length >= SERIAL_TELEMETRY_BATCH_MAX){
         cancelSerialTelemetryFrame();
         flushQueuedSerialTelemetry();
         return;

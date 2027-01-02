@@ -2522,6 +2522,72 @@
         start:"GPS 좌표 사용"
       };
     }
+    // The recovery limits of the IREC DTEG (PDR2 p.90) against the recorded flight of ARAEA-I. The board reports its own
+    // outputs only, so what the two RRC3+ did has to come from their records.
+    const RECOVERY_CHECK = Object.freeze({
+      speedOverSec:3,      // the descent speed is the mean over this time (assumption)
+      apogeeWithinSec:2,   // the rule gives no number for "at or near apogee" (assumption)
+      sampleGapSec:1.5,    // over a longer gap in the data nothing is measured (assumption)
+      touchdownM:3         // height above the landing place that counts as touchdown (assumption)
+    });
+    function buildRecoveryCriteria(source, flight){
+      const {rows, flightWindow} = source, {altitudeM, trajectory3d} = flight;
+      const clock = createReportFlightClock(source, flight.launchElapsedSec);
+      const points = rows.map((row, index)=>({sec:clock(row), altM:altitudeM[index]})).filter((point)=>isFinite(point.sec) && isFinite(point.altM));
+      const altitudeAt = (sec)=>{
+        const next = sec == null ? -1 : points.findIndex((point)=>point.sec >= sec);
+        if(next < 0) return null;
+        const after = points[next], before = points[Math.max(0, next - 1)], gapSec = after.sec - before.sec;
+        if(after.sec === sec || !(gapSec > 0)) return after.sec === sec ? after.altM : null;
+        return gapSec > RECOVERY_CHECK.sampleGapSec ? null : before.altM + (after.altM - before.altM) * (sec - before.sec) / gapSec;
+      };
+      const descentBefore = (sec)=>{
+        const end = altitudeAt(sec), start = sec == null ? null : altitudeAt(sec - RECOVERY_CHECK.speedOverSec);
+        return start == null || end == null ? null : (start - end) / RECOVERY_CHECK.speedOverSec;
+      };
+      const failed = (bit)=>rows.some((row)=>(Number(row.deployment_flags) || 0) & (1 << bit));
+      const drogueFailed = failed(3), mainFailed = failed(6);
+      const drogueSec = drogueFailed ? null : trajectory3d.stageSeparationTPlusSec;
+      const mainSec = mainFailed ? null : trajectory3d.ejectionTPlusSec;
+      const apogee = points.reduce((top, point)=>!top || point.altM > top.altM ? point : top, null);
+      const falling = apogee ? points.filter((point)=>point.sec > apogee.sec) : [];
+      const mainM = altitudeAt(mainSec), mainMaxM = FLIGHT_RECORD.mainMaxAltitudeM;
+      const isHighFlight = !!apogee && apogee.altM > mainMaxM;
+      // Both RRC3+ open the Main when the rocket passes the highest allowed height. The board does so further down.
+      const passing = isHighFlight && !(mainM > mainMaxM) ? falling.find((point)=>point.altM <= mainMaxM) : null;
+      const openingSec = isHighFlight && !(mainM > mainMaxM) ? (passing ? passing.sec : null) : mainSec;
+      const drogueMps = drogueSec != null && openingSec - drogueSec < RECOVERY_CHECK.speedOverSec ? null : descentBefore(openingSec);
+      const groundM = flightWindow.landed && points.length ? points[points.length - 1].altM : NaN;
+      const touchdown = falling.find((point)=>point.altM <= groundM + RECOVERY_CHECK.touchdownM);
+      const landingMps = touchdown ? descentBefore(touchdown.sec) : null;
+      const sinceApogeeSec = apogee && drogueSec != null ? drogueSec - apogee.sec : null;
+
+      const shown = (value, unit)=>value == null ? "-" : value.toFixed(2) + unit;
+      const verdict = (value, isMet)=>value == null ? "확인 불가" : (isMet ? "충족" : "미충족");
+      const outputText = (name, sec, isFailed)=>name + " " + (isFailed ? "출력 실패" : (sec == null ? "기록 없음" : "출력 있음"));
+      return [
+        ["항목 (IREC DTEG)", "기준", "측정값", "판정", "참고"],
+        ["2단계 회수 (6.1.1)", "정점이 " + mainMaxM + " m를 넘으면 Drogue와 Main 사용",
+          outputText("Drogue", drogueSec, drogueFailed) + " · " + outputText("Main", mainSec, mainFailed),
+          !apogee ? "확인 불가" : !isHighFlight ? "해당 없음" : verdict(drogueSec == null ? null : mainSec, true),
+          "기체 보드의 출력 기준입니다. RRC3+ 두 대의 사출은 각 장치의 기록으로 확인하세요."],
+        ["Drogue 전개 시점 (6.3.1)", "정점 또는 그 부근",
+          sinceApogeeSec == null ? "-" : "정점 " + (sinceApogeeSec < 0 ? "" : "+") + shown(sinceApogeeSec, "초"),
+          verdict(sinceApogeeSec, Math.abs(sinceApogeeSec) <= RECOVERY_CHECK.apogeeWithinSec),
+          "규정에 수치가 없어 이 앱은 정점 앞뒤 " + RECOVERY_CHECK.apogeeWithinSec + "초로 판정합니다."],
+        ["Drogue 하강 속도 (6.3.3)", "Main 전개 시점에 " + FLIGHT_RECORD.drogueMinMps + "~" + FLIGHT_RECORD.drogueMaxMps + " m/s",
+          shown(drogueMps, " m/s"), verdict(drogueMps, drogueMps >= FLIGHT_RECORD.drogueMinMps && drogueMps <= FLIGHT_RECORD.drogueMaxMps),
+          (passing ? "RRC3+의 Main 전개 고도 " + mainMaxM + " m에 닿기 전 " : "Main 출력 전 ") + RECOVERY_CHECK.speedOverSec + "초 평균입니다."],
+        ["Main 전개 고도 (6.4.1)", mainMaxM + " m 이하", shown(mainM, " m"), verdict(mainM, mainM <= mainMaxM),
+          "발사 지점 기준 높이이며 기체 보드의 출력 기준입니다. RRC3+의 전개 고도는 각 장치의 기록으로 확인하세요."],
+        ["착지 속도 (6.4.3)", FLIGHT_RECORD.mainMaxMps + " m/s 미만", shown(landingMps, " m/s"), verdict(landingMps, landingMps < FLIGHT_RECORD.mainMaxMps),
+          flightWindow.landed ? "땅에 닿기 전 " + RECOVERY_CHECK.speedOverSec + "초 평균입니다." : "착지 기록이 없습니다."]
+      ];
+    }
+    function countRecoveryVerdicts(recoveryRows){
+      const verdicts = recoveryRows.slice(1).map((row)=>row[3]);
+      return [...new Set(verdicts)].map((verdict)=>verdict + " " + verdicts.filter((other)=>other === verdict).length).join(" · ");
+    }
     function buildAvionicsInfoRows(source, flight, summary){
       const {trajectory3d, launchTimeIso} = flight;
       const trajectoryText = describeReportTrajectory(trajectory3d);
@@ -2547,6 +2613,7 @@
         "궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증",
         separationLabel + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec),
         ejectionLabel + formatReportEventTPlus(trajectory3d.ejectionTPlusSec),
+        ...(summary.recoveryRows ? ["회수 기준 (RECOVERY 시트): " + countRecoveryVerdicts(summary.recoveryRows)] : []),
         "이벤트 원본: BIN/텔레메트리 저장 레코드",
         "발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")
       ].map((text)=>({cells:[text], style:3})));
@@ -2587,7 +2654,8 @@
           .filter((entry)=>entry && entry.pngBytes instanceof Uint8Array && entry.pngBytes.length > 0),
         eventRows:docxEventRows,
         stageRows:ejectionTable(trajectory3d.stageSeparationTPlusSec),
-        ejectionRows:ejectionTable(trajectory3d.ejectionTPlusSec)
+        ejectionRows:ejectionTable(trajectory3d.ejectionTPlusSec),
+        recoveryRows:summary.recoveryRows
       };
     }
     function exportAvionicsReport(source, format){
@@ -2598,8 +2666,10 @@
       const xTickSkip = timeAxis.tickSkip(labelIntervalSec);
       labelReportTimeAxis(flightRows, 7, xTickSkip, labelIntervalSec);
       const charts = buildAvionicsReportCharts(flightRows, axes, flight.launchTimeIso);
+      const singleStage = isSingleStageMission();
       const summary = {
-        singleStage:isSingleStageMission(),
+        singleStage,
+        recoveryRows:singleStage ? buildRecoveryCriteria(source, flight) : null,
         maxAltitudeM:ranges.altitude.maximum() ?? 0,
         maxSpeedMps:ranges.speed.maximum() ?? 0,
         maxAccelerationG:isFinite(ranges.acceleration.max) ? Math.max(0, ranges.acceleration.max) : null,
@@ -2623,6 +2693,7 @@
           {name:"FLIGHT_RECORD", rows:flightRows},
           {name:"TRAJECTORY_3D", rows:flight.trajectory3d.rows},
           {name:"EVENT", rows:flight.eventRows},
+          ...(summary.recoveryRows ? [{name:"RECOVERY", rows:summary.recoveryRows}] : []),
           {name:"RAW", rows:rawRows}
         ], buildAvionicsChartConfig(flightRows.length, charts, xTickSkip, flight.trajectory3d.pngBytes)),
         type:REPORT_MIME.xlsx,

@@ -6,6 +6,7 @@
       estimator = api.createEstimator();
     let current = estimator.snapshot(),
       observer = null,
+      manualObserver = null,
       orientation = null,
       orientationAt = 0,
       cameraOrientation = null,
@@ -38,6 +39,10 @@
       node?.addEventListener(type, fn);
       listeners.push(() => node?.removeEventListener(type, fn));
     };
+    // A position typed in by hand stays until the operator goes back to the device position. The device position
+    // comes and goes with the sensors, which run only while the panel can be seen.
+    const observerNow = () =>
+      manualObserver || (observer && Date.now() - observer.timestamp < 15000 ? observer : null);
     const fmt = (n, d = 0) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(d) : '--');
     function mapUpdate() {
       if (Date.now() - lastMapAt < 1000) return;
@@ -105,16 +110,17 @@
         landingLayer.remove();
         landingLayer = null;
       }
-      if (observer && (observer.manual || Date.now() - observer.timestamp < 15000)) {
+      const place = observerNow();
+      if (place) {
         if (!observerLayer)
-          observerLayer = root.L.circleMarker([observer.lat, observer.lon], {
+          observerLayer = root.L.circleMarker([place.lat, place.lon], {
             radius: 4,
             color: '#91b2cc',
             fillOpacity: 1
           })
             .addTo(map)
             .bindTooltip('관측 위치');
-        else observerLayer.setLatLng([observer.lat, observer.lon]);
+        else observerLayer.setLatLng([place.lat, place.lon]);
       } else if (observerLayer) {
         observerLayer.remove();
         observerLayer = null;
@@ -190,7 +196,7 @@
     }
 
     function renderObserverGuidance() {
-      const gpsFresh = observer && (observer.manual || Date.now() - observer.timestamp < 15000),
+      const place = observerNow(),
         attitudeFresh = orientation && Date.now() - orientationAt < 3000;
       const attitude =
         attitudeFresh && (orientation.absolute || manualNorth)
@@ -199,7 +205,7 @@
               pitchDeg: orientation.pitchDeg
             }
           : null;
-      const aim = api.guidance(current.target, gpsFresh ? observer : null, attitude, config);
+      const aim = api.guidance(current.target, place, attitude, config);
       write('bearing', aim ? fmt(aim.bearingDeg) + '°' : '--');
       write('elevation', aim ? fmt(aim.elevationDeg, 1) + '°' : '--');
       write(
@@ -244,21 +250,26 @@
               ' m 기준'
           : '휴대폰 화면 상단을 안테나 방향에 맞추세요.'
       );
-      if (watch !== null || orientation || cameraOrientation || positionError || directionError)
+      const directionSeen = !!(orientation || cameraOrientation),
+        directionState =
+          !attitudeFresh && (!cameraOrientation || Date.now() - cameraOrientationAt >= 3000)
+            ? '방향 수신 대기'
+            : orientation?.absolute || cameraOrientation?.absolute
+              ? '절대 방위 사용'
+              : manualNorth
+                ? '수동 북쪽 기준 · 주기적 재보정'
+                : '북쪽 보정 필요';
+      if (manualObserver)
+        write('sensorState', '관측 위치 직접 입력' + (directionSeen ? ' · ' + directionState : ''));
+      else if (watch !== null || directionSeen || positionError || directionError)
         write(
           'sensorState',
           positionError ||
-            (!cameraOrientation && !orientation ? directionError : '') ||
-            (!gpsFresh
-              ? '위치 수신 대기'
-              : !attitudeFresh && (!cameraOrientation || Date.now() - cameraOrientationAt >= 3000)
-                ? '방향 수신 대기'
-                : orientation?.absolute || cameraOrientation?.absolute
-                  ? '절대 방위 사용'
-                  : manualNorth
-                    ? '수동 북쪽 기준 · 주기적 재보정'
-                    : '북쪽 보정 필요')
+            (!directionSeen ? directionError : '') ||
+            (!place ? '위치 수신 대기' : directionState)
         );
+      const deviceButton = element.querySelector('[data-recovery-station-device]');
+      if (deviceButton) deviceButton.hidden = !manualObserver;
     }
 
     function orientationEvent(event) {
@@ -366,7 +377,7 @@
               error.code === 1
                 ? '위치 권한을 허용해 주세요.'
                 : '위치 정보를 받지 못했습니다. 야외에서 다시 연결해 주세요.';
-            write('sensorState', positionError);
+            render();
           },
           { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
         );
@@ -386,11 +397,10 @@
     const camera = root.Flash7.recoveryCamera.create(element.querySelector('[data-recovery-camera]'), {
       getState() {
         const state = estimator.snapshot(),
-          gpsFresh = observer && (observer.manual || Date.now() - observer.timestamp < 15000),
           poseFresh = cameraOrientation && Date.now() - cameraOrientationAt < 3000;
         return {
-          sensorError: positionError || (!poseFresh ? directionError : ''),
-          observer: gpsFresh ? observer : null,
+          sensorError: (!manualObserver && positionError) || (!poseFresh ? directionError : ''),
+          observer: observerNow(),
           pose: poseFresh ? cameraOrientation.basis : null,
           absolute: !!(poseFresh && (cameraOrientation.absolute || manualNorth)),
           northBias: manualNorth ? northBias : 0,
@@ -441,10 +451,14 @@
       const lat = Number(element.querySelector('[data-recovery-lat]').value),
         lon = Number(element.querySelector('[data-recovery-lon]').value);
       if (api.coordinates(lat, lon)) {
-        observer = { lat, lon, accuracyM: 30, timestamp: Date.now(), manual: true };
-        write('sensorState', '관측 위치 직접 입력');
+        manualObserver = { lat, lon, accuracyM: 30 };
         render();
       }
+    });
+    on(element.querySelector('[data-recovery-station-device]'), 'click', () => {
+      manualObserver = null;
+      if (watch === null && !positionError) write('sensorState', '위치·방향 자동 연결');
+      render();
     });
     on(element.querySelector('[data-recovery-reset]'), 'click', () => {
       estimator.reset();

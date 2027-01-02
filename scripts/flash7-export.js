@@ -820,6 +820,11 @@
     body += docxParagraph("5. " + (data.ejectionName || "낙하산 사출"), {style:"SectionHeading"});
     body += docxTable(ejectionRows, [5120, 5120], {alignments:["center", "center"]});
     body += docxParagraph("Table 4. " + (data.ejectionName || "사출") + " 시점 상태", {style:"Caption"});
+    if(Array.isArray(data.recoveryRows) && data.recoveryRows.length){
+      body += docxParagraph("6. 회수 기준 확인", {style:"SectionHeading"});
+      body += docxTable(data.recoveryRows, [2050, 2000, 2000, 950, 3240], {alignments:["center", "center", "center", "center", "left"]});
+      body += docxParagraph("Table 5. IREC DTEG 회수 기준과 비행 결과", {style:"Caption"});
+    }
     body += '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>' +
       '<w:cols w:space="708"/><w:docGrid w:linePitch="360"/></w:sectPr>';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +

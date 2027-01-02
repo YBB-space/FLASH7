@@ -7,15 +7,21 @@ function sourceFunction(file,name){
  return next<0?tail:tail.slice(0,next+1);
 }
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};}
-// A visible page takes the newest packet per paint; a background tab never paints, so every packet goes straight through.
+// Every packet is recorded. A visible page redraws once per paint, for the newest packet; a background tab never paints, so packets go straight through.
 {
- const got=[],frames=[];const c=vm.createContext({document:{hidden:false},serialConnected:true,pendingSerialTelemetrySample:null,serialTelemetryFrameHandle:0,
-  requestAnimationFrame:f=>frames.push(f),cancelAnimationFrame:id=>{frames[id-1]=null;},clearTimeout(){},onIncomingSample:sample=>got.push(sample)});
- vm.runInContext(['cancelSerialTelemetryFrame','flushQueuedSerialTelemetry','queueSerialTelemetrySample'].map(name=>sourceFunction('flash7-transport.js',name)).join('\n'),c);
- const queue=n=>vm.runInContext(`queueSerialTelemetrySample(${n})`,c);
- queue(1);queue(2);assert.deepEqual(got,[]);frames.shift()();assert.deepEqual(got,[2]);
- queue(3);c.document.hidden=true;queue(4);queue(5);assert.deepEqual(got,[2,4,5],'live data keeps arriving in a background tab');assert.equal(c.serialTelemetryFrameHandle,0);
- c.document.hidden=false;queue(6);assert.equal(got.length,3);frames.at(-1)();assert.deepEqual(got,[2,4,5,6]);
+ const got=[],frames=[];let fail=0;const c=vm.createContext({document:{hidden:false},serialConnected:true,pendingSerialTelemetrySamples:[],serialTelemetryFrameHandle:0,SERIAL_TELEMETRY_BATCH_MAX:120,
+  requestAnimationFrame:f=>frames.push(f),cancelAnimationFrame:id=>{frames[id-1]=null;},clearTimeout(){},classifyIncomingSample:sample=>typeof sample==='string'?sample:'new',
+  onIncomingSample:(sample,_source,{skipPaint})=>{if(sample===fail){fail=0;throw new Error('bad packet');}got.push(skipPaint?sample:[sample]);}});
+ vm.runInContext(['cancelQueuedSerialTelemetry','cancelSerialTelemetryFrame','flushQueuedSerialTelemetry','queueSerialTelemetrySample'].map(name=>sourceFunction('flash7-transport.js',name)).join('\n'),c);
+ const queue=(...list)=>list.forEach(sample=>vm.runInContext(`queueSerialTelemetrySample(${JSON.stringify(sample)})`,c)),take=()=>JSON.parse(JSON.stringify(got.splice(0))),paint=()=>{frames.at(-1)();return take();};
+ queue(1,2,3);assert.deepEqual(take(),[]);assert.equal(frames.length,1,'one paint for all');assert.deepEqual(paint(),[1,2,[3]],'nothing is lost and only the newest packet redraws');
+ queue(4,5,'repeat','late');assert.deepEqual(paint(),[4,[5],['repeat'],['late']],'a copy at the end does not keep the new packet off the screen');
+ queue(6);c.document.hidden=true;queue(7,8);assert.deepEqual(take(),[6,[7],[8]],'live data keeps arriving in a background tab');assert.equal(c.serialTelemetryFrameHandle,0);
+ c.document.hidden=false;queue(9);assert.deepEqual(take(),[]);assert.deepEqual(paint(),[[9]]);
+ queue(...Array.from({length:130},(_,i)=>i+100));assert.equal(got.length,120,'a page that does not paint for long still records');take();assert.equal(paint().length,10);
+ fail=20;queue(20,21,22);assert.throws(()=>frames.at(-1)(),/bad packet/);queue(23);assert.deepEqual(paint(),[21,22,[23]],'one bad packet does not take the others with it');
+ queue(30,31);c.serialConnected=false;assert.deepEqual(paint(),[]);c.serialConnected=true;queue(32);assert.deepEqual(paint(),[[32]],'packets of a closed connection are dropped');
+ queue(33);vm.runInContext('cancelQueuedSerialTelemetry()',c);queue(34);assert.deepEqual(paint(),[[34]]);
 }
 const tick=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 function serialFixture(){

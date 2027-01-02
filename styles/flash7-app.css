@@ -24666,8 +24666,8 @@ html[data-theme] body.split-monitor{background:var(--color-black);color:#dedede}
 .split-recovery-limits span+span{margin-left:6px}
 .split-recovery-limits .is-current{color:var(--color-neutral-150);font-weight:650}
 .split-recovery.is-warning{border-color:#d9776f}
-.split-recovery.is-warning > header span,.split-recovery.is-warning [data-flight-record="descentCell"] strong{color:#f0948b}
-.split-recovery.is-warning [data-flight-record="descentCell"]{border-color:#d9776f80;background:#d9776f1c}
+.split-recovery.is-warning > header span,.split-recovery-grid > .is-outside strong{color:#f0948b}
+.split-recovery-grid > .is-outside{border-color:#d9776f80;background:#d9776f1c}
 @media(max-height:680px){
  .split-recovery{grid-template-rows:18px minmax(auto,1fr);padding:8px;gap:4px}
  .split-recovery-grid{gap:4px}.split-recovery-grid > div{gap:1px 6px;padding:2px 8px}

@@ -4947,9 +4947,19 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     const latestAvionicsStorageByStage = {1:null, 2:null};
 
     const DISCONNECT_GRACE_MS = 5000;  // 이 시간 동안 샘플이 없으면 끊김 후보
-    function targetStreamHz(){ return flashLinkUiStage2Mode ? 50 : 100; }
-    function rxHzWarnThreshold(){ return flashLinkUiStage2Mode ? 35 : 75; }
-    function rxHzRecoverThreshold(){ return flashLinkUiStage2Mode ? 45 : 90; }
+    // Packets per second. ARAEA-I sends ten over the radio (PDR2 p.87).
+    const STREAM_RATES = Object.freeze({
+      direct:{targetHz:100, warnHz:75, recoverHz:90},
+      twoStage:{targetHz:50, warnHz:35, recoverHz:45},
+      radio:{targetHz:10, warnHz:7, recoverHz:9}
+    });
+    function getStreamRate(){
+      if(flashLinkUiStage2Mode) return STREAM_RATES.twoStage;
+      return isSingleStageMission() && (isFlashLinkGroundUi() || isFlashLinkGroundModeSelected()) ? STREAM_RATES.radio : STREAM_RATES.direct;
+    }
+    function targetStreamHz(){ return getStreamRate().targetHz; }
+    // Over the radio the packets come from the rocket, so they also count when the ground board is on the USB cable.
+    function isReceiveRateWatched(){ return wsConnected || (serialConnected && getStreamRate() === STREAM_RATES.radio); }
 
 
     // ✅ WebSocket 스트림
@@ -5192,7 +5202,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
     let groundStationWaitTimer = null;
     const WIFI_CONNECT_WAIT_TIMEOUT_MS = 20000;
     const GROUND_STATION_WAIT_MIN_MS = 2000;
-    const STAGE_TELEMETRY_HISTORY_MAX = 1100;
+    const STAGE_TELEMETRY_HISTORY_MAX = 1900;
     const PRESSURE_LEGACY_VOLT_FULL_SCALE = 3.3;
     let webcamRequestGeneration = 0;
     let selectedWebcamDeviceId = "";
@@ -8082,6 +8092,24 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           detail:"무선 신호가 약하거나 기기 부하가 높을 수 있습니다.\n거리를 줄이고 백그라운드 앱을 정리한 뒤 확인하세요."
         };
       }
+      if(c === "BARO_FAILED"){
+        return {
+          key:c,
+          severity:"warning",
+          title:"기압 센서 이상",
+          sub:"기체 보드의 기압 센서 값이 없습니다.",
+          detail:"고도와 하강 속도를 계산할 수 없습니다.\n발사 전이면 보드 전원을 껐다 켜고, 계속되면 센서와 배선을 확인하세요."
+        };
+      }
+      if(c === "BOARD_RECORD_STOPPED"){
+        return {
+          key:c,
+          severity:"warning",
+          title:"보드 비행 기록 꺼짐",
+          sub:"기체 보드가 비행을 저장하지 않고 있습니다.",
+          detail:"비행 기록 버튼으로 다시 켜 보세요.\n계속 꺼지면 보드의 저장공간을 확인하세요."
+        };
+      }
       if(c === "RELAY_LOCKOUT"){
         return {
           key:c,
@@ -8159,7 +8187,7 @@ async function readZipTextEntry(arrayBuffer, wantedNames){
           detail:"잠시 뒤 자동 재연결됩니다.\n계속 유지되면 Wi‑Fi 신호와 보드 웹서버 상태를 확인하세요."
         });
       }
-      if(wsConnected && rxHzWindow > 0 && rxHzWindow <= rxHzWarnThreshold()){
+      if(isReceiveRateWatched() && rxHzWindow > 0 && rxHzWindow <= getStreamRate().warnHz){
         push({
           key:"rxhz",
           severity:"warning",
@@ -10110,6 +10138,20 @@ function updateDaqMockUi(force){
         textKey: "alarmGpsFixRecovered",
         rateLimitMs: 4000
       },
+      BARO_FAILED: {
+        level: ALERT_LEVEL.WARNING,
+        textKey: "alarmBaroFailed",
+        clearKey: "alarmBaroRecovered",
+        sticky: true,
+        rateLimitMs: 8000
+      },
+      BOARD_RECORD_STOPPED: {
+        level: ALERT_LEVEL.WARNING,
+        textKey: "alarmBoardRecordStopped",
+        clearKey: "alarmBoardRecordRecovered",
+        sticky: true,
+        rateLimitMs: 8000
+      },
       RELAY_LOCKOUT: {
         level: ALERT_LEVEL.CRITICAL,
         textKey: "alarmRelayLockout",
@@ -10153,6 +10195,9 @@ function updateDaqMockUi(force){
     let inspectionSyncPendingUntilMs = 0;
     let lastMissionStandbyAckKey = "";
     let gpsFixAlarmState = null;
+    // A board that has just started needs a moment for its first measurement (assumption).
+    const BARO_ALARM_HOLD_MS = 1000;
+    let baroFailedSinceMs = 0;
     // Places the map may show: Korea, and west Texas with southern New Mexico for IREC.
     const STATUS_MAP_REGIONS = Object.freeze([
       STATUS_MAP_KR_BOUNDS,
@@ -14181,6 +14226,7 @@ function updateDaqMockUi(force){
         ...(isIgnitionChannelWrong() ? [{name:"보드의 점화 채널", ok:false, failText:"CH" + ARAEA_PYRO.ignition + " 아님"}] : []),
         ...(isSingleStageMission() ? [
           {name:"GPS 위치", ok:readiness.gpsOk, okText:"수신 중", failText:"수신 대기"},
+          {name:"기압 센서", ok:readiness.baroOk, okText:readiness.baroKnown ? "정상" : "보드가 보내지 않음", failText:"이상"},
           {
             name:"배터리 전압",
             ok:readiness.batteryOk,
@@ -14869,11 +14915,27 @@ function updateDaqMockUi(force){
       notifyAlarm("WS_BACKPRESSURE", {total: next, delta});
     }
 
+    // Alarms of ARAEA-I about its board, in the operation mode for flights.
+    function isVehicleAlarmWatched(){
+      return isSingleStageMission() && isFlightModeUi() && (connOk || serialConnected);
+    }
+    function hasBarometerFailed(nowMs){
+      if(!isVehicleAlarmWatched() || !latestTelemetry || latestTelemetry.baro !== 0) baroFailedSinceMs = 0;
+      else if(!baroFailedSinceMs) baroFailedSinceMs = nowMs;
+      return baroFailedSinceMs > 0 && nowMs - baroFailedSinceMs >= BARO_ALARM_HOLD_MS;
+    }
+    // The vehicle waits for its launch or flies, and its board does not record. A forced mission is a test on the ground.
+    function isFlightUnrecorded(){
+      return isVehicleAlarmWatched() && isVehicleCommitted() && !virtualMissionActive && !flightRecord.landed &&
+        flightDataLoggingKnown && !flightDataLoggingPending && !flightDataLoggingEnabled;
+    }
     function evaluateRuntimeAlarms(nowMs){
       if(isReplayDataSourceActive || simEnabled){
         setAlarmActive("WS_DISCONNECTED", false);
         setAlarmActive("DATA_TIMEOUT", false);
         setAlarmActive("RX_HZ_DROP", false);
+        setAlarmActive("BARO_FAILED", false);
+        setAlarmActive("BOARD_RECORD_STOPPED", false);
         return;
       }
 
@@ -14881,17 +14943,21 @@ function updateDaqMockUi(force){
       const sinceOk = Math.max(0, now - (lastOkMs || 0));
       const wsDisconnected = !!(wsEverConnected && connOk && !wsConnected);
       const dataTimedOut = !!(sampleCounter > 0 && sinceOk >= DATA_TIMEOUT_ALARM_MS);
-      const hzDrop = !!(sampleCounter > 0 && wsConnected && rxHzWindow > 0 && rxHzWindow <= rxHzWarnThreshold());
-      const hzRecovered = (rxHzWindow <= 0 || rxHzWindow >= rxHzRecoverThreshold() || !wsConnected);
+      const rate = getStreamRate(), rateWatched = isReceiveRateWatched();
+      const hzDrop = !!(sampleCounter > 0 && rateWatched && rxHzWindow > 0 && rxHzWindow <= rate.warnHz);
+      const hzRecovered = (rxHzWindow <= 0 || rxHzWindow >= rate.recoverHz || !rateWatched);
 
       setAlarmActive("WS_DISCONNECTED", wsDisconnected, {ms: sinceOk});
       setAlarmActive("DATA_TIMEOUT", dataTimedOut, {ms: sinceOk});
 
       if(hzDrop){
-        setAlarmActive("RX_HZ_DROP", true, {target: targetStreamHz(), hz: rxHzWindow});
+        setAlarmActive("RX_HZ_DROP", true, {target: rate.targetHz, hz: rxHzWindow});
       }else if(hzRecovered){
-        setAlarmActive("RX_HZ_DROP", false, {target: targetStreamHz(), hz: rxHzWindow});
+        setAlarmActive("RX_HZ_DROP", false, {target: rate.targetHz, hz: rxHzWindow});
       }
+
+      setAlarmActive("BARO_FAILED", hasBarometerFailed(now), {advice:t(hasRocketLeftPad() ? "alarmBaroInFlight" : "alarmBaroOnPad")}, {force:true});
+      setAlarmActive("BOARD_RECORD_STOPPED", isFlightUnrecorded(), {app:t(appRecordKeptAtMs ? "alarmAppStillRecords" : "alarmAppNotRecording")}, {force:true});
     }
 
     function telemetryBool(value){
@@ -19360,6 +19426,8 @@ const FLIGHT_RECORD = Object.freeze({
   // Allowed descent speed of a one-stage mission: IREC DTEG 6.3.3 under the Drogue, 6.4.3 under the Main.
   // ui/desktop/recovery-summary.html shows the two upper limits.
   drogueMinMps:20, drogueMaxMps:40, mainMaxMps:11,
+  // DTEG 6.4.1: 1,500 ft above the launch point. Both RRC3+ open the Main there, which this app cannot see.
+  mainMaxAltitudeM:457.2,
   warningHoldMs:1000,  // a warning needs the speed to stay outside for this long (assumption)
   openingMs:5000,      // time a canopy gets to reach its speed (assumption)
   leftPadM:30          // a board that is moved or tested on the ground stays below this height (assumption)
@@ -19367,20 +19435,21 @@ const FLIGHT_RECORD = Object.freeze({
 function createFlightRecord(source = ""){
   return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null, padAltitudeM:null,
     inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0, firedOutputs:0,
-    descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
+    descentMps:null, warning:null, warningSinceMs:null, mainTooHigh:false, landed:false, pad:null, position:null, positionMs:null};
 }
 let flightRecord = createFlightRecord();
 
 function flightRecordSource(){
   return isReplayDataSourceActive || isReplayScreenActive ? "replay" : simEnabled ? "sim" : "live";
 }
-// "fast", "slow" or null. The fall before the Drogue output has the upper limit only: it starts at zero.
-function checkFlightDescent(record, now){
+// "fast", "slow" or null. The fall before the Drogue output has the upper limit only: it starts at zero. So has the one
+// below the Main height, where an RRC3+ may have opened the Main already.
+function checkFlightDescent(record, now, altitudeM){
   if(record.descentMps == null) return null;
   const opened = output=>!!output && now - output.receivedMs >= FLIGHT_RECORD.openingMs;
   if(record.main) return record.descentMps > FLIGHT_RECORD.mainMaxMps && opened(record.main) ? "fast" : null;
   if(record.descentMps > FLIGHT_RECORD.drogueMaxMps) return "fast";
-  return record.descentMps < FLIGHT_RECORD.drogueMinMps && opened(record.drogue) ? "slow" : null;
+  return altitudeM > FLIGHT_RECORD.mainMaxAltitudeM && record.descentMps < FLIGHT_RECORD.drogueMinMps && opened(record.drogue) ? "slow" : null;
 }
 
 // Clears the flight, not what is known about the board: its last state, its signals and where it stands.
@@ -19429,10 +19498,11 @@ function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, vertic
     seconds:first || record.launchMs == null ? null : (now - record.launchMs) / 1000});
   if(primary && !record.primary && !record.drogue){ record.drogue = output(); record.firstChannel = channel; }
   if(secondary && !record.secondary && !record.main) record.main = output();
+  record.mainTooHigh = singleStage && record.main?.altitudeM > FLIGHT_RECORD.mainMaxAltitudeM;
 
   record.landed = phase === 4;
   record.descentMps = phase === 3 && verticalSpeedMps != null ? Math.max(0, -verticalSpeedMps) : null;
-  const warning = singleStage ? checkFlightDescent(record, now) : null;
+  const warning = singleStage ? checkFlightDescent(record, now, altitudeM) : null;
   if(warning !== record.warning) Object.assign(record, {warning, warningSinceMs:warning ? now : null});
 
   if(position){ record.position = position; record.positionMs = now; }
@@ -19495,6 +19565,7 @@ function buildFlightRecordSnapshot(){
     drogue:output(record.drogue), main:output(record.main),
     descentMps:record.descentMps,
     descentWarning:record.warning && record.seenMs - record.warningSinceMs >= FLIGHT_RECORD.warningHoldMs ? record.warning : null,
+    mainTooHigh:record.mainTooHigh,
     launchPointKnown:!!record.pad, distanceM:range ? range.distanceM : null, bearingDeg:range ? range.bearingDeg : null,
     positionOld:!!range && record.seenMs - record.positionMs > FLIGHT_RECORD.positionAgeMs
   };
@@ -20225,7 +20296,7 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
   const vec=v=>[0,1,2].map(i=>value(Array.isArray(v)?v[i]:null));
   const output=v=>v?{seconds:value(v.seconds,0,86400),altitudeM:value(v.altitudeM,-1000,1000000),approximate:v.approximate===true}:null;
   const flightRecord=v=>v&&typeof v==='object'?{inFlight:v.inFlight===true,landed:v.landed===true,peakAltitudeM:value(v.peakAltitudeM,-1000,1000000),peakSpeedMps:value(v.peakSpeedMps,0,10000),peakMach:value(v.peakMach,0,50),
-    drogue:output(v.drogue),main:output(v.main),descentMps:value(v.descentMps,0,1500),descentWarning:['fast','slow'].includes(v.descentWarning)?v.descentWarning:null,
+    drogue:output(v.drogue),main:output(v.main),descentMps:value(v.descentMps,0,1500),descentWarning:['fast','slow'].includes(v.descentWarning)?v.descentWarning:null,mainTooHigh:v.mainTooHigh===true,
     launchPointKnown:v.launchPointKnown===true,distanceM:value(v.distanceM,0,1e8),bearingDeg:value(v.bearingDeg,0,360),positionOld:v.positionOld===true}:null;
   function normalize(input){
     if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==1)return null;
@@ -20423,6 +20494,7 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
       estimator = api.createEstimator();
     let current = estimator.snapshot(),
       observer = null,
+      manualObserver = null,
       orientation = null,
       orientationAt = 0,
       cameraOrientation = null,
@@ -20455,6 +20527,10 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
       node?.addEventListener(type, fn);
       listeners.push(() => node?.removeEventListener(type, fn));
     };
+    // A position typed in by hand stays until the operator goes back to the device position. The device position
+    // comes and goes with the sensors, which run only while the panel can be seen.
+    const observerNow = () =>
+      manualObserver || (observer && Date.now() - observer.timestamp < 15000 ? observer : null);
     const fmt = (n, d = 0) => (typeof n === 'number' && Number.isFinite(n) ? n.toFixed(d) : '--');
     function mapUpdate() {
       if (Date.now() - lastMapAt < 1000) return;
@@ -20522,16 +20598,17 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
         landingLayer.remove();
         landingLayer = null;
       }
-      if (observer && (observer.manual || Date.now() - observer.timestamp < 15000)) {
+      const place = observerNow();
+      if (place) {
         if (!observerLayer)
-          observerLayer = root.L.circleMarker([observer.lat, observer.lon], {
+          observerLayer = root.L.circleMarker([place.lat, place.lon], {
             radius: 4,
             color: '#91b2cc',
             fillOpacity: 1
           })
             .addTo(map)
             .bindTooltip('관측 위치');
-        else observerLayer.setLatLng([observer.lat, observer.lon]);
+        else observerLayer.setLatLng([place.lat, place.lon]);
       } else if (observerLayer) {
         observerLayer.remove();
         observerLayer = null;
@@ -20607,7 +20684,7 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
     }
 
     function renderObserverGuidance() {
-      const gpsFresh = observer && (observer.manual || Date.now() - observer.timestamp < 15000),
+      const place = observerNow(),
         attitudeFresh = orientation && Date.now() - orientationAt < 3000;
       const attitude =
         attitudeFresh && (orientation.absolute || manualNorth)
@@ -20616,7 +20693,7 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
               pitchDeg: orientation.pitchDeg
             }
           : null;
-      const aim = api.guidance(current.target, gpsFresh ? observer : null, attitude, config);
+      const aim = api.guidance(current.target, place, attitude, config);
       write('bearing', aim ? fmt(aim.bearingDeg) + '°' : '--');
       write('elevation', aim ? fmt(aim.elevationDeg, 1) + '°' : '--');
       write(
@@ -20661,21 +20738,26 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
               ' m 기준'
           : '휴대폰 화면 상단을 안테나 방향에 맞추세요.'
       );
-      if (watch !== null || orientation || cameraOrientation || positionError || directionError)
+      const directionSeen = !!(orientation || cameraOrientation),
+        directionState =
+          !attitudeFresh && (!cameraOrientation || Date.now() - cameraOrientationAt >= 3000)
+            ? '방향 수신 대기'
+            : orientation?.absolute || cameraOrientation?.absolute
+              ? '절대 방위 사용'
+              : manualNorth
+                ? '수동 북쪽 기준 · 주기적 재보정'
+                : '북쪽 보정 필요';
+      if (manualObserver)
+        write('sensorState', '관측 위치 직접 입력' + (directionSeen ? ' · ' + directionState : ''));
+      else if (watch !== null || directionSeen || positionError || directionError)
         write(
           'sensorState',
           positionError ||
-            (!cameraOrientation && !orientation ? directionError : '') ||
-            (!gpsFresh
-              ? '위치 수신 대기'
-              : !attitudeFresh && (!cameraOrientation || Date.now() - cameraOrientationAt >= 3000)
-                ? '방향 수신 대기'
-                : orientation?.absolute || cameraOrientation?.absolute
-                  ? '절대 방위 사용'
-                  : manualNorth
-                    ? '수동 북쪽 기준 · 주기적 재보정'
-                    : '북쪽 보정 필요')
+            (!directionSeen ? directionError : '') ||
+            (!place ? '위치 수신 대기' : directionState)
         );
+      const deviceButton = element.querySelector('[data-recovery-station-device]');
+      if (deviceButton) deviceButton.hidden = !manualObserver;
     }
 
     function orientationEvent(event) {
@@ -20783,7 +20865,7 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
               error.code === 1
                 ? '위치 권한을 허용해 주세요.'
                 : '위치 정보를 받지 못했습니다. 야외에서 다시 연결해 주세요.';
-            write('sensorState', positionError);
+            render();
           },
           { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
         );
@@ -20803,11 +20885,10 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
     const camera = root.Flash7.recoveryCamera.create(element.querySelector('[data-recovery-camera]'), {
       getState() {
         const state = estimator.snapshot(),
-          gpsFresh = observer && (observer.manual || Date.now() - observer.timestamp < 15000),
           poseFresh = cameraOrientation && Date.now() - cameraOrientationAt < 3000;
         return {
-          sensorError: positionError || (!poseFresh ? directionError : ''),
-          observer: gpsFresh ? observer : null,
+          sensorError: (!manualObserver && positionError) || (!poseFresh ? directionError : ''),
+          observer: observerNow(),
           pose: poseFresh ? cameraOrientation.basis : null,
           absolute: !!(poseFresh && (cameraOrientation.absolute || manualNorth)),
           northBias: manualNorth ? northBias : 0,
@@ -20858,10 +20939,14 @@ function stopCountdownAudio(){if(countdownVoicePlayer) countdownVoicePlayer.stop
       const lat = Number(element.querySelector('[data-recovery-lat]').value),
         lon = Number(element.querySelector('[data-recovery-lon]').value);
       if (api.coordinates(lat, lon)) {
-        observer = { lat, lon, accuracyM: 30, timestamp: Date.now(), manual: true };
-        write('sensorState', '관측 위치 직접 입력');
+        manualObserver = { lat, lon, accuracyM: 30 };
         render();
       }
+    });
+    on(element.querySelector('[data-recovery-station-device]'), 'click', () => {
+      manualObserver = null;
+      if (watch === null && !positionError) write('sensorState', '위치·방향 자동 연결');
+      render();
     });
     on(element.querySelector('[data-recovery-reset]'), 'click', () => {
       estimator.reset();
@@ -28221,8 +28306,9 @@ function bindPlatformLayoutEvents(scope){
     let serialPortEventsBound = false;
     let serialLineBuf = "";
     let lastSerialActivityAt = 0;
-    let pendingSerialTelemetrySample = null;
+    let pendingSerialTelemetrySamples = [];
     let serialTelemetryFrameHandle = 0;
+    const SERIAL_TELEMETRY_BATCH_MAX = 120;
     let serialRxDisabledWarned = false;
     let serialGroundRequired = false;
     const SERIAL_PARSE_ERROR_LOG_LIMIT = 3;
@@ -29556,7 +29642,7 @@ function bindPlatformLayoutEvents(scope){
     }
 
     function cancelQueuedSerialTelemetry(){
-      pendingSerialTelemetrySample = null;
+      pendingSerialTelemetrySamples = [];
       cancelSerialTelemetryFrame();
     }
 
@@ -29569,22 +29655,20 @@ function bindPlatformLayoutEvents(scope){
 
     function flushQueuedSerialTelemetry(){
       serialTelemetryFrameHandle = 0;
-      const sample = pendingSerialTelemetrySample;
-      pendingSerialTelemetrySample = null;
-      if(!sample || !serialConnected) return;
-      onIncomingSample(sample, "SER");
-      if(pendingSerialTelemetrySample){
-        queueSerialTelemetrySample(pendingSerialTelemetrySample);
+      const newestIndex = pendingSerialTelemetrySamples.map((entry)=>entry.arrival).lastIndexOf("new");
+      for(let index = 0; serialConnected && pendingSerialTelemetrySamples.length; index++){
+        const {sample, arrival} = pendingSerialTelemetrySamples.shift();
+        onIncomingSample(sample, "SER", {arrival, skipPaint:index < newestIndex});
       }
+      if(!serialConnected) pendingSerialTelemetrySamples = [];
     }
 
     function queueSerialTelemetrySample(sample){
-      // The preview needs the newest pose, not every intermediate USB packet.
-      // Coalesce to one update per paint so ACK lines stay responsive while
-      // the dashboard is rendering charts and maps.
-      pendingSerialTelemetrySample = sample;
+      // The board sends more packets than the screen paints. Every packet is recorded, but only the newest
+      // one of a paint redraws the page, so ACK lines stay responsive while charts and maps are rendering.
+      pendingSerialTelemetrySamples.push({sample, arrival:classifyIncomingSample(sample, Date.now())});
       // A background tab never paints, so waiting for a frame would stop live data and its recording.
-      if(typeof document !== "undefined" && document.hidden){
+      if(document.hidden || pendingSerialTelemetrySamples.length >= SERIAL_TELEMETRY_BATCH_MAX){
         cancelSerialTelemetryFrame();
         flushQueuedSerialTelemetry();
         return;
@@ -30735,18 +30819,20 @@ function bindPlatformLayoutEvents(scope){
     let quickSpeedHistory = [];
     let gyroSpeedHistory = [];
     const SAMPLE_HISTORY_MAX = 10000;
-    const RAW_LOG_MAX   = 20000;
+    const RAW_LOG_MAX   = 34000;
     const HISTORY_TRIM_CHUNK = 256;
     const IGN_PRESSURE_WINDOW_THRESHOLD_MPA = 0.3;
     const IGN_PRE_WINDOW_MS    = 2000;
     const IGN_POST_WINDOW_MS   = 1000;
     let prevStForIgn = 0;
     const missionAlarmEventKeys = new Set();
-    const MAX_POINTS         = 300;
+    const CHART_HISTORY_MAX  = 2000;
     // Keep the main console and OBS HUD on the same visible sample cadence.
     // 50 Hz live telemetry becomes 25 Hz UI, while 60 fps replay rendering
     // settles near 30 Hz without running the full DOM path for every packet.
     const UI_SAMPLE_SKIP     = 2;
+    // Up to this rate every packet is shown, like the ten per second that ARAEA-I sends over the radio.
+    const UI_EVERY_SAMPLE_MAX_HZ = 30;
     // Below the ~33 ms between display updates; at 40 every other update was skipped and charts ran at 15 per second.
     const CHART_MIN_INTERVAL = 30;
     let lastChartRedraw = 0;
@@ -30760,6 +30846,7 @@ function bindPlatformLayoutEvents(scope){
       return {session:"", uptimeMs:NaN, timeMs:NaN, hostMs:0, offsetMs:0};
     }
     let boardClock = createBoardClock();
+    let newestSample = {source:"", uptimeMs:NaN, hostMs:0, data:null, repeats:0};
     let prevSwState = null;
     let prevIcState = null;
     let prevGsState = null;
@@ -31152,9 +31239,9 @@ function bindPlatformLayoutEvents(scope){
       return false;
     }
 
-    function countReceivedSample(nowMs){
+    function countReceivedSample(nowMs, isNew){
       if(rxWindowStartMs === 0) rxWindowStartMs = nowMs;
-      rxWindowCount++;
+      if(isNew) rxWindowCount++;
       const winMs = nowMs - rxWindowStartMs;
       if(winMs >= 1000){
         rxHzWindow = Math.round((rxWindowCount * 1000) / winMs);
@@ -31380,6 +31467,16 @@ function bindPlatformLayoutEvents(scope){
 
     function readBatteryVoltage(data){
       return optionalNumber(data.vbatt ?? data.vbat ?? data.batt ?? data.battery ?? data.iv);
+    }
+    // 1: the barometer of the vehicle works, 0: it failed, null: unknown. A ground board has none of its own, and one that
+    // does not pass on this value would show a failure all the time: over the radio a failure counts only after a 1.
+    let wasRadioBarometerSeen = false;
+    function readVehicleBarometer(data){
+      const works = telemetryBool(data.bo ?? data.baro_valid);
+      if(works == null || !(isFlashLinkGroundUi() || isFlashLinkGroundModeSelected())) return works == null ? null : (works ? 1 : 0);
+      if(data.data_origin !== "avionics") return null;
+      if(works) wasRadioBarometerSeen = true;
+      return works ? 1 : (wasRadioBarometerSeen ? 0 : null);
     }
     function updateBatteryAndChipTemp(data){
       const batteryV = readBatteryVoltage(data);
@@ -31829,6 +31926,29 @@ function bindPlatformLayoutEvents(scope){
       if(hasUptime) clock.uptimeMs = uptimeMs;
       return clock.timeMs;
     }
+    // Two ground boards can pass on the same packet, each with its own link values.
+    const LINK_FIELD_PATTERN = /^(fl|flash_link|stage)_|_age_ms$/;
+    function isSamePacket(a, b){
+      return Object.keys(a).every((key)=>LINK_FIELD_PATTERN.test(key) ||
+        a[key] === b[key] || JSON.stringify(a[key]) === JSON.stringify(b[key]));
+    }
+    // "new", "repeat" (the newest packet once more) or "late" (an older packet that was overtaken). ARAEA-1 only: the two
+    // stages of PIONEER take turns. Older data that keeps coming means that the clock of the board started again.
+    const LATE_PACKET_MAX_WAIT_MS = 1000;
+    function classifyIncomingSample(data, hostTimeMs){
+      const uptimeMs = Number(data && (data.ut ?? data.uptime_ms));
+      if(simEnabled || !(uptimeMs > 0) || !isSingleStageMission()) return "new";
+      const source = [Number(data.boot_session) || 0, normalizeDataOrigin(data), data.fl_node].join(":");
+      const newest = newestSample, behindMs = newest.uptimeMs - uptimeMs;
+      if(source === newest.source && behindMs === 0 && isSamePacket(data, newest.data)){
+        newest.repeats++;
+        return "repeat";
+      }
+      if(source === newest.source && behindMs > 0 && behindMs <= BOARD_CLOCK_JUMP_MS &&
+         hostTimeMs - newest.hostMs <= LATE_PACKET_MAX_WAIT_MS) return "late";
+      newestSample = {source, uptimeMs, hostMs:hostTimeMs, data:Object.assign({}, data), repeats:0};
+      return "new";
+    }
     // A recording runs on its own clock.
     function resolveSampleTimeMs(data, isReplaySample, hostTimeMs){
       if(!isReplaySample) return followBoardClock(data, hostTimeMs);
@@ -31936,6 +32056,7 @@ function bindPlatformLayoutEvents(scope){
         gps_seen:optionalFlag(data.gps_seen),
         gps_age_ms:optionalNumber(data.gps_age_ms),
         battery_v:readBatteryVoltage(data),
+        baro:readVehicleBarometer(data),
         sequence_pyro:optionalNumber(data.daq_seq_pyro)
       };
     }
@@ -32085,14 +32206,18 @@ function bindPlatformLayoutEvents(scope){
         // A connected board goes on sending while the simulation runs.
         return;
       }
+      const arrival = sampleOptions.arrival || (isReplaySample ? "new" : classifyIncomingSample(data, Date.now()));
+      if(arrival === "late") return;
+      const isRepeat = arrival === "repeat";
+      const isPaintSkipped = isFastReplaySeek || !!sampleOptions.skipPaint;
       recordWelcomeBoardLink(data,src);
-      if(!isFastReplaySeek) telemetryUiSampleCounter++;
-      const shouldRefreshUi = !isFastReplaySeek && (
+      if(!isPaintSkipped && !isRepeat) telemetryUiSampleCounter++;
+      const shouldRefreshUi = !isPaintSkipped && (isRepeat ? newestSample.repeats % UI_SAMPLE_SKIP === 0 :
         sampleOptions.forceUi ||
         telemetryUiSampleCounter === 1 ||
         (simEnabled
           ? (telemetryUiSampleCounter % 2 === 0)
-          : (telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
+          : ((rxHzWindow > 0 && rxHzWindow <= UI_EVERY_SAMPLE_MAX_HZ) || telemetryUiSampleCounter % UI_SAMPLE_SKIP === 0))
       );
       const nowDate=new Date();
       const hostTimeMs=nowDate.getTime();
@@ -32101,7 +32226,7 @@ function bindPlatformLayoutEvents(scope){
       const flashLinkWaitingForRemote = !isReplaySample && !!data && syncIncomingLinkMode(data);
       const nowOk = Date.now();
       if(src === "SER") lastSerialSampleAt = nowOk;
-      countReceivedSample(nowOk);
+      countReceivedSample(nowOk, !isRepeat);
       const linkEstablished = markBoardLinkUp(nowOk);
       finishRebootConfirmOnSample(data, isReplaySample, nowOk);
 
@@ -32115,6 +32240,11 @@ function bindPlatformLayoutEvents(scope){
       const dataOrigin = normalizeDataOrigin(data);
       data.data_origin = dataOrigin;
       currentDataOrigin = dataOrigin;
+      if(isRepeat){
+        // Nothing new from the vehicle, but the ground board still tells how the link is doing.
+        updateFlashLinkStatusUi(data, shouldRefreshUi);
+        return;
+      }
       if(!isReplaySample) applyFlightDataLoggingTelemetry(data);
       applyTelemetryStorageFields(data, dataOrigin, isReplaySample, shouldRefreshUi);
       reopenWsAfterHttpSample(src);
@@ -32340,9 +32470,8 @@ function bindPlatformLayoutEvents(scope){
         : (isFinite(prevBatteryPct) ? prevBatteryPct : 0));
       chartTimeHistory.push(timeMs);
 
-      const maxKeep=MAX_POINTS*4;
-      if(thrustBaseHistory.length > maxKeep + HISTORY_TRIM_CHUNK){
-        const remove = thrustBaseHistory.length - maxKeep;
+      if(thrustBaseHistory.length > CHART_HISTORY_MAX + HISTORY_TRIM_CHUNK){
+        const remove = thrustBaseHistory.length - CHART_HISTORY_MAX;
         thrustBaseHistory.splice(0, remove);
         pressureBaseHistory.splice(0, remove);
         quickAltitudeHistory.splice(0, remove);
@@ -32829,6 +32958,11 @@ function bindPlatformLayoutEvents(scope){
     let flightDataLoggingPending = false;
     let flightDataLoggingKnown = false;
     let flightDataLoggingDesired = null;
+    // ARAEA-I: when the board stops recording in flight (PDR2 p.112), this app goes on. Last moment that belonged to the
+    // flight; 0 while the app records together with the board. The time after it is longer than the descent from the
+    // apogee, because a board that restarts in flight no longer knows that it flies (assumption).
+    let appRecordKeptAtMs = 0;
+    const KEPT_RECORD_AFTER_MS = 300000;
     // Ground/dual-stage telemetry carries an independent logging flag for
     // each avionics board. Keep those flags separate so mission guards do not
     // accidentally accept stage 1 logging as proof that stage 2 is logging.
@@ -32987,6 +33121,7 @@ function bindPlatformLayoutEvents(scope){
         metadataFlags:1,
         firmwareBuildNumber:37,
         samplePeriodMs:0,
+        lastUptimeMs:NaN,
         lastReceivedAt:0
       };
     }
@@ -33326,8 +33461,18 @@ function bindPlatformLayoutEvents(scope){
       appDataLastStoredAtMs = 0;
     }
 
+    function isAppRecordKept(nowMs){
+      if(!appRecordKeptAtMs) return false;
+      if(isVehicleCommitted()) appRecordKeptAtMs = nowMs;
+      else if(nowMs - appRecordKeptAtMs > KEPT_RECORD_AFTER_MS){
+        appRecordKeptAtMs = 0;
+        finalizeAppDataSession();
+        syncFlightDataLoggingUi();
+      }
+      return appRecordKeptAtMs > 0;
+    }
     function recordIncomingSampleToApp(data, transport, isReplaySample){
-      if(isReplaySample || simEnabled || !data || !flightDataLoggingEnabled) return;
+      if(isReplaySample || simEnabled || !data || !(flightDataLoggingEnabled || isAppRecordKept(Date.now()))) return;
       const nowMs = Date.now();
       const origin = normalizeDataOrigin(data);
       if(
@@ -33339,11 +33484,13 @@ function bindPlatformLayoutEvents(scope){
         finalizeAppDataSession();
         appDataSession = makeAppDataSession(origin, transport, nowMs);
       }
-      if(
-        appDataSession.lastReceivedAt > 0 &&
-        nowMs > appDataSession.lastReceivedAt
-      ){
-        const deltaMs = nowMs - appDataSession.lastReceivedAt;
+      // Several samples can be stored in the same moment; the clock of the board tells how far apart they are.
+      const uptimeMs = Number(data.ut ?? data.uptime_ms), boardStepMs = uptimeMs - appDataSession.lastUptimeMs;
+      const deltaMs = boardStepMs > 0 && boardStepMs <= APP_DATA_SESSION_GAP_MS
+        ? boardStepMs
+        : nowMs - appDataSession.lastReceivedAt;
+      appDataSession.lastUptimeMs = uptimeMs;
+      if(appDataSession.lastReceivedAt > 0 && deltaMs > 0){
         appDataSession.samplePeriodMs = appDataSession.samplePeriodMs > 0
           ? ((appDataSession.samplePeriodMs * 0.9) + (deltaMs * 0.1))
           : deltaMs;
@@ -33538,12 +33685,12 @@ function bindPlatformLayoutEvents(scope){
         if(status){
           status.textContent = flightDataLoggingPending
             ? (displayedEnabled ? "시작 중" : "종료 중")
-            : (partial ? "부분 저장" : (displayedEnabled ? "저장 중" : "정지"));
+            : (partial ? "부분 저장" : (displayedEnabled ? "저장 중" : (appRecordKeptAtMs ? "앱만 저장" : "정지")));
           status.classList.remove("pill-gray", "pill-green", "pill-blue", "pill-red");
           status.classList.add(
             flightDataLoggingPending
               ? (displayedEnabled ? "pill-green" : "pill-red")
-              : (partial ? "pill-blue" : (displayedEnabled ? "pill-green" : "pill-red"))
+              : (partial || (appRecordKeptAtMs && !displayedEnabled) ? "pill-blue" : (displayedEnabled ? "pill-green" : "pill-red"))
           );
         }
       });
@@ -33610,11 +33757,16 @@ function bindPlatformLayoutEvents(scope){
 
     function commitFlightDataLoggingState(enabled){
       const changed = !!enabled !== flightDataLoggingEnabled;
+      const isStopRequested = flightDataLoggingPending && flightDataLoggingDesired === false;
       flightDataLoggingKnown = true;
       flightDataLoggingPending = false;
       flightDataLoggingDesired = null;
       flightDataLoggingEnabled = !!enabled;
-      if(changed && !enabled) finalizeAppDataSession();
+      if(enabled) appRecordKeptAtMs = 0;
+      else if(changed){
+        if(!isStopRequested && isSingleStageMission() && isVehicleCommitted()) appRecordKeptAtMs = Date.now();
+        else finalizeAppDataSession();
+      }
       syncFlightDataLoggingUi();
     }
 
@@ -33858,15 +34010,18 @@ function bindPlatformLayoutEvents(scope){
       );
     }
 
-    // What keeps a launch from starting. The storage limit counts for every mission; GPS and battery only for ARAEA-I.
+    // What keeps a launch from starting. The storage limit counts for every mission; GPS, barometer and battery only for
+    // ARAEA-I.
     const LAUNCH_LIMITS = Object.freeze({storagePct:80, gpsMaxAgeMs:5000, batteryMinV:7.4});
     // Only the latest sample counts, so no voltage of the simulation is left over. A board that sends none leaves
-    // volts at NaN and is not blocked for it.
+    // volts at NaN and is not blocked for it. The same goes for a barometer that nothing is known about.
     function getLaunchReadiness(){
       const volts = latestTelemetry && latestTelemetry.battery_v > 0 ? latestTelemetry.battery_v : NaN;
       const gpsOk = simEnabled || !!(latestTelemetry && latestTelemetry.gps_fix === 1 &&
         !(Number(latestTelemetry.gps_age_ms) > LAUNCH_LIMITS.gpsMaxAgeMs));
-      return {gpsOk, volts, batteryOk:simEnabled || !(volts < LAUNCH_LIMITS.batteryMinV)};
+      const baroKnown = simEnabled || !!(latestTelemetry && latestTelemetry.baro != null);
+      return {gpsOk, baroKnown, baroOk:simEnabled || !baroKnown || latestTelemetry.baro === 1,
+        volts, batteryOk:simEnabled || !(volts < LAUNCH_LIMITS.batteryMinV)};
     }
     // The one check behind every button that starts a countdown or the mission standby.
     function getLaunchGuard(){
@@ -33880,6 +34035,7 @@ function bindPlatformLayoutEvents(scope){
       if(isIgnitionChannelWrong()) return {blocked:true, kind:"pyro", label:"점화 채널", reason:"보드의 점화 채널 확인 필요"};
       const readiness = getLaunchReadiness();
       if(!readiness.gpsOk) return {blocked:true, kind:"gps", label:"GPS", reason:"GPS 위치 수신 대기"};
+      if(!readiness.baroOk) return {blocked:true, kind:"baro", label:"기압 센서", reason:"기압 센서 이상"};
       if(!readiness.batteryOk) return {blocked:true, kind:"battery", label:"배터리", reason:"배터리 전압 부족"};
       return open;
     }
@@ -33893,6 +34049,10 @@ function bindPlatformLayoutEvents(scope){
       }else if(guard.kind === "gps"){
         showToast("GPS 위치를 받지 못해 시작할 수 없습니다\n기체를 하늘이 트인 곳에 두고 위치가 잡힐 때까지 기다리세요.", "critical", {
           key:"launch-guard-gps", duration:7000
+        });
+      }else if(guard.kind === "baro"){
+        showToast("기압 센서 값이 없어 시작할 수 없습니다\n보드가 고도를 재지 못하면 사출 시점을 정할 수 없습니다. 보드 전원을 껐다 켜고, 계속되면 센서와 배선을 확인하세요.", "critical", {
+          key:"launch-guard-baro", duration:9000
         });
       }else if(guard.kind === "battery"){
         showToast("배터리 전압이 낮아 시작할 수 없습니다\n현재 " + getLaunchReadiness().volts.toFixed(2) + " V입니다. " +
@@ -43461,6 +43621,72 @@ function bindPlatformLayoutEvents(scope){
         start:"GPS 좌표 사용"
       };
     }
+    // The recovery limits of the IREC DTEG (PDR2 p.90) against the recorded flight of ARAEA-I. The board reports its own
+    // outputs only, so what the two RRC3+ did has to come from their records.
+    const RECOVERY_CHECK = Object.freeze({
+      speedOverSec:3,      // the descent speed is the mean over this time (assumption)
+      apogeeWithinSec:2,   // the rule gives no number for "at or near apogee" (assumption)
+      sampleGapSec:1.5,    // over a longer gap in the data nothing is measured (assumption)
+      touchdownM:3         // height above the landing place that counts as touchdown (assumption)
+    });
+    function buildRecoveryCriteria(source, flight){
+      const {rows, flightWindow} = source, {altitudeM, trajectory3d} = flight;
+      const clock = createReportFlightClock(source, flight.launchElapsedSec);
+      const points = rows.map((row, index)=>({sec:clock(row), altM:altitudeM[index]})).filter((point)=>isFinite(point.sec) && isFinite(point.altM));
+      const altitudeAt = (sec)=>{
+        const next = sec == null ? -1 : points.findIndex((point)=>point.sec >= sec);
+        if(next < 0) return null;
+        const after = points[next], before = points[Math.max(0, next - 1)], gapSec = after.sec - before.sec;
+        if(after.sec === sec || !(gapSec > 0)) return after.sec === sec ? after.altM : null;
+        return gapSec > RECOVERY_CHECK.sampleGapSec ? null : before.altM + (after.altM - before.altM) * (sec - before.sec) / gapSec;
+      };
+      const descentBefore = (sec)=>{
+        const end = altitudeAt(sec), start = sec == null ? null : altitudeAt(sec - RECOVERY_CHECK.speedOverSec);
+        return start == null || end == null ? null : (start - end) / RECOVERY_CHECK.speedOverSec;
+      };
+      const failed = (bit)=>rows.some((row)=>(Number(row.deployment_flags) || 0) & (1 << bit));
+      const drogueFailed = failed(3), mainFailed = failed(6);
+      const drogueSec = drogueFailed ? null : trajectory3d.stageSeparationTPlusSec;
+      const mainSec = mainFailed ? null : trajectory3d.ejectionTPlusSec;
+      const apogee = points.reduce((top, point)=>!top || point.altM > top.altM ? point : top, null);
+      const falling = apogee ? points.filter((point)=>point.sec > apogee.sec) : [];
+      const mainM = altitudeAt(mainSec), mainMaxM = FLIGHT_RECORD.mainMaxAltitudeM;
+      const isHighFlight = !!apogee && apogee.altM > mainMaxM;
+      // Both RRC3+ open the Main when the rocket passes the highest allowed height. The board does so further down.
+      const passing = isHighFlight && !(mainM > mainMaxM) ? falling.find((point)=>point.altM <= mainMaxM) : null;
+      const openingSec = isHighFlight && !(mainM > mainMaxM) ? (passing ? passing.sec : null) : mainSec;
+      const drogueMps = drogueSec != null && openingSec - drogueSec < RECOVERY_CHECK.speedOverSec ? null : descentBefore(openingSec);
+      const groundM = flightWindow.landed && points.length ? points[points.length - 1].altM : NaN;
+      const touchdown = falling.find((point)=>point.altM <= groundM + RECOVERY_CHECK.touchdownM);
+      const landingMps = touchdown ? descentBefore(touchdown.sec) : null;
+      const sinceApogeeSec = apogee && drogueSec != null ? drogueSec - apogee.sec : null;
+
+      const shown = (value, unit)=>value == null ? "-" : value.toFixed(2) + unit;
+      const verdict = (value, isMet)=>value == null ? "확인 불가" : (isMet ? "충족" : "미충족");
+      const outputText = (name, sec, isFailed)=>name + " " + (isFailed ? "출력 실패" : (sec == null ? "기록 없음" : "출력 있음"));
+      return [
+        ["항목 (IREC DTEG)", "기준", "측정값", "판정", "참고"],
+        ["2단계 회수 (6.1.1)", "정점이 " + mainMaxM + " m를 넘으면 Drogue와 Main 사용",
+          outputText("Drogue", drogueSec, drogueFailed) + " · " + outputText("Main", mainSec, mainFailed),
+          !apogee ? "확인 불가" : !isHighFlight ? "해당 없음" : verdict(drogueSec == null ? null : mainSec, true),
+          "기체 보드의 출력 기준입니다. RRC3+ 두 대의 사출은 각 장치의 기록으로 확인하세요."],
+        ["Drogue 전개 시점 (6.3.1)", "정점 또는 그 부근",
+          sinceApogeeSec == null ? "-" : "정점 " + (sinceApogeeSec < 0 ? "" : "+") + shown(sinceApogeeSec, "초"),
+          verdict(sinceApogeeSec, Math.abs(sinceApogeeSec) <= RECOVERY_CHECK.apogeeWithinSec),
+          "규정에 수치가 없어 이 앱은 정점 앞뒤 " + RECOVERY_CHECK.apogeeWithinSec + "초로 판정합니다."],
+        ["Drogue 하강 속도 (6.3.3)", "Main 전개 시점에 " + FLIGHT_RECORD.drogueMinMps + "~" + FLIGHT_RECORD.drogueMaxMps + " m/s",
+          shown(drogueMps, " m/s"), verdict(drogueMps, drogueMps >= FLIGHT_RECORD.drogueMinMps && drogueMps <= FLIGHT_RECORD.drogueMaxMps),
+          (passing ? "RRC3+의 Main 전개 고도 " + mainMaxM + " m에 닿기 전 " : "Main 출력 전 ") + RECOVERY_CHECK.speedOverSec + "초 평균입니다."],
+        ["Main 전개 고도 (6.4.1)", mainMaxM + " m 이하", shown(mainM, " m"), verdict(mainM, mainM <= mainMaxM),
+          "발사 지점 기준 높이이며 기체 보드의 출력 기준입니다. RRC3+의 전개 고도는 각 장치의 기록으로 확인하세요."],
+        ["착지 속도 (6.4.3)", FLIGHT_RECORD.mainMaxMps + " m/s 미만", shown(landingMps, " m/s"), verdict(landingMps, landingMps < FLIGHT_RECORD.mainMaxMps),
+          flightWindow.landed ? "땅에 닿기 전 " + RECOVERY_CHECK.speedOverSec + "초 평균입니다." : "착지 기록이 없습니다."]
+      ];
+    }
+    function countRecoveryVerdicts(recoveryRows){
+      const verdicts = recoveryRows.slice(1).map((row)=>row[3]);
+      return [...new Set(verdicts)].map((verdict)=>verdict + " " + verdicts.filter((other)=>other === verdict).length).join(" · ");
+    }
     function buildAvionicsInfoRows(source, flight, summary){
       const {trajectory3d, launchTimeIso} = flight;
       const trajectoryText = describeReportTrajectory(trajectory3d);
@@ -43486,6 +43712,7 @@ function bindPlatformLayoutEvents(scope){
         "궤적 동기화: 기압 고도를 시간축 기준으로 사용 · GPS는 좌표 형상이 아닌 수평 이동거리 범위만 검증",
         separationLabel + formatReportEventTPlus(trajectory3d.stageSeparationTPlusSec),
         ejectionLabel + formatReportEventTPlus(trajectory3d.ejectionTPlusSec),
+        ...(summary.recoveryRows ? ["회수 기준 (RECOVERY 시트): " + countRecoveryVerdicts(summary.recoveryRows)] : []),
         "이벤트 원본: BIN/텔레메트리 저장 레코드",
         "발사 시각 (우선 감지 T+0): " + (launchTimeIso || "절대 날짜 미기록 · T+ 기준")
       ].map((text)=>({cells:[text], style:3})));
@@ -43526,7 +43753,8 @@ function bindPlatformLayoutEvents(scope){
           .filter((entry)=>entry && entry.pngBytes instanceof Uint8Array && entry.pngBytes.length > 0),
         eventRows:docxEventRows,
         stageRows:ejectionTable(trajectory3d.stageSeparationTPlusSec),
-        ejectionRows:ejectionTable(trajectory3d.ejectionTPlusSec)
+        ejectionRows:ejectionTable(trajectory3d.ejectionTPlusSec),
+        recoveryRows:summary.recoveryRows
       };
     }
     function exportAvionicsReport(source, format){
@@ -43537,8 +43765,10 @@ function bindPlatformLayoutEvents(scope){
       const xTickSkip = timeAxis.tickSkip(labelIntervalSec);
       labelReportTimeAxis(flightRows, 7, xTickSkip, labelIntervalSec);
       const charts = buildAvionicsReportCharts(flightRows, axes, flight.launchTimeIso);
+      const singleStage = isSingleStageMission();
       const summary = {
-        singleStage:isSingleStageMission(),
+        singleStage,
+        recoveryRows:singleStage ? buildRecoveryCriteria(source, flight) : null,
         maxAltitudeM:ranges.altitude.maximum() ?? 0,
         maxSpeedMps:ranges.speed.maximum() ?? 0,
         maxAccelerationG:isFinite(ranges.acceleration.max) ? Math.max(0, ranges.acceleration.max) : null,
@@ -43562,6 +43792,7 @@ function bindPlatformLayoutEvents(scope){
           {name:"FLIGHT_RECORD", rows:flightRows},
           {name:"TRAJECTORY_3D", rows:flight.trajectory3d.rows},
           {name:"EVENT", rows:flight.eventRows},
+          ...(summary.recoveryRows ? [{name:"RECOVERY", rows:summary.recoveryRows}] : []),
           {name:"RAW", rows:rawRows}
         ], buildAvionicsChartConfig(flightRows.length, charts, xTickSkip, flight.trajectory3d.pngBytes)),
         type:REPORT_MIME.xlsx,

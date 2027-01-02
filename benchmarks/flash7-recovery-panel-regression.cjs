@@ -23,5 +23,15 @@ const badGps=packet(161);clock+=100;badGps.recovery.gps.fix=false;badGps.recover
 element.querySelector('[data-recovery-camera-open]').dispatchEvent(new Event('click'));assert.equal(opened,true);intersection([{isIntersecting:false}]);assert.equal(cleared,0,'camera portal keeps active phone tracking');
 panel.setActive(false);assert.equal(opened,false);assert.equal(cleared,1,'leaving recovery releases the GPS watch');
 panel.setActive(true);assert.equal(watchCalls,2,'returning automatically reconnects');doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));assert.equal(cleared,2);doc.hidden=false;doc.dispatchEvent(new Event('visibilitychange'));assert.equal(watchCalls,3,'foreground resumes sensor tracking without a button');
-panel.dispose();assert.equal(cleared,3);assert.equal(disconnected,true);assert.equal(timers.size,0);
-console.log('FLASH7 recovery panel: PASS (epoch timestamp round trip, continuous recovery, duplicate staleness, reconnect, GPS status, automatic sensors, portal, background and disposal)');
+// A position typed in by hand outlives the sensors and a fix of the device; only the button returns to the device.
+const field=name=>element.querySelector('[data-recovery="'+name+'"]').textContent,pin=(lat,lon)=>{element.querySelector('[data-recovery-lat]').value=String(lat);element.querySelector('[data-recovery-lon]').value=String(lon);element.querySelector('[data-recovery-station-form]').dispatchEvent(new Event('submit',{cancelable:true}));};
+const deviceButton=element.querySelector('[data-recovery-station-device]'),fix=()=>positionCallback({timestamp:clock,coords:{latitude:35.6,longitude:128.1,accuracy:5}}),live=()=>{clock+=100;const t=Math.round((clock-start)/100);panel.update(packet(t),clock);panel.render();};
+live();fix();assert.equal(deviceButton.hidden,true,'nothing to return to while the device position is used');
+pin(35.14,128.1);live();assert.deepEqual({lat:cameraState().observer.lat,lon:cameraState().observer.lon},{lat:35.14,lon:128.1});assert.equal(deviceButton.hidden,false);const aimed=field('distance');
+fix();live();assert.equal(cameraState().observer.lat,35.14,'a new device fix does not replace the typed position');
+panel.setActive(false);live();assert.equal(cameraState().observer.lat,35.14,'the typed position stays when another tab is opened');assert.equal(field('distance'),aimed);assert.equal(field('sensorState'),'관측 위치 직접 입력');
+panel.setActive(true);live();assert.equal(cameraState().observer.lat,35.14);assert.equal(cameraState().sensorError,'');
+pin(95,128.1);live();assert.equal(cameraState().observer.lat,35.14,'an impossible position is not taken');
+deviceButton.dispatchEvent(new Event('click'));live();assert.equal(cameraState().observer,null,'the typed position is gone');fix();live();assert.equal(cameraState().observer.lat,35.6,'the device position counts again');assert.equal(deviceButton.hidden,true);
+const clearedBefore=cleared;panel.dispose();assert.equal(cleared,clearedBefore+1);assert.equal(disconnected,true);assert.equal(timers.size,0);
+console.log('FLASH7 recovery panel: PASS (epoch timestamp round trip, continuous recovery, duplicate staleness, reconnect, GPS status, automatic sensors, portal, background, typed position and disposal)');

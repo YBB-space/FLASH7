@@ -6,6 +6,8 @@ const FLIGHT_RECORD = Object.freeze({
   // Allowed descent speed of a one-stage mission: IREC DTEG 6.3.3 under the Drogue, 6.4.3 under the Main.
   // ui/desktop/recovery-summary.html shows the two upper limits.
   drogueMinMps:20, drogueMaxMps:40, mainMaxMps:11,
+  // DTEG 6.4.1: 1,500 ft above the launch point. Both RRC3+ open the Main there, which this app cannot see.
+  mainMaxAltitudeM:457.2,
   warningHoldMs:1000,  // a warning needs the speed to stay outside for this long (assumption)
   openingMs:5000,      // time a canopy gets to reach its speed (assumption)
   leftPadM:30          // a board that is moved or tested on the ground stays below this height (assumption)
@@ -13,20 +15,21 @@ const FLIGHT_RECORD = Object.freeze({
 function createFlightRecord(source = ""){
   return {source, seenMs:null, st:0, phase:null, primary:false, secondary:false, padCandidate:null, padAltitudeM:null,
     inFlight:false, launchMs:null, peakAltitudeM:null, peakSpeedMps:null, peakMach:null, drogue:null, main:null, firstChannel:0, firedOutputs:0,
-    descentMps:null, warning:null, warningSinceMs:null, landed:false, pad:null, position:null, positionMs:null};
+    descentMps:null, warning:null, warningSinceMs:null, mainTooHigh:false, landed:false, pad:null, position:null, positionMs:null};
 }
 let flightRecord = createFlightRecord();
 
 function flightRecordSource(){
   return isReplayDataSourceActive || isReplayScreenActive ? "replay" : simEnabled ? "sim" : "live";
 }
-// "fast", "slow" or null. The fall before the Drogue output has the upper limit only: it starts at zero.
-function checkFlightDescent(record, now){
+// "fast", "slow" or null. The fall before the Drogue output has the upper limit only: it starts at zero. So has the one
+// below the Main height, where an RRC3+ may have opened the Main already.
+function checkFlightDescent(record, now, altitudeM){
   if(record.descentMps == null) return null;
   const opened = output=>!!output && now - output.receivedMs >= FLIGHT_RECORD.openingMs;
   if(record.main) return record.descentMps > FLIGHT_RECORD.mainMaxMps && opened(record.main) ? "fast" : null;
   if(record.descentMps > FLIGHT_RECORD.drogueMaxMps) return "fast";
-  return record.descentMps < FLIGHT_RECORD.drogueMinMps && opened(record.drogue) ? "slow" : null;
+  return altitudeM > FLIGHT_RECORD.mainMaxAltitudeM && record.descentMps < FLIGHT_RECORD.drogueMinMps && opened(record.drogue) ? "slow" : null;
 }
 
 // Clears the flight, not what is known about the board: its last state, its signals and where it stands.
@@ -75,10 +78,11 @@ function updateFlightRecord({source, now, st, phase, altitudeM, speedMps, vertic
     seconds:first || record.launchMs == null ? null : (now - record.launchMs) / 1000});
   if(primary && !record.primary && !record.drogue){ record.drogue = output(); record.firstChannel = channel; }
   if(secondary && !record.secondary && !record.main) record.main = output();
+  record.mainTooHigh = singleStage && record.main?.altitudeM > FLIGHT_RECORD.mainMaxAltitudeM;
 
   record.landed = phase === 4;
   record.descentMps = phase === 3 && verticalSpeedMps != null ? Math.max(0, -verticalSpeedMps) : null;
-  const warning = singleStage ? checkFlightDescent(record, now) : null;
+  const warning = singleStage ? checkFlightDescent(record, now, altitudeM) : null;
   if(warning !== record.warning) Object.assign(record, {warning, warningSinceMs:warning ? now : null});
 
   if(position){ record.position = position; record.positionMs = now; }
@@ -141,6 +145,7 @@ function buildFlightRecordSnapshot(){
     drogue:output(record.drogue), main:output(record.main),
     descentMps:record.descentMps,
     descentWarning:record.warning && record.seenMs - record.warningSinceMs >= FLIGHT_RECORD.warningHoldMs ? record.warning : null,
+    mainTooHigh:record.mainTooHigh,
     launchPointKnown:!!record.pad, distanceM:range ? range.distanceM : null, bearingDeg:range ? range.bearingDeg : null,
     positionOld:!!range && record.seenMs - record.positionMs > FLIGHT_RECORD.positionAgeMs
   };

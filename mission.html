@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><meta name="referrer" content="no-referrer">
   <title>FLASH7 · 온라인 미션</title><link rel="icon" href="img/Flash_logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles/flash7-app.css?v=20270102-heights"><link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="styles/flash7-app.css?v=20270102-observer"><link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <script defer src="vendor/leaflet/leaflet.js"></script>
-  <script defer src="scripts/ui/shared/recovery-estimator.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/mission-snapshot.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/mission-config.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/mission-client.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/mobile/recovery-camera.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/recovery-panel.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/flight-charts.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/link-quality.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/shared/attitude-view.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/desktop/split-display.js?v=20270102-heights"></script>
-  <script defer src="scripts/ui/mobile/mission-viewer.js?v=20270102-heights"></script>
+  <script defer src="scripts/ui/shared/recovery-estimator.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/mission-snapshot.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/mission-config.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/mission-client.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/mobile/recovery-camera.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/recovery-panel.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/flight-charts.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/link-quality.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/shared/attitude-view.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/desktop/split-display.js?v=20270102-observer"></script>
+  <script defer src="scripts/ui/mobile/mission-viewer.js?v=20270102-observer"></script>
 </head>
 <body class="split-monitor online-mission-viewer" data-online-tab="telemetry">
   <section id="splitDisplayWait" class="split-entry" aria-label="온라인 미션 접속">
@@ -107,7 +107,7 @@
           <div><small>최고 고도</small><i data-flight-record="altitudeNote"></i><strong><span data-flight-record="altitude">--</span><em>m</em></strong></div>
           <div><small>최고 속도</small><i data-flight-record="speedNote"></i><strong><span data-flight-record="speed">--</span><em>m/s</em></strong></div>
           <div><small><span data-flight-record="firstName">DROGUE</span> 출력</small><i data-flight-record="firstNote"></i><strong data-flight-record="first">--</strong></div>
-          <div><small><span data-flight-record="secondName">MAIN</span> 출력</small><i data-flight-record="secondNote"></i><strong data-flight-record="second">--</strong></div>
+          <div data-flight-record="secondCell"><small><span data-flight-record="secondName">MAIN</span> 출력</small><i data-flight-record="secondNote"></i><strong data-flight-record="second">--</strong></div>
           <div data-flight-record="descentCell"><small>하강 속도</small><i class="split-recovery-limits" data-flight-record="limits"><span data-flight-record="drogueLimit">Drogue 40 m/s</span> <span data-flight-record="mainLimit">Main 11 m/s</span></i><strong><span data-flight-record="descent">--</span><em>m/s</em></strong></div>
           <div><small>발사 지점에서</small><i data-flight-record="distanceNote"></i><strong><span data-flight-record="distance">--</span><em data-flight-record="distanceUnit">m</em></strong></div>
         </div>
@@ -141,7 +141,7 @@
     <label>관측 지면 높이차 (m)<input type="number" min="-2000" max="10000" step="1" value="0" data-recovery-observer-height></label>
     <label>안테나 방위 보정 (°)<input type="number" min="-180" max="180" step="1" value="0" data-recovery-yaw-offset></label>
     <label>안테나 고각 보정 (°)<input type="number" min="-90" max="90" step="1" value="0" data-recovery-pitch-offset></label>
-    <form data-recovery-station-form><p>PC에서는 관측 위치를 직접 입력할 수 있습니다.</p><label>관측 위도<input type="number" min="-90" max="90" step="any" data-recovery-lat required></label><label>관측 경도<input type="number" min="-180" max="180" step="any" data-recovery-lon required></label><button type="submit">관측 위치 적용</button></form>
+    <form data-recovery-station-form><p>PC에서는 관측 위치를 직접 입력할 수 있습니다.</p><label>관측 위도<input type="number" min="-90" max="90" step="any" data-recovery-lat required></label><label>관측 경도<input type="number" min="-180" max="180" step="any" data-recovery-lon required></label><button type="submit">관측 위치 적용</button> <button type="button" data-recovery-station-device hidden>기기 위치로 되돌리기</button></form>
     <button type="button" data-recovery-reset>현재 미션 추정 초기화</button>
   </details>
 <section class="recovery-camera" data-recovery-camera hidden role="dialog" aria-modal="true" aria-label="카메라로 위치 찾기" data-aligned="false">

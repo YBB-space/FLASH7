@@ -44,6 +44,7 @@ const context = vm.createContext({
 });
 vm.runInContext([
   ...coreConstants,
+  read("ui/shared/flight-record.js").match(/^const FLIGHT_RECORD = [\s\S]*?^\}\);/m)[0],
   ...["clampLocal", "firstFiniteNumber", "vec3Cross", "getModelRocketLaunchHorizontalAcceptance"].map((name)=>functionOf(coreSource, name)),
   ...["normalizeDecimalDigits", "roundFixedNumber"].map((name)=>functionOf(read("flash7-shell.js"), name)),
   coreSource.slice(coreSource.indexOf("function getModelRocketHorizontalRangeLimitM"), coreSource.indexOf("const SIM_SAMPLE_HZ")),
@@ -97,13 +98,13 @@ function makeFlight({landing = true, tilt = 0, gps = false} = {}){
 const sheet = (file, name)=>file.content.sheets.find((entry)=>entry.name === name).rows;
 const infoText = (file)=>sheet(file, "INFO").map((row)=>row.cells[0]).join("\n");
 
-// Flight workbook: five sheets, every row as wide as its header, time counted from the launch.
+// Flight workbook: six sheets, every row as wide as its header, time counted from the launch.
 const flight = makeFlight();
 const launch = flight.find((row)=>row.flight_phase_code === 1);
 const workbook = run("xlsx", flight);
 assert.match(workbook.filename, /^ALTIS_FLASH_FLIGHT_AVIONICS_T7_\d{8}_\d{6}_data\.xlsx$/);
 assert.match(workbook.type, /spreadsheetml/);
-assert.deepEqual(workbook.content.sheets.map((entry)=>entry.name), ["INFO", "FLIGHT_RECORD", "TRAJECTORY_3D", "EVENT", "RAW"]);
+assert.deepEqual(workbook.content.sheets.map((entry)=>entry.name), ["INFO", "FLIGHT_RECORD", "TRAJECTORY_3D", "EVENT", "RECOVERY", "RAW"]);
 const [flightHeader, ...flightRows] = sheet(workbook, "FLIGHT_RECORD");
 const [rawHeader, ...rawRows] = sheet(workbook, "RAW");
 assert.deepEqual(flightHeader.slice(0, 8), ["hdrElapsedMs", "hdrFlightPhase", "hdrAltitudeM", "FLIGHT_ACCEL_G", "SPEED_MPS", "DESCENT_SPEED_MPS", "TERMINAL_SPEED_MPS", "time_axis"]);
@@ -181,6 +182,51 @@ assert.equal(context.getReportSpeedLimits(140), context.getReportSpeedLimits(0),
   const events = sheet(file, "EVENT").filter((row)=>/EJECTION/.test(row[2]));
   assert.deepEqual(events.map((row)=>row[3]), ["Drogue 사출 시각 기록 없음 (Main 사출 시점에 확인)", "Main 사출 실행 (CH3)"]);
   assert.match(infoText(run("xlsx", rows, {isSingleStageMission:()=>false})), /단분리 시점 \(서보 CH1\): T\+\d/, "two stages still count back one second");
+}
+
+// Recovery limits of the DTEG: an ascent to 3 km, the Drogue, both RRC3+ at 457.2 m, the output of the board at 304.8 m.
+{
+  const fly = ({gapMs = 100, drogueAfterSec = 1, drogueMps = 24.8, openM = 457.2, mainM = 304.8, mainMps = 6.1, peakM = 3000, lostFromM = 0, landing = true, flags = 0} = {})=>{
+    const rows = [];
+    let height = peakM, drogue = false, main = false;
+    const add = (sec, alt, phase)=>rows.push({time:new Date(CLOCK + sec * 1000).toISOString(), elapsed:10000 + sec * 1000, origin:"real", alt_m:alt, p:.1, flight_phase_code:phase,
+      st:3, td:sec * 1000, ax:0, ay:0, az:1, gx:0, gy:0, gz:0, deployment_state:main ? 3 : drogue ? 2 : 0, deployment_flags:flags});
+    const step = gapMs / 1000, apogeeSec = 24;
+    for(let sec = 0; sec < apogeeSec; sec += step) add(sec, peakM * (1 - (1 - sec / apogeeSec) ** 2), sec < 4 ? 1 : 2);
+    for(let sec = apogeeSec; sec < 400; sec += step){
+      drogue = drogue || (drogueAfterSec != null && sec - apogeeSec >= drogueAfterSec - 1e-6);
+      if(height <= mainM) main = true;
+      add(sec, height, height > 0 ? 3 : 4);
+      if(height <= 0 || (!landing && height < 100)) break;
+      height = Math.max(0, height - step * (height <= openM ? mainMps : drogueMps));
+    }
+    return rows.filter((row)=>!(row.alt_m < lostFromM && row.alt_m > lostFromM - 100 && row.flight_phase_code === 3));
+  };
+  const check = (options, changes)=>{
+    const file = run("xlsx", fly(options), changes), [header, ...criteria] = sheet(file, "RECOVERY");
+    assert.deepEqual(header, ["항목 (IREC DTEG)", "기준", "측정값", "판정", "참고"]);
+    return {file, values:criteria.map((row)=>row[2]), verdicts:criteria.map((row)=>row[3]).join()};
+  };
+  const nominal = check();
+  assert.equal(nominal.verdicts, "충족,충족,충족,충족,충족");
+  assert.match(infoText(nominal.file), /회수 기준 \(RECOVERY 시트\): 충족 5/);
+  const numbers = nominal.values.slice(1).map((text)=>Number(text.match(/-?[\d.]+/)[0]));
+  [[1, .15], [24.8, .3], [304, 3], [6.1, .3]].forEach(([value, tolerance], index)=>assert.ok(Math.abs(numbers[index] - value) <= tolerance, nominal.values[index + 1] + " != " + value));
+  assert.equal(check({gapMs:20}).verdicts, nominal.verdicts, "the same flight over USB");
+  assert.equal(check({drogueAfterSec:5}).verdicts, "충족,미충족,충족,충족,충족");
+  assert.equal(check({drogueMps:45}).verdicts, "충족,충족,미충족,충족,충족");
+  assert.equal(check({openM:600, mainM:600, mainMps:13}).verdicts, "충족,충족,충족,미충족,미충족", "speed under the Drogue is taken where the Main came out");
+  // Nothing is judged without data: a gap in the radio, no landing, an output that failed or was never seen.
+  assert.equal(check({lostFromM:520}).verdicts, "충족,충족,확인 불가,충족,충족");
+  assert.equal(check({landing:false}).verdicts, "충족,충족,충족,충족,확인 불가");
+  assert.equal(check({flags:1 << 6}).verdicts, "확인 불가,충족,충족,확인 불가,충족");
+  assert.match(check({flags:1 << 6}).values[0], /Main 출력 실패/);
+  assert.equal(check({drogueAfterSec:null, mainM:-1}).verdicts, "확인 불가,확인 불가,충족,확인 불가,충족");
+  assert.equal(check({peakM:300, openM:100, mainM:100}).verdicts.split(",")[0], "해당 없음", "a low flight needs one parachute");
+  assert.equal(run("docx", fly()).content.report.recoveryRows.length, 6);
+  const twoStage = {isSingleStageMission:()=>false};
+  assert.ok(!run("xlsx", fly(), twoStage).content.sheets.some((entry)=>entry.name === "RECOVERY"));
+  assert.equal(run("docx", fly(), twoStage).content.report.recoveryRows, null, "two-stage reports stay as they were");
 }
 
 // Without a landing the last row ends the report, and the user is told.
@@ -307,4 +353,4 @@ assert.match(notices[0][1], /Word 보고서를 만들 수 없습니다/);
   assert.ok(used.some((id)=>id > 1) && used.every((id)=>id !== 1 && id < fills), "header fills are not the reserved ones");
 }
 
-console.log("Report export regression: PASS (flight workbook, Word report, sensor trajectory, DAQ archive)");
+console.log("Report export regression: PASS (flight workbook, recovery limits, Word report, sensor trajectory, DAQ archive)");

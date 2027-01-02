@@ -33,6 +33,8 @@ Search the exact element ID or function with `rg` before reading a large file.
 | Command text to serial line, critical commands | `SERIAL_COMMAND_PATHS`, `CRITICAL_COMMAND_PATHS`, `sendCommand()` in `scripts/flash7-command.js` |
 | Mission block row: build, show, read | `missionBlockRowHtml()`, `updateMissionBlockRowUi()`, `readMissionBlockFromRow()` in `scripts/flash7-mission.js` |
 | Simulated flight | `buildSimSample()`, `runSimFlight()`, `stepSimFlight()` in `scripts/flash7-shell.js` |
+| Recovery limits of ARAEA-I: warnings in flight, table in the report | `FLIGHT_RECORD`, `checkFlightDescent()` in `scripts/ui/shared/flight-record.js`; `buildRecoveryCriteria()` in `scripts/flash7-report.js` |
+| Runtime alarms (link, packet rate, GPS, barometer, recording) | `ALARM_DEFS`, `evaluateRuntimeAlarms()` in `scripts/flash7-views.js`; expected packet rates `STREAM_RATES` in `scripts/flash7-core.js` |
 | Report rows and charts | `buildAvionicsRawRow()`, `buildAvionicsReportCharts()` in `scripts/flash7-report.js` |
 | Shared rendering and shared UI | `scripts/flash7-views.js` |
 | Telemetry processing | `scripts/flash7-telemetry.js` |

@@ -7,7 +7,7 @@
   const vec=v=>[0,1,2].map(i=>value(Array.isArray(v)?v[i]:null));
   const output=v=>v?{seconds:value(v.seconds,0,86400),altitudeM:value(v.altitudeM,-1000,1000000),approximate:v.approximate===true}:null;
   const flightRecord=v=>v&&typeof v==='object'?{inFlight:v.inFlight===true,landed:v.landed===true,peakAltitudeM:value(v.peakAltitudeM,-1000,1000000),peakSpeedMps:value(v.peakSpeedMps,0,10000),peakMach:value(v.peakMach,0,50),
-    drogue:output(v.drogue),main:output(v.main),descentMps:value(v.descentMps,0,1500),descentWarning:['fast','slow'].includes(v.descentWarning)?v.descentWarning:null,
+    drogue:output(v.drogue),main:output(v.main),descentMps:value(v.descentMps,0,1500),descentWarning:['fast','slow'].includes(v.descentWarning)?v.descentWarning:null,mainTooHigh:v.mainTooHigh===true,
     launchPointKnown:v.launchPointKnown===true,distanceM:value(v.distanceM,0,1e8),bearingDeg:value(v.bearingDeg,0,360),positionOld:v.positionOld===true}:null;
   function normalize(input){
     if(!input||typeof input!=='object'||Array.isArray(input)||input.version!==1)return null;

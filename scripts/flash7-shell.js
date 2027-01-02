@@ -23,7 +23,7 @@
     let groundStationWaitTimer = null;
     const WIFI_CONNECT_WAIT_TIMEOUT_MS = 20000;
     const GROUND_STATION_WAIT_MIN_MS = 2000;
-    const STAGE_TELEMETRY_HISTORY_MAX = 1100;
+    const STAGE_TELEMETRY_HISTORY_MAX = 1900;
     const PRESSURE_LEGACY_VOLT_FULL_SCALE = 3.3;
     let webcamRequestGeneration = 0;
     let selectedWebcamDeviceId = "";
@@ -2913,6 +2913,24 @@
           detail:"무선 신호가 약하거나 기기 부하가 높을 수 있습니다.\n거리를 줄이고 백그라운드 앱을 정리한 뒤 확인하세요."
         };
       }
+      if(c === "BARO_FAILED"){
+        return {
+          key:c,
+          severity:"warning",
+          title:"기압 센서 이상",
+          sub:"기체 보드의 기압 센서 값이 없습니다.",
+          detail:"고도와 하강 속도를 계산할 수 없습니다.\n발사 전이면 보드 전원을 껐다 켜고, 계속되면 센서와 배선을 확인하세요."
+        };
+      }
+      if(c === "BOARD_RECORD_STOPPED"){
+        return {
+          key:c,
+          severity:"warning",
+          title:"보드 비행 기록 꺼짐",
+          sub:"기체 보드가 비행을 저장하지 않고 있습니다.",
+          detail:"비행 기록 버튼으로 다시 켜 보세요.\n계속 꺼지면 보드의 저장공간을 확인하세요."
+        };
+      }
       if(c === "RELAY_LOCKOUT"){
         return {
           key:c,
@@ -2990,7 +3008,7 @@
           detail:"잠시 뒤 자동 재연결됩니다.\n계속 유지되면 Wi‑Fi 신호와 보드 웹서버 상태를 확인하세요."
         });
       }
-      if(wsConnected && rxHzWindow > 0 && rxHzWindow <= rxHzWarnThreshold()){
+      if(isReceiveRateWatched() && rxHzWindow > 0 && rxHzWindow <= getStreamRate().warnHz){
         push({
           key:"rxhz",
           severity:"warning",
